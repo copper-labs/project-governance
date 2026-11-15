@@ -21,6 +21,8 @@ shows existing project-owned checks; it does not require a check after every edi
 
 ## Active
 
+- [Desktop governance component](active/2026-11-15-desktop-governance-interface.md) adds the versioned desktop entry over canonical task and check owners.
+
 - [Batched immutable secret scans](active/2026-11-10-batched-secret-scan.md)
   retains exhaustive coverage while removing per-blob Git process overhead.
 

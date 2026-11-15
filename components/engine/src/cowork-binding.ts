@@ -1,3 +1,5 @@
+/** Shared host task guards bind Cowork and desktop adapters to canonical attempts.
+ * Entry adapters validate their own session namespace before using these scope/version checks. */
 import { Store } from "../../harness/src/store/store.ts";
 import { defaultDbPath, workContext } from "../../harness/src/store/location.ts";
 import { recordPaths } from "../../harness/src/ops/concurrency.ts";
@@ -8,7 +10,7 @@ export interface CoworkBinding { session: string; task_id: string; expected_vers
 /** Read-only calls cannot silently create a workspace or refresh a stale task binding. */
 export function withCoworkBinding<T>(workspace: string, request: CoworkBinding, mutation: boolean,
   operation: (binding: { store: Store; attemptId: string; recordWrites: (paths: string[]) => void; assertPaths: (paths: string[]) => void }) => T): T {
-  if (!/^cowork:[a-f0-9-]{36}$/u.test(request.session) || !request.task_id)
+  if (!/^(?:cowork|desktop):[a-f0-9-]{36}$/u.test(request.session) || !request.task_id)
     throw new Error("cowork-task-binding-invalid");
   const context = workContext(workspace);
   const store = new Store(defaultDbPath(workspace), { readOnly: !mutation });

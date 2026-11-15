@@ -1,3 +1,5 @@
+/** Canonical host task creation and continuation preserve the existing harness history.
+ * Cowork and desktop adapters select distinct session namespaces while sharing task semantics. */
 import { randomUUID } from "node:crypto";
 import { resolve } from "node:path";
 import { Store } from "../../harness/src/store/store.ts";
@@ -7,8 +9,8 @@ import { withinScope } from "../../harness/src/ops/authority.ts";
 import type { TaskItem } from "../../harness/src/model/types.ts";
 import { safeSubjectPath } from "./change-subject.ts";
 
-export function coworkTaskStart(workspace: string, input: { outcome: string; scope: string[]; acceptance: string[]; constraints: string[] }) {
-  const context = workContext(workspace), session = `cowork:${randomUUID()}`;
+export function coworkTaskStart(workspace: string, input: { outcome: string; scope: string[]; acceptance: string[]; constraints: string[] }, host: "cowork" | "desktop" = "cowork") {
+  const context = workContext(workspace), session = `${host}:${randomUUID()}`;
   const store = new Store(defaultDbPath(workspace));
   try {
     const scopes = input.scope.map(path => {
@@ -31,9 +33,9 @@ export function coworkTaskStart(workspace: string, input: { outcome: string; sco
   } finally { store.close(); }
 }
 
-export function coworkTaskResume(workspace: string, input: { task_id: string; session?: string; after?: number; budget?: number }) {
-  const context = workContext(workspace), session = input.session ?? `cowork:${randomUUID()}`;
-  if (!/^cowork:[a-f0-9-]{36}$/u.test(session)) throw new Error("cowork-session-invalid");
+export function coworkTaskResume(workspace: string, input: { task_id: string; session?: string; after?: number; budget?: number }, host: "cowork" | "desktop" = "cowork") {
+  const context = workContext(workspace), session = input.session ?? `${host}:${randomUUID()}`;
+  if (!new RegExp(`^${host}:[a-f0-9-]{36}$`, "u").test(session)) throw new Error("cowork-session-invalid");
   const store = new Store(defaultDbPath(workspace));
   try {
     const task = store.readTask(input.task_id);

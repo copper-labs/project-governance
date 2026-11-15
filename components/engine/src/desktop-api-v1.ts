@@ -1,0 +1,105 @@
+/** Versioned desktop operations reuse canonical task handlers with explicit project enrollment.
+ * The consuming application owns lifecycle; this component owns task and store identity checks. */
+import { execFileSync, spawnSync } from "node:child_process";
+import { realpathSync, statSync, existsSync } from "node:fs";
+import { join, dirname } from "node:path";
+import { defaultDbPath, withEnrolledWorkContext, type WorkContext } from "../../harness/src/store/location.ts";
+import { coworkTaskStart, coworkTaskResume } from "./cowork-tasks.ts";
+import { withCoworkBinding, type CoworkBinding } from "./cowork-binding.ts";
+import { coworkCheckpoint } from "./cowork-command.ts";
+import { COWORK_INPUTS } from "./cowork-request.ts";
+import { schemaErrors } from "./schema-validation.ts";
+import { digest, object, text } from "./core.ts";
+
+export const DESKTOP_PROTOCOL_VERSION = 1;
+// Advertise only implemented operations. The complete G1 list is qualified incrementally.
+export const DESKTOP_CAPABILITIES = ["project.bind", "task.start", "task.resume", "task.show", "task.checkpoint"] as const;
+
+export interface DesktopEnrollment {
+  projectId: string;
+  worktreeId: string;
+  context: WorkContext;
+  commonDirectory: string;
+  database: string;
+  filesystemIdentity: string;
+}
+
+function git(root: string, args: string[]) {
+  return execFileSync("/usr/bin/git", ["-C", root, ...args], { encoding: "utf8", timeout: 5000,
+    env: { PATH: "/usr/bin:/bin", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" } }).trim();
+}
+function identity(path: string) {
+  const s = statSync(path, { bigint: true });
+  return `${s.dev}:${s.ino}:${s.birthtimeNs}`;
+}
+
+/** Trusted host enrollment, not a model operation. No runtime or database comes from request bytes. */
+export function enrollDesktopProject(projectId: string, root: string): DesktopEnrollment {
+  text(projectId, "project ID", 160);
+  root = realpathSync(root);
+  if (realpathSync(git(root, ["rev-parse", "--show-toplevel"])) !== root) throw new Error("desktop-project-root-required");
+  const commonDirectory = realpathSync(git(root, ["rev-parse", "--path-format=absolute", "--git-common-dir"]));
+  const admin = realpathSync(git(root, ["rev-parse", "--absolute-git-dir"])), s = statSync(admin);
+  const branch = spawnSync("/usr/bin/git", ["-C", root, "symbolic-ref", "--short", "--quiet", "HEAD"], {
+    encoding: "utf8", timeout: 5000, env: { PATH: "/usr/bin:/bin", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" },
+  });
+  if (branch.error || ![0, 1].includes(branch.status ?? -1)) throw new Error("desktop-branch-unavailable");
+  const context: WorkContext = { worktree: root, branch: branch.status === 0 ? branch.stdout.trim() : null,
+    locator: `fs:${s.dev}:${s.ino}:${s.birthtimeMs}` };
+  const database = join(commonDirectory, "harness/harness.db");
+  for (const path of [dirname(database), database]) {
+    if (existsSync(path) && realpathSync(path) !== path) throw new Error("desktop-store-alias");
+  }
+  return { projectId, worktreeId: digest(context.locator), context, commonDirectory, database,
+    filesystemIdentity: `${identity(root)}:${identity(commonDirectory)}` };
+}
+
+function assertEnrollment(binding: DesktopEnrollment) {
+  const current = enrollDesktopProject(binding.projectId, binding.context.worktree);
+  if (current.worktreeId !== binding.worktreeId || current.database !== binding.database ||
+      current.commonDirectory !== binding.commonDirectory || current.filesystemIdentity !== binding.filesystemIdentity) {
+    throw new Error("desktop-enrollment-changed");
+  }
+  return current.context;
+}
+
+const operations: Record<string, string> = {
+  "task.start": "task-start", "task.resume": "task-resume", "task.show": "task-show", "task.checkpoint": "task-checkpoint",
+};
+
+/** Calls the same canonical task/evidence owners as existing adapters, under an honest desktop identity. */
+export async function desktopOperation(binding: DesktopEnrollment, raw: unknown) {
+  const input = object(raw);
+  if (Object.keys(input).some(k => !["protocol", "requestId", "projectId", "worktreeId", "operation", "taskId", "expectedRevision", "params"].includes(k)) ||
+      input.protocol !== 1 || input.projectId !== binding.projectId || input.worktreeId !== binding.worktreeId) {
+    throw new Error("desktop-request-binding-mismatch");
+  }
+  const requestId = text(input.requestId, "request ID", 160), operation = text(input.operation, "operation", 160);
+  const context = assertEnrollment(binding);
+  const params = object(input.params);
+  const result = await withEnrolledWorkContext(context, binding.database, async () => {
+    if (defaultDbPath(context.worktree) !== binding.database) throw new Error("desktop-store-binding-mismatch");
+    if (operation === "project.bind") {
+      if (Object.keys(params).length) throw new Error("desktop-request-invalid");
+      return { projectId: binding.projectId, worktreeId: binding.worktreeId, locator: context.locator };
+    }
+    const mapped = operations[operation];
+    if (!mapped) throw new Error("desktop-operation-unsupported");
+    if (Object.keys(params).some(k => ["project_id", "task_id", "expected_version"].includes(k))) throw new Error("desktop-reserved-parameter");
+    const value = { ...params, project_id: binding.projectId,
+      ...(input.taskId === undefined ? {} : { task_id: input.taskId }),
+      ...(input.expectedRevision === undefined ? {} : { expected_version: input.expectedRevision }) };
+    const schema = structuredClone(COWORK_INPUTS[mapped]!) as { properties: Record<string, unknown> };
+    if (schema.properties.session) schema.properties.session = { type: "string", pattern: "^desktop:[a-f0-9-]{36}$" };
+    if (schemaErrors(schema, value).length) throw new Error("desktop-request-invalid");
+    if (operation === "task.start") return coworkTaskStart(context.worktree, value as unknown as Parameters<typeof coworkTaskStart>[1], "desktop");
+    if (operation === "task.resume") return coworkTaskResume(context.worktree, value as unknown as Parameters<typeof coworkTaskResume>[1], "desktop");
+    const taskBinding = value as unknown as CoworkBinding;
+    if (operation === "task.checkpoint") return coworkCheckpoint(context.worktree, taskBinding, value);
+    return withCoworkBinding(context.worktree, taskBinding, false, ({ store }) => ({
+      task: store.readTask(taskBinding.task_id), checkpoint: store.latestCheckpoint(taskBinding.task_id),
+      usage: store.usageTotals(taskBinding.task_id), evidence: store.listEvidence(taskBinding.task_id),
+    }));
+  });
+  return { protocol: 1, requestId, projectId: binding.projectId, worktreeId: binding.worktreeId, status: "succeeded", result };
+}

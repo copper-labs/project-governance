@@ -1,0 +1,95 @@
+#!/usr/bin/env node
+/** Private desktop transport verifies its installed generation before serving canonical tasks.
+ * Durable dispatch receipts preserve uncertainty across lost replies and process replacement. */
+import { realpathSync, existsSync, mkdirSync, openSync, writeSync, fsyncSync, closeSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { enrollDesktopProject, desktopOperation, DESKTOP_CAPABILITIES } from "./desktop-api-v1.ts";
+import { inspectRuntimeGeneration } from "./runtime-inspection.ts";
+import { narrativeFile } from "./narrative-inputs.ts";
+import { digest, durableJson, object, text } from "./core.ts";
+
+/** One JSON request per line. The bound is enforced before buffering or JSON parsing. */
+export async function* desktopFrames(stream: AsyncIterable<Buffer | string>) {
+  let buffered = Buffer.alloc(0);
+  for await (const chunk of stream) {
+    let bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    while (bytes.length) {
+      const newline = bytes.indexOf(10);
+      const part = newline < 0 ? bytes : bytes.subarray(0, newline);
+      if (buffered.length + part.length > 1024 * 1024) throw new Error("desktop-request-too-large");
+      buffered = Buffer.concat([buffered, part]);
+      if (newline < 0) break;
+      if (buffered.length) yield JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(buffered));
+      buffered = Buffer.alloc(0);
+      bytes = bytes.subarray(newline + 1);
+    }
+  }
+  if (buffered.length) throw new Error("desktop-incomplete-frame");
+}
+
+/** A durable dispatch receipt prevents a lost reply from replaying an operation after process restart. */
+export async function dispatchDesktopRequest(binding: ReturnType<typeof enrollDesktopProject>, raw: unknown) {
+  const input = object(raw), requestId = text(input.requestId, "request ID", 160);
+  if (input.protocol !== 1 || input.projectId !== binding.projectId || input.worktreeId !== binding.worktreeId) {
+    throw new Error("desktop-request-binding-mismatch");
+  }
+  const path = join(dirname(binding.database), "desktop-requests", digest({ project: binding.projectId, requestId }).slice(7) + ".json");
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+  const requestDigest = digest(input);
+  const intent = { version: 1, state: "dispatching", requestDigest, requestId, projectId: binding.projectId, worktreeId: binding.worktreeId };
+  let fd: number;
+  try { fd = openSync(path, "wx", 0o600); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "EEXIST") {
+      let previous: Record<string, unknown>;
+      try { previous = object(JSON.parse(narrativeFile(dirname(path), path))); }
+      catch { throw new Error("desktop-dispatch-unknown"); }
+      if (previous.requestDigest !== requestDigest) throw new Error("desktop-request-id-conflict");
+      if (previous.state === "completed") {
+        const response = object(previous.response);
+        if (response.protocol !== 1 || response.requestId !== requestId || response.projectId !== binding.projectId ||
+            response.worktreeId !== binding.worktreeId || response.status !== "succeeded") throw new Error("desktop-receipt-invalid");
+        return response;
+      }
+      throw new Error("desktop-dispatch-unknown");
+    }
+    throw error;
+  }
+  try { writeSync(fd, JSON.stringify(intent)); fsyncSync(fd); } finally { closeSync(fd); }
+  const directory = openSync(dirname(path), "r");
+  try { fsyncSync(directory); } finally { closeSync(directory); }
+  // An exception or interrupted final write retains the original intent and never permits replay.
+  try {
+    const response = await desktopOperation(binding, input);
+    durableJson(path, { ...intent, state: "completed", response });
+    return response;
+  } catch { throw new Error("desktop-dispatch-unknown"); }
+}
+
+/** Only a verified immutable package generation can become the executable desktop component. */
+export async function desktopStdio(args: string[]) {
+  if (args.length !== 3) throw new Error("desktop-generation-workspace-project-required");
+  const [generation, workspace, projectId] = args as [string, string, string];
+  const installed = inspectRuntimeGeneration(generation);
+  const expected = join(installed.directory, "node_modules/@organta/project-governance/dist/engine/src/desktop-stdio.js");
+  if (realpathSync(fileURLToPath(import.meta.url)) !== expected) throw new Error("desktop-executing-package-mismatch");
+  const binding = enrollDesktopProject(projectId, workspace);
+  process.stdout.write(JSON.stringify({ event: "hello", protocol: 1, package: "@organta/project-governance",
+    version: installed.runtimeVersion, artifactDigest: installed.archiveDigest,
+    capabilities: DESKTOP_CAPABILITIES, projectId, worktreeId: binding.worktreeId }) + "\n");
+  for await (const raw of desktopFrames(process.stdin)) {
+    try { process.stdout.write(JSON.stringify(await dispatchDesktopRequest(binding, raw)) + "\n"); }
+    catch (error) {
+      const value = raw && typeof raw === "object" ? raw as Record<string, unknown> : {};
+      const code = error instanceof Error && /^desktop-[a-z-]+$/u.test(error.message) ? error.message : "desktop-operation-failed";
+      process.stdout.write(JSON.stringify({ protocol: 1, requestId: typeof value.requestId === "string" ? value.requestId.slice(0, 160) : null,
+        projectId, worktreeId: binding.worktreeId, status: code === "desktop-dispatch-unknown" ? "unknown" : "failed", error: { code } }) + "\n");
+    }
+  }
+}
+
+if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
+  try { await desktopStdio(process.argv.slice(2)); }
+  catch { process.stderr.write("desktop-component-unavailable\n"); process.exitCode = 1; }
+}
