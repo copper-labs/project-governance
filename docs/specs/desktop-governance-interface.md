@@ -36,6 +36,15 @@ revalidates enrollment. The async operation scope supplies that explicit context
 owners; a mismatched path fails instead of rediscovering a sibling or falling back to `.harness`.
 No existing project store is relocated by this interface.
 
+Trusted applications can call `initializeDesktopRuntime` from the verified installed public export.
+It initializes an empty central registry, returns the exact executable/entry/archive identities and
+refuses an implicit generation replacement. Repeating the same selection is safe. This setup surface
+does not appear in desktop operation capabilities or model-callable methods.
+`prepareDesktopProject` reuses that selected generation and the existing hook installer. It refuses
+projects with a project-local runtime marker or lock until the consuming application performs its
+explicit cutover. These trusted calls let an application set up the canonical component without
+importing private registry or installer modules, copying package code or opening its database.
+
 Requests bind protocol, request ID, project, worktree, operation and parameters. Task-bound requests
 also carry the task identity and expected revision for mutation. Unknown fields, reserved parameter
 overrides and wrong session prefixes are rejected. Shared task handlers preserve normal Cowork

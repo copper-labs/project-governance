@@ -29,7 +29,9 @@ mkdirSync(join(root, 'app-state'));
 writeFileSync(join(root, 'app-state/app.db'), 'protected sentinel');
 const registryPath = join(root, 'control/runtime-registry.db');
 const registry = new RuntimeGenerations(registryPath);
-registry.activate(staged.directory, 0);
+const selected = api.initializeDesktopRuntime(staged.directory, registryPath);
+assert.equal(selected.artifactDigest, `sha256:${createHash('sha256').update(readFileSync(archive)).digest('hex')}`);
+assert.equal(api.initializeDesktopRuntime(staged.directory, registryPath).generation, selected.generation);
 const parent = { kind: 'desktop', registry: registryPath, ...registry.acquire('desktop-installed-proof') };
 const project = join(root, 'project'); mkdirSync(project);
 const git = (...args) => execFileSync('/usr/bin/git', ['-C', project, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
@@ -55,7 +57,12 @@ try {
     assert.throws(() => api.installDesktopHooks(enrollment, runtime, join(root, 'hooks')), /authored-hooks/);
     assert.match(readFileSync(authored, 'utf8'), /authored-hook/);
     rmSync(authored);
-    const hooks = api.installDesktopHooks(enrollment, runtime, join(root, 'hooks'));
+    mkdirSync(join(project, '.governance'));
+    await assert.rejects(api.prepareDesktopProject(staged.directory, registryPath, enrollment.projectId, project, join(root, 'hooks')), /cutover-required/);
+    rmSync(join(project, '.governance'), { recursive: true });
+    const prepared = await api.prepareDesktopProject(staged.directory, registryPath, enrollment.projectId, project, join(root, 'hooks'));
+    assert.equal(prepared.worktreeId, enrollment.worktreeId);
+    const hooks = { directory: prepared.hooksDirectory };
     assert.equal(existsSync(join(project, '.governance')), false);
     assert.equal(existsSync(join(project, 'config/governance/runtime.lock.yaml')), false);
     const task = (await api.desktopOperation(enrollment, request('task.start', {

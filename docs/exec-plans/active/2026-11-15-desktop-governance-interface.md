@@ -109,3 +109,13 @@ pack now validates captured bytes with warnings treated as errors; the existing 
 selection and evidence. The source remains TypeScript-owned with one read-only native observer.
 The consuming client's 14 foundation tests and repaired enclosed fixture pass separately. App host,
 native engine integration and operator pilot cutover remain incomplete.
+
+## Trusted application setup batch
+
+The consuming host needs to initialize its central generation and enroll a new project without
+private module imports. Add two narrow trusted public calls around the existing generation registry
+and hook installer; do not expose registry administration through model operations. Existing local
+runtime owners remain untouched and require deliberate cutover. At this batch checkpoint, run
+root typecheck, affected desktop/hook tests, archive and clean installed consumer proof. Keep full
+application/native-session qualification with the consuming host. This extends the local candidate;
+it does not publish a release or upgrade an adopter.

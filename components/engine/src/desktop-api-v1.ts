@@ -13,7 +13,12 @@ import { coworkCheckStart, coworkCheckObserve } from "./cowork-checks.ts";
 import { contextRouteCommand } from "./context-route-command.ts";
 import { COWORK_INPUTS } from "./cowork-request.ts";
 import { schemaErrors } from "./schema-validation.ts";
-import { digest, object, text } from "./core.ts";
+import { digest, object, text, fileDigest } from "./core.ts";
+import { inspectRuntimeGeneration } from "./runtime-inspection.ts";
+import { RuntimeGenerations } from "./runtime-generations.ts";
+import { withDesktopRuntime, desktopRuntimeFromReader } from "./desktop-runtime.ts";
+import { installDesktopHooks } from "./desktop-hooks.ts";
+import { fileURLToPath } from "node:url";
 
 export const DESKTOP_PROTOCOL_VERSION = 1;
 // Advertise only implemented operations. The complete G1 list is qualified incrementally.
@@ -126,3 +131,40 @@ export async function desktopOperation(binding: DesktopEnrollment, raw: unknown)
 
 export { installDesktopHooks, inspectDesktopHooks } from "./desktop-hooks.ts";
 export { withDesktopRuntime, desktopRuntimeFromReader } from "./desktop-runtime.ts";
+
+/** Trusted application setup only. It cannot select a new generation over existing readers/state. */
+export function initializeDesktopRuntime(generation: string, registryPath: string) {
+  const installed = inspectRuntimeGeneration(generation);
+  const packageRoot = join(installed.directory, "node_modules/@organta/project-governance");
+  if (realpathSync(fileURLToPath(import.meta.url)) !== join(packageRoot, "dist/engine/src/desktop-api-v1.js")) {
+    throw new Error("desktop-setup-package-mismatch");
+  }
+  const registry = new RuntimeGenerations(registryPath);
+  try {
+    const current = registry.state();
+    if (current.directory === null && current.revision === 0) registry.activate(installed.directory, 0);
+    else if (current.directory !== installed.directory) throw new Error("desktop-generation-migration-required");
+    if (registry.state().maintenance) throw new Error("desktop-runtime-maintenance");
+    const entry = join(packageRoot, "dist/engine/src/desktop-stdio.js");
+    return { protocol: DESKTOP_PROTOCOL_VERSION, generation: installed.directory, registry: realpathSync(registryPath),
+      version: installed.runtimeVersion, artifactDigest: installed.archiveDigest, entry, entryDigest: fileDigest(entry),
+      executable: realpathSync(process.execPath), nodeDigest: fileDigest(realpathSync(process.execPath)), capabilities: DESKTOP_CAPABILITIES };
+  } finally { registry.close(); }
+}
+
+/** New enrollments only. Existing project-local owners require a deliberate consuming-host cutover. */
+export async function prepareDesktopProject(generation: string, registryPath: string, projectId: string, workspace: string, hooksDirectory: string) {
+  workspace = realpathSync(workspace);
+  if (existsSync(join(workspace, ".governance")) || existsSync(join(workspace, "config/governance/runtime.lock.yaml"))) {
+    throw new Error("desktop-project-cutover-required");
+  }
+  const runtime = initializeDesktopRuntime(generation, registryPath);
+  const registry = new RuntimeGenerations(runtime.registry), reader = registry.acquire(`desktop-enrollment:${projectId}`);
+  try {
+    return await withDesktopRuntime(workspace, { kind: "desktop", registry: runtime.registry, ...reader }, async () => {
+      const binding = enrollDesktopProject(projectId, workspace);
+      const installedHooks = installDesktopHooks(binding, desktopRuntimeFromReader(workspace, { kind: "desktop", registry: runtime.registry, ...reader }), hooksDirectory);
+      return { ...runtime, projectId, workspace, worktreeId: binding.worktreeId, hooksDirectory: installedHooks.directory };
+    });
+  } finally { try { registry.release(reader.token, reader.owner); } finally { registry.close(); } }
+}
