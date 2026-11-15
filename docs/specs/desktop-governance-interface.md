@@ -24,8 +24,9 @@ host-owned project ID. It refuses to execute outside that generation's installed
 existing package inspector verifies the original archive, dependency graph and installed tree;
 its archive digest and exact runtime version identify the initial capability announcement.
 
-Initial capabilities are project binding and task start/resume/show/checkpoint. Context, check,
-local-commit and native-hook integration remain unimplemented. Capability negotiation must refuse
+Capabilities now include project binding, task start/resume/show/checkpoint, local context delivery,
+and captured-candidate check start/status/output/cancel. Local-commit and native-hook integration
+remain unimplemented. Capability negotiation must refuse
 consumers requiring unavailable methods. Advertising a method does not qualify an installed
 consumer journey; the consuming host must prove the exact package pair.
 
@@ -48,10 +49,30 @@ Changed input under the same ID is rejected. An interrupted dispatch remains unk
 reconciled; it is never automatically executed again. These receipts need lifecycle/retention work
 with their owning storage batch before normal long-lived operation is qualified.
 
+## Context and check behavior
+
+Context uses the canonical router under the explicit desktop task/session binding. Required project
+instructions remain required; missing or unready routing is not converted to a successful packet.
+The initial desktop route accepts `none` and `local` retrieval, with no inference API prerequisite.
+It rejects semantic-selection requests until that optional consumer journey is separately qualified.
+Native prompt hooks still need session-scoped ownership coordination before automatic delivery.
+
+Checks reuse the existing captured-candidate and detached check owners. Candidate bytes and their
+expected identities are verified before dispatch. An empty staged index cannot substitute for the
+unstaged candidate. Status, output and cancellation require the original task/worktree binding;
+a new task cannot observe another task’s run. Cancellation requests the native owner to stop;
+only the terminal native receipt confirms interruption and cleanup. Check output uses its existing
+canonical stream/receipt owner, not a copied desktop result.
+
+Compiled public-export proof uses a real temporary project: required local context, an unstaged
+valid/fault/corrected checker sequence, stale candidate rejection, cross-task run rejection and
+cancellation of a running checker. The checker reads the captured packet and emits its real protocol.
+The fixture waits for detached workers to finish before reclaiming its generated files.
+
 ## Qualification limits
 
-This foundation does not qualify automatic context delivery, native hook deferral, project check or
-commit execution, external-service isolation, runtime activation or app packaging. The transport's
+These source/compiled-export tests do not qualify automatic context delivery, native hook deferral,
+installed app check/commit execution, external-service isolation, runtime activation or app packaging. The transport's
 verified-generation requirement uses the existing immutable package staging contract. Plain source
 execution cannot provide a non-null archive identity or impersonate a staged package. Local source
 exports support independent deterministic tests; installed and consumer proofs remain separate.

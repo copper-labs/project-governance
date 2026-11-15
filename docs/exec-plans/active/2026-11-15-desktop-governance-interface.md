@@ -36,7 +36,8 @@ activate another project or claim a complete desktop loop from source tests.
 
 - [x] Task/store/transport foundation implemented.
 - [x] Batch 1 final focused proof; normal source hooks gate its local commit.
-- [ ] Context/check/commit implementation and proof.
+- [x] Context/check source integration and compiled public-export proof.
+- [ ] Central-runtime retention, local commit and native hook ownership integration.
 - [ ] Consumer/installed cutover proof.
 
 Current: the task/store/transport foundation is implemented. Root and harness typechecks, the
@@ -52,3 +53,20 @@ inherited advisories; no dependency version was changed or automatically upgrade
 proof and consumer adoption remain open. No host installation or release is certified here.
 Next: add context and governed local execution through this boundary, then qualify hook ownership,
 exact installed package pairing and consumer cutover. Preserve existing host paths until that proof.
+
+## Context/check checkpoint
+
+The component now reuses canonical local context and captured-candidate check handlers. Root
+TypeScript checking and 11 focused tests pass, including the compiled public desktop export with
+an actual native checker. Proof covers required project guidance, unstaged valid/fault/corrected
+inputs, an empty staged index, stale candidate rejection, check output delivery, cross-task run
+rejection and confirmed native cancellation. Worker exit is checked before fixture cleanup.
+
+Initial attempts exposed a test profile with no selected route and a checker that emitted no
+structured result. Those fixtures were corrected to use an explicit default route and the captured
+packet/checker protocol. A TypeScript result-shape mismatch was corrected with runtime handle
+validation. Failed fixture evidence was preserved; the passing journey uses the normal owners.
+
+Next: qualify generation retention for central execution, implement local commit without the old
+project-local runtime requirement, and coordinate native hooks. The consuming app remains disabled
+for incomplete G1-core; no installed app/provider or isolation claim follows from this checkpoint.

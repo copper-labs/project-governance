@@ -40,7 +40,7 @@ test("desktop task start/show/checkpoint/resume share canonical store with disti
   assert.equal((shown.result as { checkpoint: { summary: string } }).checkpoint.summary, "Implementation started");
   const resumed = await desktopOperation(f.enrollment, f.request("task.resume", {}, { taskId }));
   assert.match((resumed.result as { session: string }).session, /^desktop:/);
-  assert.ok(!DESKTOP_CAPABILITIES.includes("check.start" as never));
+  assert.ok(DESKTOP_CAPABILITIES.includes("check.start"));
 });
 
 test("rejects foreign projects, Cowork sessions, stale revisions and reserved arguments before mutation", async t => {

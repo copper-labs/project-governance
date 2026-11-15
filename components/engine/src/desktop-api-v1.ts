@@ -7,13 +7,16 @@ import { defaultDbPath, withEnrolledWorkContext, type WorkContext } from "../../
 import { coworkTaskStart, coworkTaskResume } from "./cowork-tasks.ts";
 import { withCoworkBinding, type CoworkBinding } from "./cowork-binding.ts";
 import { coworkCheckpoint } from "./cowork-command.ts";
+import { coworkCheckStart, coworkCheckObserve } from "./cowork-checks.ts";
+import { contextRouteCommand } from "./context-route-command.ts";
 import { COWORK_INPUTS } from "./cowork-request.ts";
 import { schemaErrors } from "./schema-validation.ts";
 import { digest, object, text } from "./core.ts";
 
 export const DESKTOP_PROTOCOL_VERSION = 1;
 // Advertise only implemented operations. The complete G1 list is qualified incrementally.
-export const DESKTOP_CAPABILITIES = ["project.bind", "task.start", "task.resume", "task.show", "task.checkpoint"] as const;
+export const DESKTOP_CAPABILITIES = ["project.bind", "task.start", "task.resume", "task.show", "task.checkpoint",
+  "context.read", "check.start", "check.status", "check.output", "check.cancel"] as const;
 
 export interface DesktopEnrollment {
   projectId: string;
@@ -65,6 +68,8 @@ function assertEnrollment(binding: DesktopEnrollment) {
 
 const operations: Record<string, string> = {
   "task.start": "task-start", "task.resume": "task-resume", "task.show": "task-show", "task.checkpoint": "task-checkpoint",
+  "context.read": "context", "check.start": "check-start", "check.status": "check-status",
+  "check.output": "check-output", "check.cancel": "check-cancel",
 };
 
 /** Calls the same canonical task/evidence owners as existing adapters, under an honest desktop identity. */
@@ -86,16 +91,27 @@ export async function desktopOperation(binding: DesktopEnrollment, raw: unknown)
     const mapped = operations[operation];
     if (!mapped) throw new Error("desktop-operation-unsupported");
     if (Object.keys(params).some(k => ["project_id", "task_id", "expected_version"].includes(k))) throw new Error("desktop-reserved-parameter");
-    const value = { ...params, project_id: binding.projectId,
+    const value: Record<string, unknown> = { ...params, project_id: binding.projectId,
       ...(input.taskId === undefined ? {} : { task_id: input.taskId }),
       ...(input.expectedRevision === undefined ? {} : { expected_version: input.expectedRevision }) };
     const schema = structuredClone(COWORK_INPUTS[mapped]!) as { properties: Record<string, unknown> };
     if (schema.properties.session) schema.properties.session = { type: "string", pattern: "^desktop:[a-f0-9-]{36}$" };
+    if (operation === "context.read") schema.properties.retrieval = { enum: ["none", "local"] };
     if (schemaErrors(schema, value).length) throw new Error("desktop-request-invalid");
     if (operation === "task.start") return coworkTaskStart(context.worktree, value as unknown as Parameters<typeof coworkTaskStart>[1], "desktop");
     if (operation === "task.resume") return coworkTaskResume(context.worktree, value as unknown as Parameters<typeof coworkTaskResume>[1], "desktop");
     const taskBinding = value as unknown as CoworkBinding;
     if (operation === "task.checkpoint") return coworkCheckpoint(context.worktree, taskBinding, value);
+    if (operation === "context.read") {
+      withCoworkBinding(context.worktree, taskBinding, true, () => {});
+      return contextRouteCommand([`--task=${value.question as string}`, "--retrieval", value.retrieval as string,
+        "--decision-task", taskBinding.task_id, "--revision", String(taskBinding.expected_version)],
+        context.worktree, undefined, undefined, { session: taskBinding.session });
+    }
+    if (operation === "check.start") return coworkCheckStart(context.worktree, value as unknown as Parameters<typeof coworkCheckStart>[1]);
+    if (["check.status", "check.output", "check.cancel"].includes(operation)) {
+      return coworkCheckObserve(context.worktree, value as unknown as Parameters<typeof coworkCheckObserve>[1], mapped);
+    }
     return withCoworkBinding(context.worktree, taskBinding, false, ({ store }) => ({
       task: store.readTask(taskBinding.task_id), checkpoint: store.latestCheckpoint(taskBinding.task_id),
       usage: store.usageTotals(taskBinding.task_id), evidence: store.listEvidence(taskBinding.task_id),
