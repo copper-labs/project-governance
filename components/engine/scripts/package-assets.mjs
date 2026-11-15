@@ -1,3 +1,5 @@
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 const source = new URL('../../../src/project_governance_runtime/', import.meta.url);
 const destination = new URL('../../../dist/engine/assets/', import.meta.url);
@@ -28,3 +30,12 @@ for (const name of ["compiled-provider-commands", "compiled-startup-updates"]) {
 
 // Preserve the upstream notices of grammar binaries bundled as pinned dependencies.
 cpSync(new URL('../assets/source-grammar-notices.txt', import.meta.url), new URL('source-grammar-notices.txt', destination));
+
+// A small read-only native observer is needed only where macOS refuses setuid ps in a sandbox.
+// It contains no executor or policy logic and ships within the verified runtime payload.
+if (process.platform === 'darwin') {
+  mkdirSync(new URL('native/', destination));
+  execFileSync('/usr/bin/xcrun', ['clang', '-O2', '-Wall', '-Wextra', '-Werror',
+    fileURLToPath(new URL('../native/process-observer.c', import.meta.url)),
+    '-o', fileURLToPath(new URL('native/process-observer', destination))], { stdio: 'inherit' });
+}

@@ -1,3 +1,7 @@
+/** Durable native command supervision binds dispatch, process identity and original completion.
+ * Host adapters share this owner for cancellation, cleanup and immutable result reconciliation. */
+import { processObservation } from "./process-observer.ts";
+import { desktopRuntimeFromReader } from "./desktop-runtime.ts";
 import { finalizeCoworkCommit, rejectedCoworkCommit, type CoworkCommitBinding } from "./cowork-commit-binding.ts";
 import {requireMachineIdentity} from "./machine-identity.ts";
 import { commandProcesses, recordedCommandMembers } from "./command-owner-recovery.ts";
@@ -51,7 +55,7 @@ export interface CommandReceipt {
 export interface CommandObservation { state: "pending" | "unknown" | "terminal"; receipt: CommandReceipt | null }
 const OWNER = fileURLToPath(import.meta.url);
 export function processOwnerDigest(): string { return fileDigest(OWNER); }
-const ENVIRONMENT = ["PATH", "HOME", "USER", "LOGNAME", "TMPDIR", "TMP", "TEMP", "LANG", "LC_ALL", "SHELL", "DEVELOPER_DIR", "JAVA_HOME", "ANDROID_HOME", "ANDROID_SDK_ROOT", "CI"];
+const ENVIRONMENT = ["PATH", "HOME", "USER", "LOGNAME", "XDG_STATE_HOME", "TMPDIR", "TMP", "TEMP", "LANG", "LC_ALL", "SHELL", "DEVELOPER_DIR", "JAVA_HOME", "ANDROID_HOME", "ANDROID_SDK_ROOT", "CI"];
 
 /** Local development inherits tool locations, not ambient model/publisher credentials. CI adds isolation externally. */
 export function commandEnvironment(extra: Record<string, string>): Record<string, string> {
@@ -75,7 +79,7 @@ function nativeOperationEnvironment(request: CommandRequest): Record<string, str
 function processSnapshot(pid: number): { fingerprint: string; state: string } | null {
   if (!Number.isSafeInteger(pid) || pid < 2) return null;
   try {
-    const output = execFileSync("/bin/ps", ["-p", String(pid), "-o", "lstart=,stat="], { encoding: "utf8", timeout: 2000 }).trim();
+    const output = processObservation("snapshot", pid).trim();
     const match = /^(.*\S)\s+(\S+)$/u.exec(output);
     return match ? { fingerprint: match[1]!, state: match[2]! } : null;
   }
@@ -219,8 +223,10 @@ async function execute(directory: string, expectedDigest: string): Promise<void>
     const record = object(JSON.parse(readFileSync(join(directory, "generation.json"), "utf8")));
     if (record.requestDigest !== expectedDigest) throw new Error("Command generation identity mismatch");
     generation = record.reader as RuntimeReader;
-    const current = providerRuntime(request.operation.cwd, { GOVERNANCE_GENERATION_REGISTRY: generation.registry,
-      GOVERNANCE_GENERATION_TOKEN: generation.token, GOVERNANCE_GENERATION_OWNER: generation.owner });
+    const current = "kind" in request.runtime && request.runtime.kind === "desktop"
+      ? desktopRuntimeFromReader(request.operation.cwd, generation)
+      : providerRuntime(request.operation.cwd, { GOVERNANCE_GENERATION_REGISTRY: generation.registry,
+        GOVERNANCE_GENERATION_TOKEN: generation.token, GOVERNANCE_GENERATION_OWNER: generation.owner });
     if (digest(current) !== digest(request.runtime)) throw new Error("Command destination runtime changed before execution");
   }
   const machineId = requireMachineIdentity(), fingerprint = processFingerprint(process.pid);

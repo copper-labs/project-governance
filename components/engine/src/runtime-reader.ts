@@ -1,11 +1,20 @@
+/** Retain the existing generation while detached native work may still execute or be resumed.
+ * Desktop invocation context and installed launchers share one registry and release protocol. */
+import { desktopRuntimeReader } from "./desktop-runtime.ts";
 import { RuntimeGenerations } from "./runtime-generations.ts";
 import { startupHookAdmission } from "./startup-hook-admission.ts";
 
 export interface RuntimeReader {
-  registry: string; token: string; owner: string; revision: number; directory: string;
+  kind?: "desktop"; registry: string; token: string; owner: string; revision: number; directory: string;
 }
 /** Reserve before detached dispatch; a missing worker acknowledgment never frees its generation. */
 export function retainRuntimeReader(owner: string, hook?: { workspace: string; stage: string }): RuntimeReader | null {
+  const desktop = desktopRuntimeReader();
+  if (desktop) {
+    const generations = new RuntimeGenerations(desktop.registry);
+    try { return { kind: "desktop", registry: desktop.registry, ...generations.retain(desktop.token, desktop.owner, owner) }; }
+    finally { generations.close(); }
+  }
   const registry = process.env.GOVERNANCE_GENERATION_REGISTRY;
   const token = process.env.GOVERNANCE_GENERATION_TOKEN;
   const parent = process.env.GOVERNANCE_GENERATION_OWNER;

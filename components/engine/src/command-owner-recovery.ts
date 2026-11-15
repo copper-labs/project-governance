@@ -1,3 +1,6 @@
+/** Reconcile only recorded native command ownership and independently observed process identity.
+ * Missing observation retains uncertainty; cleanup never guesses that an owned group is gone. */
+import { processObservation } from "./process-observer.ts";
 import {requireMachineIdentity,isLocalMachine,sameMachineIdentity} from "./machine-identity.ts";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, rmdirSync, statSync } from "node:fs";
@@ -10,7 +13,7 @@ import { processHasExited } from "./process-state.ts";
 
 /** Successful full process enumeration is required; an inspection failure is not absence. */
 export function commandProcesses(): Array<{ pid: number; parent: number; group: number }> {
-  const output = execFileSync("/bin/ps", ["-axo", "pid=,ppid=,pgid=,stat="], { encoding: "utf8", timeout: 5000, maxBuffer: 8 * 1024 * 1024 });
+  const output = processObservation("list");
   const rows = output.trim().split("\n").map(line => {
     const match = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s*$/.exec(line);
     if (!match) throw new Error("Invalid process enumeration");

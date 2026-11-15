@@ -1,5 +1,7 @@
 /** Versioned desktop operations reuse canonical task handlers with explicit project enrollment.
  * The consuming application owns lifecycle; this component owns task and store identity checks. */
+
+import { coworkCommit, coworkCommitStatus } from "./cowork-commit.ts";
 import { execFileSync, spawnSync } from "node:child_process";
 import { realpathSync, statSync, existsSync } from "node:fs";
 import { join, dirname } from "node:path";
@@ -16,7 +18,7 @@ import { digest, object, text } from "./core.ts";
 export const DESKTOP_PROTOCOL_VERSION = 1;
 // Advertise only implemented operations. The complete G1 list is qualified incrementally.
 export const DESKTOP_CAPABILITIES = ["project.bind", "task.start", "task.resume", "task.show", "task.checkpoint",
-  "context.read", "check.start", "check.status", "check.output", "check.cancel"] as const;
+  "context.read", "check.start", "check.status", "check.output", "check.cancel", "commit.start", "commit.status"] as const;
 
 export interface DesktopEnrollment {
   projectId: string;
@@ -69,7 +71,7 @@ function assertEnrollment(binding: DesktopEnrollment) {
 const operations: Record<string, string> = {
   "task.start": "task-start", "task.resume": "task-resume", "task.show": "task-show", "task.checkpoint": "task-checkpoint",
   "context.read": "context", "check.start": "check-start", "check.status": "check-status",
-  "check.output": "check-output", "check.cancel": "check-cancel",
+  "check.output": "check-output", "check.cancel": "check-cancel", "commit.start": "commit", "commit.status": "commit-status",
 };
 
 /** Calls the same canonical task/evidence owners as existing adapters, under an honest desktop identity. */
@@ -108,6 +110,8 @@ export async function desktopOperation(binding: DesktopEnrollment, raw: unknown)
         "--decision-task", taskBinding.task_id, "--revision", String(taskBinding.expected_version)],
         context.worktree, undefined, undefined, { session: taskBinding.session });
     }
+    if (operation === "commit.start") return coworkCommit(context.worktree, value as unknown as Parameters<typeof coworkCommit>[1]);
+    if (operation === "commit.status") return coworkCommitStatus(context.worktree, value as unknown as Parameters<typeof coworkCommitStatus>[1]);
     if (operation === "check.start") return coworkCheckStart(context.worktree, value as unknown as Parameters<typeof coworkCheckStart>[1]);
     if (["check.status", "check.output", "check.cancel"].includes(operation)) {
       return coworkCheckObserve(context.worktree, value as unknown as Parameters<typeof coworkCheckObserve>[1], mapped);
@@ -119,3 +123,6 @@ export async function desktopOperation(binding: DesktopEnrollment, raw: unknown)
   });
   return { protocol: 1, requestId, projectId: binding.projectId, worktreeId: binding.worktreeId, status: "succeeded", result };
 }
+
+export { installDesktopHooks, inspectDesktopHooks } from "./desktop-hooks.ts";
+export { withDesktopRuntime, desktopRuntimeFromReader } from "./desktop-runtime.ts";

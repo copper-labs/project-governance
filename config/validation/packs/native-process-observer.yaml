@@ -1,0 +1,7 @@
+id: native-process-observer
+enforcement: blocking
+stages: [pre-commit, pre-pr, pre-push, ci-pr, release]
+path_globs: [components/engine/native/process-observer.c]
+change_packet_contract: 1
+commands:
+  - run: [node, tools/check-native-process-observer.mjs]

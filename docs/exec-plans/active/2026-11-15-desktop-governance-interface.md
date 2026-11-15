@@ -37,7 +37,8 @@ activate another project or claim a complete desktop loop from source tests.
 - [x] Task/store/transport foundation implemented.
 - [x] Batch 1 final focused proof; normal source hooks gate its local commit.
 - [x] Context/check source integration and compiled public-export proof.
-- [ ] Central-runtime retention, local commit and native hook ownership integration.
+- [x] Central generation retention, local commits and native Git-hook source/installed fixture proof.
+- [ ] Native model startup-hook ownership and consuming application cutover.
 - [ ] Consumer/installed cutover proof.
 
 Current: the task/store/transport foundation is implemented. Root and harness typechecks, the
@@ -70,3 +71,41 @@ validation. Failed fixture evidence was preserved; the passing journey uses the 
 Next: qualify generation retention for central execution, implement local commit without the old
 project-local runtime requirement, and coordinate native hooks. The consuming app remains disabled
 for incomplete G1-core; no installed app/provider or isolation claim follows from this checkpoint.
+
+## Central runtime / local commit checkpoint
+
+The central component now reuses the existing generation registry for parent and detached reader
+ownership and the existing selected-file commit owner for local commits. Trusted setup installs
+external, validated Git hooks without a project-local runtime. Unknown authored hooks are refused
+without modification. Changed hook bytes block commits. Full application cutover is still open.
+
+The packaged fixture passed native hook rejection and corrected commit, preservation of unrelated
+staging, no project-local runtime/lock, authored-hook refusal, tamper refusal, active-generation
+refusal, verified stdio startup, durable response replay and reader drain. A separate consuming
+client passed the same check/commit path inside its real macOS write envelope with project-code
+attempts to overwrite app state denied. Private fixture paths and raw receipts remain with the caller.
+
+The first enclosed run exposed macOS refusing setuid ps. A narrow read-only native process observer
+was added without an envelope escape; its fingerprint is compatible with the existing observer.
+The next run exposed detached hooks dropping the explicit state root; propagating XDG_STATE_HOME
+fixed that write failure. Preserve both failed fixture histories. The repaired candidate passes the
+installed and enclosed paths. Thirty-one affected supervision/check/hook tests pass, including
+native observer coverage; existing generation selection remains effective for other hosts.
+
+Next: finish frozen source checks and connect the candidate to the desktop host. Native engine
+configuration precedence, one startup/context owner, signed application packaging and the actual
+adopter cutover remain explicit phase-owned proof. A synthetic installed loop is not the complete
+product and does not certify external-service credential isolation.
+
+## Source freeze proof
+
+The complete engine suite finished successfully: 1,810 tests discovered, 1,781 passed, 29 skipped,
+zero failures. The native observer and captured-source compiler tests also pass. Captured valid,
+compiler-fault, corrected and hash-drift cases exercise the native validation owner. No skipped case
+is represented as passing installed/consumer proof. Normal source hooks gate the local commit.
+
+The initial source selector had no owner for the new C file. A narrow target-owned native compile
+pack now validates captured bytes with warnings treated as errors; the existing runner still owns
+selection and evidence. The source remains TypeScript-owned with one read-only native observer.
+The consuming client's 14 foundation tests and repaired enclosed fixture pass separately. App host,
+native engine integration and operator pilot cutover remain incomplete.

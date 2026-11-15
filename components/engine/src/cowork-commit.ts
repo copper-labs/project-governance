@@ -1,3 +1,6 @@
+/** Shared host commits preserve unrelated Git state and retain original native hook diagnostics.
+ * Desktop and Cowork differ only in qualified runtime/hook admission, not commit verification. */
+import { inspectDesktopHooks } from "./desktop-hooks.ts";
 import { observeCoworkCommit, coworkLogTail } from "./cowork-commit-observation.ts";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, lstatSync, realpathSync, existsSync } from "node:fs";
@@ -23,15 +26,18 @@ export function coworkCommit(workspace: string, input: CoworkBinding & { candida
     assertPaths(paths);
     const runtime = providerRuntime(workspace);
     if (!runtime) throw new Error("cowork-commit-installed-runtime-required");
-    const launcher = join(workspace, ".governance/runtime/bin/project-governance");
-    const executable = join(runtime.directory, "node_modules/@organta/project-governance/dist/engine/src/cli.js");
-    if (realpathSync(launcher) !== launcher || narrativeFile(workspace, launcher) !== runtimeLauncher(realpathSync(process.execPath), executable, runtime.registry, runtime.root))
-      throw new Error("cowork-commit-launcher-mismatch");
-    const hooks = planGitHookInstallation(workspace);
-    if (hooks.hooksPath !== ".githooks" || hooks.hooks.some(hook => hook.action !== "current")) throw new Error("cowork-commit-managed-hooks-required");
+    if ("kind" in runtime && runtime.kind === "desktop") inspectDesktopHooks(workspace, runtime);
+    else {
+      const launcher = join(workspace, ".governance/runtime/bin/project-governance");
+      const executable = join(runtime.directory, "node_modules/@organta/project-governance/dist/engine/src/cli.js");
+      if (realpathSync(launcher) !== launcher || narrativeFile(workspace, launcher) !== runtimeLauncher(realpathSync(process.execPath), executable, runtime.registry, runtime.root))
+        throw new Error("cowork-commit-launcher-mismatch");
+      const hooks = planGitHookInstallation(workspace);
+      if (hooks.hooksPath !== ".githooks" || hooks.hooks.some(hook => hook.action !== "current")) throw new Error("cowork-commit-managed-hooks-required");
+    }
     if (Object.keys(process.env).some(name => name.startsWith("GIT_CONFIG") && process.env[name]))
       throw new Error("cowork-commit-file-based-configuration-required");
-    const before = gitOperationAdmission(workspace), env = commandEnvironment({});
+    const before = gitOperationAdmission(workspace), env = commandEnvironment({ HARNESS_SESSION: input.session });
     const selected = input.candidate.map(item => {
       if (coworkFileIdentity(workspace, item.path) !== item.expected) throw new Error("cowork-commit-candidate-conflict");
       const indexEntry = before.git("ls-files", "--stage", "-z", "--", `:(literal)${item.path}`).toString("utf8");

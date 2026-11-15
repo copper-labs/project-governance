@@ -7,6 +7,9 @@ import { fileURLToPath } from "node:url";
 import { enrollDesktopProject, desktopOperation, DESKTOP_CAPABILITIES } from "./desktop-api-v1.ts";
 import { inspectRuntimeGeneration } from "./runtime-inspection.ts";
 import { narrativeFile } from "./narrative-inputs.ts";
+import { randomUUID } from "node:crypto";
+import { RuntimeGenerations } from "./runtime-generations.ts";
+import { withDesktopRuntime } from "./desktop-runtime.ts";
 import { digest, durableJson, object, text } from "./core.ts";
 
 /** One JSON request per line. The bound is enforced before buffering or JSON parsing. */
@@ -69,11 +72,16 @@ export async function dispatchDesktopRequest(binding: ReturnType<typeof enrollDe
 
 /** Only a verified immutable package generation can become the executable desktop component. */
 export async function desktopStdio(args: string[]) {
-  if (args.length !== 3) throw new Error("desktop-generation-workspace-project-required");
-  const [generation, workspace, projectId] = args as [string, string, string];
+  if (args.length !== 4) throw new Error("desktop-generation-workspace-project-required");
+  const [generation, workspace, projectId, registryPath] = args as [string, string, string, string];
   const installed = inspectRuntimeGeneration(generation);
   const expected = join(installed.directory, "node_modules/@organta/project-governance/dist/engine/src/desktop-stdio.js");
   if (realpathSync(fileURLToPath(import.meta.url)) !== expected) throw new Error("desktop-executing-package-mismatch");
+  const registry = new RuntimeGenerations(registryPath);
+  const reader = registry.acquire(`desktop:${projectId}:${randomUUID()}`);
+  try {
+    if (reader.directory !== installed.directory) throw new Error("desktop-generation-registry-mismatch");
+    return await withDesktopRuntime(workspace, { kind: "desktop", registry: realpathSync(registryPath), ...reader }, async () => {
   const binding = enrollDesktopProject(projectId, workspace);
   process.stdout.write(JSON.stringify({ event: "hello", protocol: 1, package: "@organta/project-governance",
     version: installed.runtimeVersion, artifactDigest: installed.archiveDigest,
@@ -86,6 +94,10 @@ export async function desktopStdio(args: string[]) {
       process.stdout.write(JSON.stringify({ protocol: 1, requestId: typeof value.requestId === "string" ? value.requestId.slice(0, 160) : null,
         projectId, worktreeId: binding.worktreeId, status: code === "desktop-dispatch-unknown" ? "unknown" : "failed", error: { code } }) + "\n");
     }
+  }
+    });
+  } finally {
+    try { registry.release(reader.token, reader.owner); } finally { registry.close(); }
   }
 }
 

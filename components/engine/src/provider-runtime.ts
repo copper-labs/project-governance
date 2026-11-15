@@ -1,3 +1,6 @@
+/** Resolve canonical execution identity for installed project and central desktop invocations.
+ * Desktop context is explicitly enrolled; existing provider jobs retain project-lock admission. */
+import { activeDesktopRuntime } from "./desktop-runtime.ts";
 import { existsSync, realpathSync } from "node:fs";
 import { dirname, join, relative, isAbsolute } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -11,6 +14,8 @@ import { inspectRuntimeGeneration } from "./runtime-inspection.ts";
 /** Bind delegated native work to the destination's selected installed engine, without bootstrapping it. */
 export function providerRuntime(workspace: string, environment: NodeJS.ProcessEnv = process.env,
   implementation = fileURLToPath(import.meta.url)) {
+  const desktop = activeDesktopRuntime(workspace);
+  if (desktop) return desktop;
   workspace = realpathSync(workspace);
   let root: string | null = null;
   for (let path = workspace;; path = dirname(path)) {

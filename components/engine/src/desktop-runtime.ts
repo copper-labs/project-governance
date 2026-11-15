@@ -1,0 +1,53 @@
+/** Desktop invocation binds the existing immutable-generation registry without a project launcher.
+ * Detached children retain that same owner; legacy CLI/provider selection keeps its original path. */
+import { AsyncLocalStorage } from "node:async_hooks";
+import { realpathSync } from "node:fs";
+import { join, relative, isAbsolute } from "node:path";
+import { fileURLToPath } from "node:url";
+import { RuntimeGenerations } from "./runtime-generations.ts";
+import { inspectRuntimeGeneration } from "./runtime-inspection.ts";
+import type { RuntimeReader } from "./runtime-reader.ts";
+
+const invocation = new AsyncLocalStorage<{ reader: RuntimeReader; runtime: DesktopRuntime }>();
+export interface DesktopRuntime {
+  kind: "desktop";
+  root: string;
+  lockDigest: string;
+  registry: string;
+  revision: number;
+  directory: string;
+}
+
+/** Verify a serialized child obligation before running any project command from its package. */
+export function desktopRuntimeFromReader(workspace: string, reader: RuntimeReader,
+  implementation = fileURLToPath(import.meta.url)): DesktopRuntime {
+  if (reader.kind !== "desktop") throw new Error("desktop-runtime-reader-required");
+  const registry = new RuntimeGenerations(reader.registry);
+  try {
+    const state = registry.state();
+    if (state.maintenance || state.directory !== reader.directory || state.revision !== reader.revision ||
+        !state.readers.some(row => row.token === reader.token && row.owner === reader.owner && row.revision === reader.revision)) {
+      throw new Error("desktop-runtime-reader-changed");
+    }
+    const installed = inspectRuntimeGeneration(reader.directory);
+    const moduleRoot = join(installed.directory, "node_modules/@organta/project-governance/dist/engine/src");
+    const child = relative(moduleRoot, realpathSync(implementation));
+    if (!child || child === ".." || child.startsWith("../") || isAbsolute(child)) throw new Error("desktop-runtime-package-mismatch");
+    return { kind: "desktop", root: realpathSync(workspace), registry: realpathSync(reader.registry),
+      directory: installed.directory, revision: state.revision, lockDigest: String(installed.lockDigest) };
+  } finally { registry.close(); }
+}
+
+/** The entry owns admission; operation code cannot select another installed generation. */
+export function withDesktopRuntime<T>(workspace: string, reader: RuntimeReader, operation: () => T): T {
+  const runtime = desktopRuntimeFromReader(workspace, reader);
+  return invocation.run({ reader: { ...reader, registry: runtime.registry, directory: runtime.directory }, runtime }, operation);
+}
+
+export function desktopRuntimeReader() { return invocation.getStore()?.reader; }
+export function activeDesktopRuntime(workspace: string) {
+  const current = invocation.getStore();
+  if (!current) return null;
+  if (realpathSync(workspace) !== current.runtime.root) throw new Error("desktop-runtime-workspace-mismatch");
+  return { ...current.runtime };
+}

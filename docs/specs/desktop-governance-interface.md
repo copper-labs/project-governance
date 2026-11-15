@@ -19,14 +19,14 @@ retain authority until an explicit consuming-host migration.
 ## Implemented foundation
 
 `./desktop/v1` exports protocol 1, explicit project enrollment and task operations. The executable
-`project-governance-desktop` takes exactly a verified generation directory, workspace root and
-host-owned project ID. It refuses to execute outside that generation's installed package. The
+`project-governance-desktop` takes exactly a verified generation directory, workspace root,
+host-owned project ID and central generation registry path. It refuses to execute outside that generation's installed package. The
 existing package inspector verifies the original archive, dependency graph and installed tree;
 its archive digest and exact runtime version identify the initial capability announcement.
 
 Capabilities now include project binding, task start/resume/show/checkpoint, local context delivery,
-and captured-candidate check start/status/output/cancel. Local-commit and native-hook integration
-remain unimplemented. Capability negotiation must refuse
+captured-candidate check start/status/output/cancel and selected local commit/status. Native engine
+startup-hook coordination remains unimplemented. Capability negotiation must refuse
 consumers requiring unavailable methods. Advertising a method does not qualify an installed
 consumer journey; the consuming host must prove the exact package pair.
 
@@ -69,10 +69,52 @@ valid/fault/corrected checker sequence, stale candidate rejection, cross-task ru
 cancellation of a running checker. The checker reads the captured packet and emits its real protocol.
 The fixture waits for detached workers to finish before reclaiming its generated files.
 
+## Central execution and local Git hooks
+
+The desktop entry acquires the existing immutable-generation registry before serving requests.
+Detached checks and commits retain their own readers. An unresolved child blocks activation;
+normal component exit releases only its own reader. Selection uses the app-managed generation,
+not a repository-local launcher or lock. Legacy CLI and provider paths keep their existing selection.
+
+Trusted enrollment can install a complete external hook set and deliberately select it through
+Git's local/worktree configuration. It replaces recognized generated wiring only; authored hooks
+are preserved and require explicit reconciliation. Linked worktrees cannot silently change shared
+configuration. A complete registration is written before switching Git. Every commit and hook
+revalidates the registration, generation, project identity and executable hook bytes. Changed hooks
+block execution rather than bypass checks or fall back to an older runtime.
+
+Local commits reuse canonical selected-file commit handlers and original preservation checks.
+Unrelated staging remains untouched. Native pre-commit and commit-message handlers remain enabled;
+failed checks prevent commits. The desktop task identity and explicit state root propagate into
+those hooks. Trusted setup is not a model-callable operation and does not itself drain an old
+adopter installation: the consuming application must perform its declared cutover before real use.
+
+A packaged fixture without any project-local runtime proves hook rejection, corrected selected
+commit, preservation of unrelated staging, authored-hook refusal, hook-tampering refusal, retained
+readers, verified stdio startup and durable task response replay. The consuming application's
+private client separately proves check and native commit through its actual macOS write envelope,
+including denial of attempted app-state writes by project code.
+
+## Read-only macOS process observation
+
+macOS refuses the setuid `/bin/ps` executable inside the local execution envelope. The package
+therefore includes a small read-only process observer built from canonical C source on macOS.
+It only reads the kernel process table and reports snapshot/list data in the existing observer's
+formats. It cannot launch commands, signal processes, change permissions or write files. It runs
+inside the same envelope, with no escape or elevated helper permission. Existing unconstrained
+hosts keep `/bin/ps`; the native path is used only when macOS reports EPERM for that executable.
+
+The compiled helper is part of the verified payload and protected launch inputs. A missing or
+unsupported helper leaves observation unavailable; it cannot establish process absence or cleanup.
+Build requires the macOS developer compiler, while consuming the packaged helper does not. The
+current enclosed qualification is macOS arm64; additional platform recipes remain explicit work.
+Tests prove matching process fingerprints, caller enumeration and rejection of unsupported inputs.
+TypeScript still owns execution, policy, task state and all application logic.
+
 ## Qualification limits
 
-These source/compiled-export tests do not qualify automatic context delivery, native hook deferral,
-installed app check/commit execution, external-service isolation, runtime activation or app packaging. The transport's
+These tests do not qualify automatic native context delivery, model-engine startup-hook deferral,
+the complete desktop user journey, external-service isolation, adopter cutover or app packaging. The transport's
 verified-generation requirement uses the existing immutable package staging contract. Plain source
 execution cannot provide a non-null archive identity or impersonate a staged package. Local source
 exports support independent deterministic tests; installed and consumer proofs remain separate.
