@@ -139,3 +139,26 @@ mixed-candidate reproduction still needs its separate archive-bound check before
 Opus 5.5 high reviewed this narrow correction and rechecked its material documentation finding.
 No high/medium issue remains in the reviewed change. The final wording does not promise a standalone
 compiled checker entry that does not exist. No release, publication or adopter cutover is claimed.
+
+## Existing-generation upgrade batch — 2026-11-16
+
+A consuming host exposed a real upgrade gap: setup correctly rejects replacing an existing central
+generation, but no trusted public migration operation exists. Add the smallest explicit setup API,
+reuse canonical maintenance/backed activation and make verified desktop hooks move to revisioned
+directories. This is a generic component change, not an adopter-specific migration script.
+
+- [x] Source: trusted upgrade export; exact prior/target binding; consistent registry backup; reader
+  refusal; interruption/completed replay; same-registry verified managed-hook replacement.
+- [x] Focused checkpoint: `node --test components/engine/test/desktop-upgrade.test.ts` (seven cases)
+  and compiled build. Task/evidence stores are not relocated or opened by this upgrade operation.
+- [x] Independent source review and material-fix reconciliation. Opus 5.5 high closed all five
+  findings after backup/refusal, admission-race and held-readback corrections. No model fallback.
+- [ ] Built archive, clean staged installation and public-export consumer proof for an existing
+  generation, a real managed-hook handover and preserved task/evidence identity.
+- [ ] Consuming host upgrade/readback against existing application state. Evidence and product
+  identities remain with that consuming host. No publication, tag or other-adopter update is implied.
+
+Keep old hooks fail-closed after activation until enrollment installs their verified successor.
+The API does not clear a stale reader, reset registry identity or perform an implicit downgrade.
+The consuming host owns its selection-pointer journal; it must not import private implementation
+or write the generation registry. Consolidate package proof once this source batch is reviewed.

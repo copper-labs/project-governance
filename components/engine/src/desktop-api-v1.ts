@@ -19,6 +19,7 @@ import { RuntimeGenerations } from "./runtime-generations.ts";
 import { withDesktopRuntime, desktopRuntimeFromReader } from "./desktop-runtime.ts";
 import { installDesktopHooks } from "./desktop-hooks.ts";
 import { fileURLToPath } from "node:url";
+import { upgradeDesktopGeneration, type DesktopUpgrade } from "./desktop-upgrade.ts";
 
 export const DESKTOP_PROTOCOL_VERSION = 1;
 // Advertise only implemented operations. The complete G1 list is qualified incrementally.
@@ -133,7 +134,7 @@ export { installDesktopHooks, inspectDesktopHooks } from "./desktop-hooks.ts";
 export { withDesktopRuntime, desktopRuntimeFromReader } from "./desktop-runtime.ts";
 
 /** Trusted application setup only. It cannot select a new generation over existing readers/state. */
-export function initializeDesktopRuntime(generation: string, registryPath: string) {
+function desktopSelection(generation: string, registryPath: string, maintenanceToken?: string) {
   const installed = inspectRuntimeGeneration(generation);
   const packageRoot = join(installed.directory, "node_modules/@organta/project-governance");
   if (realpathSync(fileURLToPath(import.meta.url)) !== join(packageRoot, "dist/engine/src/desktop-api-v1.js")) {
@@ -144,12 +145,29 @@ export function initializeDesktopRuntime(generation: string, registryPath: strin
     const current = registry.state();
     if (current.directory === null && current.revision === 0) registry.activate(installed.directory, 0);
     else if (current.directory !== installed.directory) throw new Error("desktop-generation-migration-required");
-    if (registry.state().maintenance) throw new Error("desktop-runtime-maintenance");
+    if (registry.state().maintenance && registry.state().maintenance?.token !== maintenanceToken) throw new Error("desktop-runtime-maintenance");
     const entry = join(packageRoot, "dist/engine/src/desktop-stdio.js");
     return { protocol: DESKTOP_PROTOCOL_VERSION, generation: installed.directory, registry: realpathSync(registryPath),
       version: installed.runtimeVersion, artifactDigest: installed.archiveDigest, entry, entryDigest: fileDigest(entry),
-      executable: realpathSync(process.execPath), nodeDigest: fileDigest(realpathSync(process.execPath)), capabilities: DESKTOP_CAPABILITIES };
+      executable: realpathSync(process.execPath), nodeDigest: fileDigest(realpathSync(process.execPath)), capabilities: DESKTOP_CAPABILITIES,
+      revision: registry.state().revision };
   } finally { registry.close(); }
+}
+
+export function initializeDesktopRuntime(generation: string, registryPath: string) {
+  return desktopSelection(generation, registryPath);
+}
+
+/** Explicit trusted-host upgrade only; no model operation can replace the central generation. */
+export async function upgradeDesktopRuntime(generation: string, registryPath: string, request: DesktopUpgrade) {
+  const installed = inspectRuntimeGeneration(generation);
+  if (realpathSync(fileURLToPath(import.meta.url)) !== join(installed.directory, "node_modules/@organta/project-governance/dist/engine/src/desktop-api-v1.js"))
+    throw new Error("desktop-setup-package-mismatch");
+  let selection: ReturnType<typeof desktopSelection> | undefined;
+  await upgradeDesktopGeneration(installed.directory, registryPath, request, state => {
+    selection = desktopSelection(installed.directory, registryPath, state.maintenance ? request.operationId : undefined);
+  });
+  return selection!;
 }
 
 /** New enrollments only. Existing project-local owners require a deliberate consuming-host cutover. */

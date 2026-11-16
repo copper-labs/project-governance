@@ -97,7 +97,7 @@ export async function backupRuntimeState(registry: string, token: string, owner:
     durableJson(join(destination, "backup.json"), receipt);
     return receipt;
   } catch (error) {
-    if (created) durableJson(join(destination, "backup.json"), { version: receiptVersion, state: "failed", reason: "Backup incomplete; maintenance retained" });
+    if (created) durableJson(join(destination, "backup.json"), { version: receiptVersion, state: "failed", reason: "Backup incomplete" });
     throw error;
   } finally { for (const database of databases) database.close(); generations.close(); }
 }

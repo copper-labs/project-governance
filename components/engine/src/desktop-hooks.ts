@@ -64,9 +64,16 @@ export function installDesktopHooks(enrollment: DesktopEnrollment, runtime: Desk
   const previousHooksPath = configured(root);
   const oldDirectory = previousHooksPath ? (isAbsolute(previousHooksPath) ? previousHooksPath : join(root, previousHooksPath))
     : git(root, ["rev-parse", "--path-format=absolute", "--git-path", "hooks"]);
+  let managed = false;
+  if (existsDesktopRegistration(oldDirectory)) {
+    const prior = inspectDesktopHooks(root);
+    if (prior.runtime.registry !== runtime.registry || prior.enrollment.projectId !== enrollment.projectId || prior.runtime.revision >= runtime.revision)
+      throw new Error("desktop-hook-upgrade-owner-changed");
+    managed = true;
+  }
   try {
     if (realpathSync(oldDirectory) !== oldDirectory) throw new Error("desktop-existing-hook-alias");
-    for (const name of readdirSync(oldDirectory).filter(name => !name.endsWith(".sample"))) {
+    for (const name of managed ? [] : readdirSync(oldDirectory).filter(name => !name.endsWith(".sample"))) {
       if (!GIT_HOOKS.includes(name as GitHook) || narrativeFile(oldDirectory, name) !== gitHookLauncher(name as GitHook)) {
         throw new Error("desktop-authored-hooks-require-reconciliation");
       }
@@ -90,6 +97,11 @@ export function installDesktopHooks(enrollment: DesktopEnrollment, runtime: Desk
   if (configured(root) !== previousHooksPath) throw new Error("desktop-hook-owner-changed");
   git(root, ["config", worktreeConfig ? "--worktree" : "--local", "core.hooksPath", directory]);
   return inspectDesktopHooks(root, runtime);
+}
+
+function existsDesktopRegistration(directory: string) {
+  try { return lstatSync(join(directory, "registration.json")).isFile(); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return false; throw error; }
 }
 
 /** Native Git invokes the canonical hook handler under the registered central generation. */

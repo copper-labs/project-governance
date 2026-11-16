@@ -5,7 +5,7 @@ type: spec
 status: draft
 owner: project-governance
 created: 2026-11-15
-updated: 2026-11-15
+updated: 2026-11-16
 summary: Versioned native desktop component entry with explicit project binding and canonical task ownership.
 ---
 
@@ -40,6 +40,28 @@ Trusted applications can call `initializeDesktopRuntime` from the verified insta
 It initializes an empty central registry, returns the exact executable/entry/archive identities and
 refuses an implicit generation replacement. Repeating the same selection is safe. This setup surface
 does not appear in desktop operation capabilities or model-callable methods.
+`upgradeDesktopRuntime` is a separate trusted-host setup export, never a model capability. It
+requires the exact prior generation, a persisted UUID operation identity and a private backup
+directory. It reuses canonical maintenance, reader drain, consistent registry backup and backed
+activation. Live readers refuse before ordinary maintenance begins; no reader is cleared by
+assumption. A backup failure before activation releases owned maintenance and returns
+`desktop-upgrade-not-activated`; the host may retire only that refused intent and retry with a new
+backup directory. A reader racing admission is retained and ordinary old-generation admission is
+restored. The target package/entry identity is read back while maintenance is still held. An
+interruption or failed readback after activation retains maintenance and can resume the same backed
+operation. Completed replay cannot activate again. This replaces only the generation registry;
+project task/evidence stores keep their existing owners and locations. There is no automatic
+post-write downgrade or implicit alternate runtime.
+
+Initialization returns the selected registry revision. A consuming host uses a new hook directory
+for that revision. Enrollment can replace only a completely verified prior desktop hook set for
+the same project and registry at an older revision. It writes the complete new set before switching
+Git's hook pointer; modified/authored hooks refuse. Old hooks fail closed after registry activation
+until the project is re-enrolled. The host must prepare a project before admitting its work. This handover requires the managed Node
+executable to retain its canonical installed path; relocating an application is not qualified here.
+After activation, restoring only an older application bundle is unsupported: resume/repair the
+selected operation instead. No automatic pre-write rollback is exposed by this setup API.
+
 `prepareDesktopProject` reuses that selected generation and the existing hook installer. It refuses
 projects with a project-local runtime marker or lock until the consuming application performs its
 explicit cutover. These trusted calls let an application set up the canonical component without
