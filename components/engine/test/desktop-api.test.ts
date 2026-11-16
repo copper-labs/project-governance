@@ -4,6 +4,8 @@ import { mkdtempSync, rmSync, mkdirSync, renameSync, existsSync, writeFileSync }
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { DatabaseSync } from "node:sqlite";
 import { enrollDesktopProject, desktopOperation, DESKTOP_CAPABILITIES } from "../src/desktop-api-v1.ts";
 import { digest } from "../src/core.ts";
 import { Store } from "../../harness/src/store/store.ts";
@@ -94,4 +96,51 @@ test("durable desktop dispatch refuses replay after a new handler opens the same
   for await (const frame of desktopFrames((async function* () { yield '{"a":'; yield '1}\n{"b":2}\n'; })())) frames.push(frame);
   assert.deepEqual(frames, [{ a: 1 }, { b: 2 }]);
   await assert.rejects(async () => { for await (const unused of desktopFrames((async function* () { yield 'x'.repeat(1024 * 1024 + 1); })())) {} }, /too-large/);
+});
+
+test("private desktop instruction operations share a Git common store, reread fresh state and leave no request file", async t => {
+  const { dispatchDesktopRequest } = await import("../src/desktop-stdio.ts");
+  const f = fixture(t);
+  const git = (...args: string[]) => execFileSync("/usr/bin/git", ["-C", f.project, "-c", "core.hooksPath=/dev/null",
+    "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgSign=false", ...args]);
+  git("commit", "--allow-empty", "-qm", "Initialize");
+  const linkedPath = join(f.root, "linked");
+  git("worktree", "add", "--detach", "-q", linkedPath);
+  const linked = enrollDesktopProject("linked-project", linkedPath), other = fixture(t);
+  const read = f.request("instructions.read", {});
+  const initial = await dispatchDesktopRequest(f.enrollment, read);
+  const instruction = { id: randomUUID(), text: "Only this project should use this text." };
+  const save = f.request("instructions.save", { instruction }, { expectedRevision: 0 });
+  const saved = await dispatchDesktopRequest(f.enrollment, save);
+  assert.equal(saved.status, "succeeded");
+  assert.ok(!JSON.stringify(saved).includes(instruction.text));
+  const current = await dispatchDesktopRequest(f.enrollment, read);
+  assert.notDeepEqual(current.result, initial.result);
+  assert.ok(JSON.stringify(current.result).includes(instruction.text));
+  assert.deepEqual((await dispatchDesktopRequest(linked, { ...read, projectId: linked.projectId, worktreeId: linked.worktreeId })).result, current.result);
+  const distinct = await dispatchDesktopRequest(other.enrollment, other.request("instructions.read", {}));
+  assert.equal(distinct.status, "succeeded");
+  const unrelated = distinct.result as { repositoryId: string; instructions: unknown[] };
+  assert.deepEqual(unrelated.instructions, []);
+  assert.notEqual(unrelated.repositoryId, (saved.result as { repositoryId: string }).repositoryId);
+  const replay = await dispatchDesktopRequest(f.enrollment, save);
+  assert.equal(replay.status, "failed");
+  assert.deepEqual(replay.error, { code: "desktop-instruction-conflict", revision: 1, remainingItems: 31,
+    remainingBytes: 16 * 1024 - Buffer.byteLength(instruction.text) });
+  const badScope = await dispatchDesktopRequest(f.enrollment, { ...save, taskId: "not-a-project-operation" });
+  assert.deepEqual(badScope.error, { code: "desktop-instruction-scope" });
+  const tooLarge = await dispatchDesktopRequest(f.enrollment, { ...save, params: { instruction: { ...instruction, text: "🧵".repeat(257) } }, expectedRevision: 1 });
+  assert.deepEqual(tooLarge.error, { code: "desktop-instruction-size" });
+  const malformed = await dispatchDesktopRequest(f.enrollment, { ...save, expectedRevision: 1.5 });
+  assert.deepEqual(malformed.error, { code: "desktop-instruction-invalid" });
+
+  // A failed ledger write should remain distinguishable from a verified refusal.
+  const db = new DatabaseSync(f.enrollment.database);
+  try { db.exec("CREATE TRIGGER fail_removal BEFORE DELETE ON project_instruction BEGIN SELECT RAISE(ABORT, 'synthetic I/O failure'); END"); }
+  finally { db.close(); }
+  const remove = f.request("instructions.remove", { id: instruction.id }, { expectedRevision: 1 });
+  await assert.rejects(dispatchDesktopRequest(f.enrollment, remove), { message: "desktop-dispatch-unknown" });
+  assert.deepEqual((await dispatchDesktopRequest(f.enrollment, read)).result, current.result);
+  assert.equal(existsSync(join(dirname(f.enrollment.database), "desktop-requests")), false);
+  assert.ok(DESKTOP_CAPABILITIES.includes("instructions.replace"));
 });

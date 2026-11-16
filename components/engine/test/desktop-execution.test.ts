@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID, createHash } from "node:crypto";
 import { processLiveFingerprint } from "../src/process-owner.ts";
+import { contextStateRoot } from "../src/context-command.ts";
 import { enrollDesktopProject, desktopOperation } from "@organta/project-governance/desktop/v1";
 
 function checkHandle(value: unknown) {
@@ -62,6 +63,29 @@ test("public desktop API delivers required local context and checks the real uns
   assert.equal(context.ready, true, JSON.stringify(packet.result));
   assert.ok(context.entries.some(entry => entry.content.includes("preserve the active owner")));
   await assert.rejects(desktopOperation(binding, request("context.read", { ...params, question: "Verify", retrieval: "semantic" }, task)), /request-invalid/);
+
+  const savedText = "This saved instruction must only be returned by a project read.";
+  const instruction = { id: randomUUID(), text: savedText };
+  const saved = await desktopOperation(binding, request("instructions.save", { instruction }, { expectedRevision: 0 }));
+  assert.equal(saved.status, "succeeded");
+  const set = saved.result as { repositoryId: string; revision: number; digest: string };
+  const expected = { repository_id: set.repositoryId, revision: set.revision, digest: set.digest, maximum_optional_bytes: 0 };
+  const stdio = "../../../dist/engine/src/desktop-stdio.js";
+  const { dispatchDesktopRequest } = await import(stdio) as typeof import("../src/desktop-stdio.ts");
+  const boundRequest = request("context.read", { ...params, question: "Verify local change", retrieval: "local",
+    project_instructions: expected }, task);
+  const bound = await dispatchDesktopRequest(binding, boundRequest);
+  const prepared = bound.result as { ready: boolean; receiptId: string; projectInstructions: unknown; optionalBudget: number };
+  assert.equal(prepared.ready, true);
+  assert.equal(prepared.optionalBudget, 0);
+  assert.deepEqual(prepared.projectInstructions, { repositoryId: expected.repository_id, revision: expected.revision,
+    digest: expected.digest, items: [{ id: instruction.id, revision: 1 }] });
+  const receipt = readFileSync(join(contextStateRoot(project), "routes", `${prepared.receiptId}.json`), "utf8");
+  assert.deepEqual(JSON.parse(receipt).projectInstructions, prepared.projectInstructions);
+  assert.ok(!receipt.includes(savedText) && !JSON.stringify(prepared).includes(savedText));
+  await desktopOperation(binding, request("instructions.remove", { id: instruction.id }, { expectedRevision: 1 }));
+  await assert.rejects(dispatchDesktopRequest(binding, boundRequest), /desktop-context-instructions-changed/u);
+
   const waitWorker = async (directory: string) => {
     const owner = JSON.parse(readFileSync(join(directory, "run.json"), "utf8")).owner as { pid: number; fingerprint: string };
     const deadline = Date.now() + 5000;

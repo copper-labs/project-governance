@@ -49,6 +49,7 @@ import { declaredDocuments } from "./checkers/document-links.ts";
 import { SOURCE_CAPTURE_MAX_BYTES, SOURCE_CAPTURE_BATCH_MAX_BYTES } from "./source-capture-limits.ts";
 import { lexicalContextOrder } from "./context-ranking.ts";
 import { writeContextRecord } from "./context-records.ts";
+import type { ProjectInstructionReference } from "../../harness/src/model/project-instructions.ts";
 
 export interface ContextRouteOptions extends DecisionOptions {
   operationStartedAt?: number;
@@ -56,6 +57,7 @@ export interface ContextRouteOptions extends DecisionOptions {
   workspaceCatalog?: boolean;
   provisionalScope?: BudgetScope;
   maximumOptionalBytes?: number;
+  projectInstructions?: ProjectInstructionReference;
   historyHints?: string[];
   promptEntry?: boolean;
   retrievalEvent?: string;
@@ -489,6 +491,7 @@ async function capturedContextRoute(args: string[], root: string, assetRoot: str
   }
   const identity = { retrievalMode: requestedRetrieval, revision, taskDigest: digest(task), configDigests, routingPaths, route: route.selected?.id ?? null,
     contextBudget: route.budget, contextBudgetAuthority: route.budgetAuthority,
+    ...(options.projectInstructions ? { projectInstructions: options.projectInstructions } : {}),
     source: { mode: scope.mode, base: scope.base_ref, changes: scope.subject_digest },
     context: packet.entries.map(({ content, ...entry }) => entry),
     skills: packet.skills?.entries.map(({ content, reasons, ...entry }) => entry) ?? [],
@@ -606,6 +609,7 @@ async function capturedContextRoute(args: string[], root: string, assetRoot: str
       ...(metadata?.decisions.map(item => item.receiptId) ?? []), ...(passageAdvice?.decisions.map(item => item.receiptId) ?? [])].filter((id): id is string => typeof id === "string") });
   if (staleSources.length) throw new Error("Context sources changed while preparing the routed packet");
   return { ...packet, execution, taskFacts, route, routingPaths, receiptId, receiptPersisted, inputDigest: receipt.inputDigest, revision, source: identity.source,
+    ...(identity.projectInstructions ? { projectInstructions: identity.projectInstructions } : {}),
     timing: receipt.timing,
     projection: receipt.projection,
     expansion: expansion ? { ...expansion, argv: expansion.nextStep ? ["project-governance", "context-route", "--entry", expansion.entry,

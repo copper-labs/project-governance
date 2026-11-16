@@ -20,11 +20,19 @@ import { withDesktopRuntime, desktopRuntimeFromReader } from "./desktop-runtime.
 import { installDesktopHooks } from "./desktop-hooks.ts";
 import { fileURLToPath } from "node:url";
 import { upgradeDesktopGeneration, type DesktopUpgrade } from "./desktop-upgrade.ts";
+import { Store } from "../../harness/src/store/store.ts";
+import { isDesktopInstructionOperation, parseProjectInstructionChange, projectInstructionOperations,
+  ProjectInstructionRefusal, type ProjectInstructionSet } from "../../harness/src/model/project-instructions.ts";
+
+export { applyProjectInstructionChange, projectInstructionSetDigest, ProjectInstructionRefusal } from "../../harness/src/model/project-instructions.ts";
+export type { ProjectInstruction, ProjectInstructionChange, ProjectInstructionEntry, ProjectInstructionReference,
+  ProjectInstructionSet } from "../../harness/src/model/project-instructions.ts";
 
 export const DESKTOP_PROTOCOL_VERSION = 1;
 // Advertise only implemented operations. The complete G1 list is qualified incrementally.
 export const DESKTOP_CAPABILITIES = ["project.bind", "task.start", "task.resume", "task.show", "task.checkpoint",
-  "context.read", "check.start", "check.status", "check.output", "check.cancel", "commit.start", "commit.status"] as const;
+  "context.read", "check.start", "check.status", "check.output", "check.cancel", "commit.start", "commit.status",
+  ...projectInstructionOperations] as const;
 
 export interface DesktopEnrollment {
   projectId: string;
@@ -80,6 +88,35 @@ const operations: Record<string, string> = {
   "check.output": "check-output", "check.cancel": "check-cancel", "commit.start": "commit", "commit.status": "commit-status",
 };
 
+type DesktopResponseIdentity = { protocol: 1; requestId: string; projectId: string; worktreeId: string };
+type DesktopSuccess<Payload> = DesktopResponseIdentity & { status: "succeeded"; result: Payload; error?: never };
+type DesktopResponse<Payload> = DesktopSuccess<Payload> | (DesktopResponseIdentity &
+  { status: "failed"; error: { code: string; revision?: number; remainingItems?: number; remainingBytes?: number }; result?: never });
+
+function desktopInstructions(binding: DesktopEnrollment, input: Record<string, unknown>, operation: typeof projectInstructionOperations[number],
+  requestId: string): DesktopResponse<ProjectInstructionSet | Omit<ProjectInstructionSet, "instructions">> {
+  const response = { protocol: 1, requestId, projectId: binding.projectId, worktreeId: binding.worktreeId } as const;
+  const expected = input.expectedRevision;
+  const read = operation === "instructions.read";
+  try {
+    if (input.taskId !== undefined) throw new ProjectInstructionRefusal("scope");
+    if (read ? expected !== undefined : typeof expected !== "number" || !Number.isSafeInteger(expected) || expected < 0)
+      throw new ProjectInstructionRefusal("invalid");
+    const change = parseProjectInstructionChange(operation, input.params);
+    const store = new Store(binding.database, { readOnly: read && existsSync(binding.database) });
+    try {
+      if (!change) return { ...response, status: "succeeded", result: store.readProjectInstructions() };
+      const { instructions: _instructions, ...result } = store.changeProjectInstructions(expected as number, change);
+      return { ...response, status: "succeeded", result };
+    } finally { store.close(); }
+  } catch (error) {
+    if (error instanceof ProjectInstructionRefusal)
+      return { ...response, status: "failed", error: { code: error.message, ...error.allowance } };
+    if (read) return { ...response, status: "failed", error: { code: "desktop-instruction-store-unavailable" } };
+    throw new Error("desktop-dispatch-unknown");
+  }
+}
+
 /** Calls the same canonical task/evidence owners as existing adapters, under an honest desktop identity. */
 export async function desktopOperation(binding: DesktopEnrollment, raw: unknown) {
   const input = object(raw);
@@ -89,6 +126,7 @@ export async function desktopOperation(binding: DesktopEnrollment, raw: unknown)
   }
   const requestId = text(input.requestId, "request ID", 160), operation = text(input.operation, "operation", 160);
   const context = assertEnrollment(binding);
+  if (isDesktopInstructionOperation(operation)) return desktopInstructions(binding, input, operation, requestId);
   const params = object(input.params);
   const result = await withEnrolledWorkContext(context, binding.database, async () => {
     if (defaultDbPath(context.worktree) !== binding.database) throw new Error("desktop-store-binding-mismatch");
@@ -104,17 +142,31 @@ export async function desktopOperation(binding: DesktopEnrollment, raw: unknown)
       ...(input.expectedRevision === undefined ? {} : { expected_version: input.expectedRevision }) };
     const schema = structuredClone(COWORK_INPUTS[mapped]!) as { properties: Record<string, unknown> };
     if (schema.properties.session) schema.properties.session = { type: "string", pattern: "^desktop:[a-f0-9-]{36}$" };
-    if (operation === "context.read") schema.properties.retrieval = { enum: ["none", "local"] };
+    if (operation === "context.read") {
+      schema.properties.retrieval = { enum: ["none", "local"] };
+      schema.properties.project_instructions = { type: "object", additionalProperties: false, required: ["repository_id", "revision", "digest", "maximum_optional_bytes"], properties: {
+        repository_id: { type: "string", maxLength: 36 }, revision: { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER },
+        digest: { type: "string", pattern: "^sha256:[a-f0-9]{64}$" }, maximum_optional_bytes: { type: "integer", minimum: 0, maximum: 256 * 1024 },
+      } };
+    }
     if (schemaErrors(schema, value).length) throw new Error("desktop-request-invalid");
     if (operation === "task.start") return coworkTaskStart(context.worktree, value as unknown as Parameters<typeof coworkTaskStart>[1], "desktop");
     if (operation === "task.resume") return coworkTaskResume(context.worktree, value as unknown as Parameters<typeof coworkTaskResume>[1], "desktop");
     const taskBinding = value as unknown as CoworkBinding;
     if (operation === "task.checkpoint") return coworkCheckpoint(context.worktree, taskBinding, value);
     if (operation === "context.read") {
-      withCoworkBinding(context.worktree, taskBinding, true, () => {});
+      const expected = value.project_instructions as { repository_id: string; revision: number; digest: string; maximum_optional_bytes: number } | undefined;
+      const reference = withCoworkBinding(context.worktree, taskBinding, true, ({ store }) => {
+        if (!expected) return undefined;
+        const { repositoryId, revision, digest, instructions } = store.readProjectInstructions();
+        if (repositoryId !== expected.repository_id || revision !== expected.revision || digest !== expected.digest)
+          throw new Error("desktop-context-instructions-changed");
+        return { repositoryId, revision, digest, items: instructions.map(({ id, revision }) => ({ id, revision })) };
+      });
       return contextRouteCommand([`--task=${value.question as string}`, "--retrieval", value.retrieval as string,
         "--decision-task", taskBinding.task_id, "--revision", String(taskBinding.expected_version)],
-        context.worktree, undefined, undefined, { session: taskBinding.session });
+        context.worktree, undefined, undefined, { session: taskBinding.session,
+          ...(reference && expected ? { projectInstructions: reference, maximumOptionalBytes: expected.maximum_optional_bytes } : {}) });
     }
     if (operation === "commit.start") return coworkCommit(context.worktree, value as unknown as Parameters<typeof coworkCommit>[1]);
     if (operation === "commit.status") return coworkCommitStatus(context.worktree, value as unknown as Parameters<typeof coworkCommitStatus>[1]);
@@ -127,7 +179,9 @@ export async function desktopOperation(binding: DesktopEnrollment, raw: unknown)
       usage: store.usageTotals(taskBinding.task_id), evidence: store.listEvidence(taskBinding.task_id),
     }));
   });
-  return { protocol: 1, requestId, projectId: binding.projectId, worktreeId: binding.worktreeId, status: "succeeded", result };
+  const response: DesktopSuccess<typeof result> = { protocol: 1, requestId, projectId: binding.projectId, worktreeId: binding.worktreeId,
+    status: "succeeded", result };
+  return response;
 }
 
 export { installDesktopHooks, inspectDesktopHooks } from "./desktop-hooks.ts";

@@ -80,6 +80,23 @@ Changed input under the same ID is rejected. An interrupted dispatch remains unk
 reconciled; it is never automatically executed again. These receipts need lifecycle/retention work
 with their owning storage batch before normal long-lived operation is qualified.
 
+### Project instructions
+
+The enrolled private desktop channel advertises `instructions.read`, `instructions.save`,
+`instructions.replace` and `instructions.remove`. These operations target the Git common store and
+take no task or session. `read` takes empty parameters. The host supplies `expectedRevision` for
+each mutation and generates entry IDs. `save` takes `instruction`, `replace` takes the complete
+`instructions` list, and `remove` takes `id`. Each entry supplies `id`, `text` and an optional
+`source` with `chatId` and `messageId`. The store sets repository scope and operator origin.
+
+The result includes repository ID, set revision, digest and remaining capacity. `read` also returns
+the active rows and is the only operation that returns their text.
+Conflicts and invalid requests return a definite `failed` response. A write with an unconfirmed
+outcome returns `unknown` over stdio. These four operations bypass the persistent request cache.
+Reads return the current set and accepted writes consume one revision. The host owns authorization,
+pending-intent recovery and message-reference validation. The desktop export exposes the shared
+digest and change calculation for predicting committed state without opening the database.
+
 ## Context and check behavior
 
 Context uses the canonical router under the explicit desktop task/session binding. Required project
@@ -87,6 +104,13 @@ instructions remain required; missing or unready routing is not converted to a s
 The initial desktop route accepts `none` and `local` retrieval, with no inference API prerequisite.
 It rejects semantic-selection requests until that optional consumer journey is separately qualified.
 Native prompt hooks still need session-scoped ownership coordination before automatic delivery.
+
+A consuming host may bind `context.read` to its validated set with `project_instructions` containing
+`repository_id`, `revision`, `digest` and `maximum_optional_bytes`. The route verifies the current
+canonical set and records the matching set and item references in its receipt. It applies the caller's
+optional byte ceiling and returns the references without instruction text. Repeated bound reads
+recheck the current set instead of replaying a cached response. The host owns trusted input
+rendering. Existing calls without a set reference keep the original context behavior.
 
 Checks reuse the existing captured-candidate and detached check owners. Candidate bytes and their
 expected identities are verified before dispatch. An empty staged index cannot substitute for the

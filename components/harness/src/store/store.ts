@@ -5,6 +5,8 @@ import { dirname, join } from "node:path";
 import { SCHEMA, SCHEMA_VERSION, V5, V6 } from "./schema.ts";
 import { ExecutionStateUnavailable, RevisionConflict, type Action, type ActionStatus, type Artifact, type Evidence, type Task, type TaskItem, type TaskMode, type TaskStatus, type Usage, type Attempt, type Checkpoint, type LedgerEvent, type ExecutionBinding, } from "../model/types.ts";
 import { parsePlanReference } from "../model/plan-reference.ts";
+import type { ProjectInstructionChange } from "../model/project-instructions.ts";
+import { readProjectInstructions, writeProjectInstructions } from "./project-instructions.ts";
 const now = (): string => new Date().toISOString();
 export class StoreSchemaMismatch extends Error {
     constructor() { super("read-only inspection needs the current store schema"); }
@@ -86,6 +88,12 @@ export class Store {
     }
     close(): void {
         this.#db.close();
+    }
+    readProjectInstructions() {
+        return readProjectInstructions(this.#db);
+    }
+    changeProjectInstructions(expectedRevision: number, change: ProjectInstructionChange) {
+        return this.atomic(() => writeProjectInstructions(this.#db, expectedRevision, change));
     }
     // ---------------------------------------------------------------- tasks
     createTask(outcome: string, items: Omit<TaskItem, "seq" | "revoked">[], meta: {

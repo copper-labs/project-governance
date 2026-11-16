@@ -5,6 +5,7 @@ import { realpathSync, existsSync, mkdirSync, openSync, writeSync, fsyncSync, cl
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { enrollDesktopProject, desktopOperation, DESKTOP_CAPABILITIES } from "./desktop-api-v1.ts";
+import { isDesktopInstructionOperation } from "../../harness/src/model/project-instructions.ts";
 import { inspectRuntimeGeneration } from "./runtime-inspection.ts";
 import { narrativeFile } from "./narrative-inputs.ts";
 import { randomUUID } from "node:crypto";
@@ -36,6 +37,11 @@ export async function dispatchDesktopRequest(binding: ReturnType<typeof enrollDe
   const input = object(raw), requestId = text(input.requestId, "request ID", 160);
   if (input.protocol !== 1 || input.projectId !== binding.projectId || input.worktreeId !== binding.worktreeId) {
     throw new Error("desktop-request-binding-mismatch");
+  }
+  // Project writes have revision checks. Bound reads must revalidate the live set on replay.
+  if (isDesktopInstructionOperation(input.operation) || (input.operation === "context.read" &&
+      input.params && typeof input.params === "object" && Object.hasOwn(input.params, "project_instructions"))) {
+    return desktopOperation(binding, input);
   }
   const path = join(dirname(binding.database), "desktop-requests", digest({ project: binding.projectId, requestId }).slice(7) + ".json");
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });

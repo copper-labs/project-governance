@@ -5,7 +5,7 @@ type: spec
 status: current
 owner: project-harness
 created: 2026-09-19
-updated: 2026-09-19
+updated: 2026-11-16
 summary: Current architecture-reset contract; implementation and qualification limits are explicit.
 ---
 
@@ -29,6 +29,14 @@ transaction; keep a coherent backup before adopting a new runtime in an importan
 
 Task versions are append-only. Action current state uses compare-and-set with legal transitions;
 ledger events retain transitions and reconciliation. SQLite does not make external effects atomic.
+
+Desktop project instructions use a separately versioned current-set table. The first accepted
+mutation initializes it and advances the set revision from zero. Edits, full-set replacement and
+removals atomically compare and advance that revision. An emptied set retains its revision. Limits
+are 1 KiB of UTF-8 per instruction, 32 active instructions and 16 KiB of active text per repository.
+SQLite page reuse handles ordinary edits and removals. The store keeps only current rows. The
+[desktop contract](../../../../docs/specs/desktop-governance-interface.md#project-instructions)
+describes host authorization and delivery scope.
 
 ## Identity and portability
 
