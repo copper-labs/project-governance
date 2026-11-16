@@ -285,6 +285,13 @@ when its header or signature changes. Dependency freshness evaluates only coordi
 updated between the packet's before- and after-images. Existing comment debt and unchanged
 dependency tuples do not become implementation scope.
 
+A selected dependency pack receives the whole captured candidate, including ordinary source and
+policy/evidence paths. An explicit candidate path list does not ask the pack to parse those files as
+dependency formats. The pack evaluates its governed manifests and configuration from the original
+captured subject; missing freshness evidence, malformed governed inputs and removed required policy
+still block. Unsupported dependency ecosystems remain outside this pack's declared format coverage;
+an ignored path is not proof for that format. The retained Python checker remains a separate owner.
+
 Pre-commit secret proof deliberately includes bytes present only in the staged index. When the
 secrets pack is selected, pre-push, deliberate full pre-PR, CI-PR, and release retain their declared
 live publishable worktree-and-index secret surfaces and report no pack digest. The shipped narrow

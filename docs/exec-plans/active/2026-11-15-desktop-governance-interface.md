@@ -119,3 +119,23 @@ runtime owners remain untouched and require deliberate cutover. At this batch ch
 root typecheck, affected desktop/hook tests, archive and clean installed consumer proof. Keep full
 application/native-session qualification with the consuming host. This extends the local candidate;
 it does not publish a release or upgrade an adopter.
+
+## Mixed captured dependency candidate correction
+
+A selected dependency pack previously rejected ordinary source and freshness-evidence paths in an
+explicit captured candidate as unsupported dependency formats. Normalize explicit selection to
+changed-mode evaluation at the built-in dependency pack boundary, preserving the original captured
+subject, records, comparison base and digest. Required-policy removal, malformed governed manifests
+and missing exact freshness evidence still fail. Unsupported ecosystems remain outside the declared
+pack coverage; the retained Python owner is unchanged.
+
+The focused regression reproduced the source/evidence-path rejection before the fix. Seven affected
+built-in/dependency tests passed afterward; the final mixed-candidate case also pins each blocking
+status. Root typecheck and compiled build passed. A newly built bundled archive passed clean installed
+desktop proof through its public export: rejected/accepted native commits preserve unrelated staging,
+the verified stdio handshake succeeds, and graceful shutdown completes. The consuming application's
+mixed-candidate reproduction still needs its separate archive-bound check before adopter qualification.
+
+Opus 5.5 high reviewed this narrow correction and rechecked its material documentation finding.
+No high/medium issue remains in the reviewed change. The final wording does not promise a standalone
+compiled checker entry that does not exist. No release, publication or adopter cutover is claimed.

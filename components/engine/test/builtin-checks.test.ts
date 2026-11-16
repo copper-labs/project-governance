@@ -10,6 +10,45 @@ import { PackagedCheckerAssets } from "../src/checker-assets.ts";
 import { resolveChangeScope, ValidationSubject } from "../src/change-subject.ts";
 const defaults = fileURLToPath(new URL("../../../src/project_governance_runtime/defaults/", import.meta.url));
 
+test("dependency pack evaluates mixed explicit candidates without treating source paths as dependency requests", async () => {
+  const root = mkdtempSync(join(tmpdir(), "builtin-dependency-scope-"));
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: root, stdio: "pipe" });
+  try {
+    git("init", "-q");
+    mkdirSync(join(root, "config/policies"), { recursive: true });
+    cpSync(join(defaults, "policies/dependency-freshness.yaml"), join(root, "config/policies/dependency-freshness.yaml"));
+    writeFileSync(join(root, "package.json"), '{"dependencies":{}}');
+    writeFileSync(join(root, "source.ts"), "export const value = 1;\n");
+    git("add", "."); git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "Baseline");
+    const run = async (paths: string[]) => {
+      const scope = resolveChangeScope(root, { paths, baseRef: "HEAD" });
+      assert.equal(scope.mode, "explicit");
+      return runBuiltinCheck({ id: "dependencies", packId: "dependencies", scope, subject: new ValidationSubject(root, scope),
+        assets: new PackagedCheckerAssets(defaults), packIds: new Set(["dependencies"]), stage: "batch", asOf: "2026-09-20T12:00:00Z" });
+    };
+    writeFileSync(join(root, "package.json"), '{"dependencies":{"pkg":"1.2.3"}}');
+    writeFileSync(join(root, "source.ts"), "export const value = 2;\n");
+    writeFileSync(join(root, "config/policies/dependency-freshness-evidence.yaml"), JSON.stringify({ version: 2, owner: "team", records: [{ ecosystem: "npm", name: "pkg", version: "1.2.3", artifact_type: "direct", published_at: "2026-09-01", evaluated_at: "2026-09-15", source_url: "https://registry.npmjs.org/pkg/1.2.3" }] }));
+    const paths = ["package.json", "source.ts", "config/policies/dependency-freshness-evidence.yaml"];
+    const accepted = await run(paths);
+    assert.equal(accepted.status, "passed", JSON.stringify(accepted));
+    assert.equal((accepted as { checked?: Record<string, unknown>[] }).checked?.[0]?.["status"], "evidence-verified");
+    rmSync(join(root, "config/policies/dependency-freshness-evidence.yaml"));
+    const missingEvidence = await run(paths);
+    assert.equal(missingEvidence.status, "failed");
+    assert.ok(missingEvidence.findings.some(finding => finding.rule_id === "dependency.evidence-missing"));
+    writeFileSync(join(root, "package.json"), "{broken");
+    const malformed = await run(paths);
+    assert.equal(malformed.status, "failed");
+    assert.ok(malformed.findings.some(finding => finding.rule_id === "dependency.unsupported-format" && finding.path === "package.json"));
+    writeFileSync(join(root, "package.json"), '{"dependencies":{}}');
+    rmSync(join(root, "config/policies/dependency-freshness.yaml"));
+    const removed = await run([...paths, "config/policies/dependency-freshness.yaml"]);
+    assert.equal(removed.status, "failed");
+    assert.ok(removed.findings.some(finding => finding.rule_id === "dependency.policy-invalid"));
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
 test("shared invocation reaches every built-in and fails closed for missing required input", async () => {
   const root = mkdtempSync(join(tmpdir(), "builtin-checks-"));
   try {

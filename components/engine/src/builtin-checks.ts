@@ -90,8 +90,13 @@ export async function runBuiltinCheck(request: BuiltinCheckRequest) {
       case "pr-description":
         if (!request.pullRequest) return failures("Pull-request checking requires the exact title and body inputs.");
         return checkPrDescription(request.pullRequest.title, request.pullRequest.body, request.pullRequest.path);
-      case "dependencies": return checkDependencies(subject, scope, { policyPath: "config/policies/dependency-freshness.yaml",
-        evidencePath: "config/policies/dependency-freshness-evidence.yaml", overridesPath: "config/policies/dependency-freshness-overrides.yaml", asOf: request.asOf, defaultPolicy: assets.policy("dependency-freshness") });
+      case "dependencies": {
+        // A selected pack receives the whole candidate. Explicit paths select that candidate;
+        // they are not a request to parse every source/configuration file as a dependency format.
+        const dependencyScope = scope.mode === "explicit" ? { ...scope, mode: "changed" as const } : scope;
+        return checkDependencies(subject, dependencyScope, { policyPath: "config/policies/dependency-freshness.yaml",
+          evidencePath: "config/policies/dependency-freshness-evidence.yaml", overridesPath: "config/policies/dependency-freshness-overrides.yaml", asOf: request.asOf, defaultPolicy: assets.policy("dependency-freshness") });
+      }
       case "apple-dependencies": return await checkAppleDependencies(subject, scope, { policy: mapping("apple-dependencies"), exceptions: mapping("apple-dependency-exceptions"),
         schema: assets.schema("apple-dependency-exception"), workId: request.workId ?? "", today, stage: request.stage });
       case "comments": return await checkComments(subject, scope, { policy: document("source-comments"), registry: document("source-comment-adapters"),
