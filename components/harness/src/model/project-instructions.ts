@@ -111,6 +111,29 @@ export function projectInstructionSet(repositoryId: string, revision: number, in
     return { repositoryId, revision, digest: projectInstructionSetDigest(instructions), instructions, remainingItems, remainingBytes };
 }
 
+/** Validate a transport result before using it as the source of operator instructions. */
+export function parseProjectInstructionSet(raw: unknown): ProjectInstructionSet {
+    const value = fields(raw, ["repositoryId", "revision", "digest", "instructions", "remainingItems", "remainingBytes"]);
+    const repositoryId = instructionId(value.repositoryId), revision = value.revision;
+    if (typeof revision !== "number" || !Number.isSafeInteger(revision) || revision < 0 ||
+        !Array.isArray(value.instructions) || value.instructions.length > maxItems)
+        throw new ProjectInstructionRefusal("invalid");
+    const ids = new Set<string>();
+    const instructions = value.instructions.map(rawItem => {
+        const item = fields(rawItem, ["id", "text", "source", "revision", "scope", "origin"]);
+        const entry = parseProjectInstructionEntry({ id: item.id, text: item.text, source: item.source });
+        if (ids.has(entry.id) || typeof item.revision !== "number" || !Number.isSafeInteger(item.revision) ||
+            item.revision < 1 || item.revision > revision || item.scope !== "repository" || item.origin !== "operator")
+            throw new ProjectInstructionRefusal("invalid");
+        ids.add(entry.id);
+        return { ...entry, revision: item.revision, scope: item.scope, origin: item.origin } as const;
+    });
+    const result = projectInstructionSet(repositoryId, revision, instructions);
+    if (result.remainingBytes < 0 || value.remainingBytes !== result.remainingBytes || value.remainingItems !== result.remainingItems || value.digest !== result.digest)
+        throw new ProjectInstructionRefusal("invalid");
+    return result;
+}
+
 function sameEntry(before: ProjectInstructionEntry, next: ProjectInstructionEntry): boolean {
     return before.text === next.text && before.source?.chatId === next.source?.chatId && before.source?.messageId === next.source?.messageId;
 }

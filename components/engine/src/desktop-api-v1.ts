@@ -24,7 +24,7 @@ import { Store } from "../../harness/src/store/store.ts";
 import { isDesktopInstructionOperation, parseProjectInstructionChange, projectInstructionOperations,
   ProjectInstructionRefusal, type ProjectInstructionSet } from "../../harness/src/model/project-instructions.ts";
 
-export { applyProjectInstructionChange, projectInstructionSetDigest, ProjectInstructionRefusal } from "../../harness/src/model/project-instructions.ts";
+export { applyProjectInstructionChange, parseProjectInstructionSet, projectInstructionSetDigest, ProjectInstructionRefusal } from "../../harness/src/model/project-instructions.ts";
 export type { ProjectInstruction, ProjectInstructionChange, ProjectInstructionEntry, ProjectInstructionReference,
   ProjectInstructionSet } from "../../harness/src/model/project-instructions.ts";
 

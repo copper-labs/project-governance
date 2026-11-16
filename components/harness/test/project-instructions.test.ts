@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
-import { applyProjectInstructionChange, projectInstructionSetDigest } from "../src/model/project-instructions.ts";
+import { applyProjectInstructionChange, parseProjectInstructionSet, projectInstructionSetDigest } from "../src/model/project-instructions.ts";
 import { Store } from "../src/store/store.ts";
 
 test("operator instructions retain source and revisions through edit, replacement, reopen and removal", t => {
@@ -63,6 +63,19 @@ test("failed aggregate, count and UTF-8 limits preserve the entire current set",
         assert.equal(count.remainingItems, 0);
         assert.throws(() => store.changeProjectInstructions(2, { kind: "save", instruction: entry("x") }), /instruction-capacity/);
         assert.deepEqual(store.readProjectInstructions(), count);
+    } finally { store.close(); }
+});
+
+test("a consumer validates text, identity, revisions and allowance against the canonical transport digest", () => {
+    const store = new Store(":memory:");
+    try {
+        const saved = store.changeProjectInstructions(0, { kind: "save", instruction: { id: randomUUID(), text: "Use the configured target", source: null } });
+        assert.deepEqual(parseProjectInstructionSet(JSON.parse(JSON.stringify(saved))), saved);
+        const [item] = saved.instructions;
+        for (const fault of [{ digest: "sha256:changed" }, { remainingItems: 0 }, { repositoryId: "foreign" }, { revision: 0 },
+            { instructions: [{ ...item, scope: "other-repository" }] }, { instructions: [item, item] }, { instructions: [{ ...item, text: "Changed" }] }]) {
+            assert.throws(() => parseProjectInstructionSet({ ...saved, ...fault }), /instruction-invalid/u);
+        }
     } finally { store.close(); }
 });
 

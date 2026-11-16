@@ -100,7 +100,8 @@ Conflicts and invalid requests return a definite `failed` response. A write with
 outcome returns `unknown` over stdio. These four operations bypass the persistent request cache.
 Reads return the current set and accepted writes consume one revision. The host owns authorization,
 pending-intent recovery and message-reference validation. The desktop export exposes the shared
-digest and change calculation for predicting committed state without opening the database.
+set parser, digest and change calculation. A desktop host can validate the bounded response and
+predict the committed set without opening the database.
 
 ## Context and check behavior
 
