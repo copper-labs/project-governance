@@ -62,6 +62,8 @@ try {
     rmSync(join(project, '.governance'), { recursive: true });
     const prepared = await api.prepareDesktopProject(staged.directory, registryPath, enrollment.projectId, project, join(root, 'hooks'));
     assert.equal(prepared.worktreeId, enrollment.worktreeId);
+    assert.deepEqual(prepared.repository, { commonDirectory: enrollment.commonDirectory,
+      filesystemIdentity: enrollment.commonFilesystemIdentity, storeDirectory: join(enrollment.commonDirectory, 'harness') });
     const hooks = { directory: prepared.hooksDirectory };
     assert.equal(existsSync(join(project, '.governance')), false);
     assert.equal(existsSync(join(project, 'config/governance/runtime.lock.yaml')), false);
@@ -101,6 +103,44 @@ try {
       }, { taskId: task.task.taskId, expectedRevision: task.task.version })), /hook-content-changed/);
       assert.equal(git('rev-parse', 'HEAD'), head);
     } finally { writeFileSync(hook, hookBytes); }
+    const linkedRoot = join(root, 'linked'), unusedHooks = join(root, 'linked-hooks');
+    git('worktree', 'add', '-qb', 'fixture-linked', linkedRoot);
+    const linked = await api.prepareDesktopProject(staged.directory, registryPath, 'linked-fixture', linkedRoot, unusedHooks);
+    assert.deepEqual(linked.repository, prepared.repository);
+    assert.notEqual(linked.worktreeId, prepared.worktreeId);
+    assert.equal(linked.hooksDirectory, hooks.directory);
+    assert.equal(git('config', '--local', '--get', 'core.hooksPath'), hooks.directory);
+    assert.equal(existsSync(unusedHooks), false);
+    const foreign = join(root, 'foreign');
+    execFileSync('/usr/bin/git', ['init', '-q', foreign]);
+    execFileSync('/usr/bin/git', ['-C', foreign, 'config', 'core.hooksPath', hooks.directory]);
+    await assert.rejects(api.prepareDesktopProject(staged.directory, registryPath, 'foreign-fixture', foreign, join(root, 'foreign-hooks')),
+      /desktop-hook-registration-mismatch/);
+    await api.withDesktopRuntime(linkedRoot, parent, async () => {
+      const binding = api.enrollDesktopProject(linked.projectId, linkedRoot);
+      const call = (operation, params, extra = {}) => api.desktopOperation(binding, { protocol: 1, requestId: randomUUID(),
+        projectId: binding.projectId, worktreeId: binding.worktreeId, operation, params, ...extra });
+      const { result: task } = await call('task.start', { outcome: 'Commit linked checkout work', scope: ['selected.proof'], acceptance: ['Native hooks pass'], constraints: [] });
+      const fixture = 'valid linked change\n';
+      writeFileSync(join(linkedRoot, 'selected.proof'), fixture);
+      const { result: started } = await call('commit.start', { session: task.session,
+        candidate: [{ path: 'selected.proof', expected: `sha256:${createHash('sha256').update(fixture).digest('hex')}` }],
+        message: 'Commit from the linked worktree\n\nThe shared registration verifies changes in the checkout that submits the commit.\n',
+      }, { taskId: task.task.taskId, expectedRevision: task.task.version });
+      const until = Date.now() + 45000;
+      let observed;
+      do {
+        observed = (await call('commit.status', { session: task.session, request_id: started.request_id }, { taskId: task.task.taskId })).result;
+        if (observed.state === 'terminal') break;
+        await new Promise(resolve => setTimeout(resolve, 100));
+      } while (Date.now() < until);
+      assert.equal(observed.state, 'terminal', JSON.stringify(observed));
+      assert.equal(observed.result?.status, 'committed', JSON.stringify(observed));
+      assert.equal(readFileSync(join(project, 'selected.proof'), 'utf8'), 'valid change\n');
+      assert.notEqual(execFileSync('/usr/bin/git', ['-C', linkedRoot, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(), head);
+      assert.equal(git('rev-parse', 'HEAD'), head);
+      console.log('Linked worktree reused the verified shared hook and committed in its own checkout');
+    });
     const packageRoot = join(staged.directory, 'node_modules/@organta/project-governance');
     const entry = JSON.parse(readFileSync(join(packageRoot, 'package.json'), 'utf8')).bin['project-governance-desktop'];
     child = spawn(process.execPath, [join(packageRoot, entry), staged.directory, project, enrollment.projectId, registryPath], {
@@ -112,6 +152,7 @@ try {
     const hello = JSON.parse(output.split('\n')[0] || '{}');
     assert.equal(hello.event, 'hello', stderr);
     assert.equal(hello.artifactDigest, `sha256:${createHash('sha256').update(readFileSync(archive)).digest('hex')}`);
+    assert.equal(hello.repositoryIdentity, prepared.repository.filesystemIdentity);
     assert.ok(hello.capabilities.includes('commit.start'));
     const wireRequest = request('task.start', { outcome: 'Stdio replay proof', scope: ['.'], acceptance: [], constraints: [] });
     child.stdin.write(JSON.stringify(wireRequest) + '\n');
@@ -131,7 +172,7 @@ try {
   while (registry.state().readers.length > 1 && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 100));
   assert.equal(registry.state().readers.length, 1, JSON.stringify(registry.state()));
   writeFileSync(join(root, 'RESULT.json'), JSON.stringify({ status: 'passed', generation: staged.directory,
-    cases: ['hook-rejection', 'selected-commit', 'unrelated-staging', 'no-project-runtime', 'verified-stdio', 'retained-reader-drain', 'authored-hook-preserved', 'hook-tampering-refused', 'active-generation-refused', 'stdio-task-replay'] }, null, 2));
+    cases: ['hook-rejection', 'selected-commit', 'unrelated-staging', 'no-project-runtime', 'verified-stdio', 'retained-reader-drain', 'authored-hook-preserved', 'hook-tampering-refused', 'active-generation-refused', 'linked-selected-commit', 'foreign-hook-refused', 'stdio-task-replay'] }, null, 2));
   const packageRoot = join(staged.directory, 'node_modules/@organta/project-governance');
   const entry = join(packageRoot, JSON.parse(readFileSync(join(packageRoot, 'package.json'), 'utf8')).bin['project-governance-desktop']);
   const sha = path => `sha256:${createHash('sha256').update(readFileSync(path)).digest('hex')}`;

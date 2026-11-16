@@ -66,6 +66,11 @@ selected operation instead. No automatic pre-write rollback is exposed by this s
 projects with a project-local runtime marker or lock until the consuming application performs its
 explicit cutover. These trusted calls let an application set up the canonical component without
 importing private registry or installer modules, copying package code or opening its database.
+The enrollment response includes `repository.commonDirectory`, `repository.filesystemIdentity`
+and `repository.storeDirectory`. Linked checkouts of the same repository share those values. The
+consumer protects the whole returned store directory against native-engine writes, including newly
+created files. Enrollment refuses unexpected aliases for the database, its SQLite sidecars and the
+desktop request directory. The private stdio handshake attests to the same `repositoryIdentity`.
 
 Requests bind protocol, request ID, project, worktree, operation and parameters. Task-bound requests
 also carry the task identity and expected revision for mutation. Unknown fields, reserved parameter
@@ -133,8 +138,11 @@ not a repository-local launcher or lock. Legacy CLI and provider paths keep thei
 
 Trusted enrollment can install a complete external hook set and deliberately select it through
 Git's local/worktree configuration. It replaces recognized generated wiring only; authored hooks
-are preserved and require explicit reconciliation. Linked worktrees cannot silently change shared
-configuration. A complete registration is written before switching Git. Every commit and hook
+are preserved and require explicit reconciliation. A linked checkout can reuse the existing shared
+hook owner after verifying the common Git directory, its local hook configuration and the current
+generation. The hook executes in the linked checkout with its own worktree binding. Conflicting
+owners are refused before changing Git configuration. A complete registration is written before
+switching Git. Every commit and hook
 revalidates the registration, generation, project identity and executable hook bytes. Changed hooks
 block execution rather than bypass checks or fall back to an older runtime.
 

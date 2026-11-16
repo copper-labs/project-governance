@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, mkdirSync, renameSync, existsSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, mkdirSync, renameSync, existsSync, writeFileSync, symlinkSync, linkSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { execFileSync } from "node:child_process";
@@ -62,6 +62,24 @@ test("replacing Git administration rejects prior enrollment", async t => {
   renameSync(join(f.project, ".git"), join(f.root, "old-git"));
   execFileSync("/usr/bin/git", ["init", "-q", f.project]);
   await assert.rejects(desktopOperation(f.enrollment, f.request("project.bind", {})), /enrollment-changed/);
+});
+
+test("desktop enrollment refuses aliases for the store, SQLite sidecars and request directory", async t => {
+  const { enrollment, project, root, request } = fixture(t);
+  const storeDirectory = dirname(enrollment.database);
+  const alternate = join(root, "alternate"); mkdirSync(alternate);
+  symlinkSync(alternate, storeDirectory);
+  await assert.rejects(desktopOperation(enrollment, request("project.bind", {})), /desktop-store-alias/u);
+  unlinkSync(storeDirectory); mkdirSync(storeDirectory);
+  for (const path of [enrollment.database, `${enrollment.database}-wal`, `${enrollment.database}-shm`,
+    `${enrollment.database}-journal`, join(storeDirectory, "desktop-requests")]) {
+    symlinkSync(join(alternate, "still-missing"), path);
+    assert.throws(() => enrollDesktopProject(enrollment.projectId, project), /desktop-store-alias/u);
+    unlinkSync(path);
+  }
+  const file = join(project, "writeable-db-alias"); writeFileSync(file, "synthetic");
+  linkSync(file, enrollment.database);
+  assert.throws(() => enrollDesktopProject(enrollment.projectId, project), /desktop-store-alias/u);
 });
 
 test("explicit async context never falls back to a sibling store and is isolated from normal callers", async t => {

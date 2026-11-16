@@ -91,7 +91,7 @@ export async function desktopStdio(args: string[]) {
   const binding = enrollDesktopProject(projectId, workspace);
   process.stdout.write(JSON.stringify({ event: "hello", protocol: 1, package: "@organta/project-governance",
     version: installed.runtimeVersion, artifactDigest: installed.archiveDigest,
-    capabilities: DESKTOP_CAPABILITIES, projectId, worktreeId: binding.worktreeId }) + "\n");
+    capabilities: DESKTOP_CAPABILITIES, projectId, worktreeId: binding.worktreeId, repositoryIdentity: binding.commonFilesystemIdentity }) + "\n");
   for await (const raw of desktopFrames(process.stdin)) {
     try { process.stdout.write(JSON.stringify(await dispatchDesktopRequest(binding, raw)) + "\n"); }
     catch (error) {

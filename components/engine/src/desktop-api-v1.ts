@@ -3,7 +3,7 @@
 
 import { coworkCommit, coworkCommitStatus } from "./cowork-commit.ts";
 import { execFileSync, spawnSync } from "node:child_process";
-import { realpathSync, statSync, existsSync } from "node:fs";
+import { realpathSync, statSync, lstatSync, existsSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { defaultDbPath, withEnrolledWorkContext, type WorkContext } from "../../harness/src/store/location.ts";
 import { coworkTaskStart, coworkTaskResume } from "./cowork-tasks.ts";
@@ -41,6 +41,8 @@ export interface DesktopEnrollment {
   commonDirectory: string;
   database: string;
   filesystemIdentity: string;
+  commonFilesystemIdentity: string;
+  linked: boolean;
 }
 
 function git(root: string, args: string[]) {
@@ -50,6 +52,12 @@ function git(root: string, args: string[]) {
 function identity(path: string) {
   const s = statSync(path, { bigint: true });
   return `${s.dev}:${s.ino}:${s.birthtimeNs}`;
+}
+
+function verifyStorePath(path: string, directory: boolean) {
+  const stat = lstatSync(path, { throwIfNoEntry: false });
+  if (stat && (directory ? !stat.isDirectory() : !stat.isFile() || stat.nlink !== 1))
+    throw new Error("desktop-store-alias");
 }
 
 /** Trusted host enrollment, not a model operation. No runtime or database comes from request bytes. */
@@ -65,12 +73,13 @@ export function enrollDesktopProject(projectId: string, root: string): DesktopEn
   if (branch.error || ![0, 1].includes(branch.status ?? -1)) throw new Error("desktop-branch-unavailable");
   const context: WorkContext = { worktree: root, branch: branch.status === 0 ? branch.stdout.trim() : null,
     locator: `fs:${s.dev}:${s.ino}:${s.birthtimeMs}` };
-  const database = join(commonDirectory, "harness/harness.db");
-  for (const path of [dirname(database), database]) {
-    if (existsSync(path) && realpathSync(path) !== path) throw new Error("desktop-store-alias");
-  }
+  const storeDirectory = join(commonDirectory, "harness"), database = join(storeDirectory, "harness.db");
+  verifyStorePath(storeDirectory, true);
+  verifyStorePath(join(storeDirectory, "desktop-requests"), true);
+  for (const suffix of ["", "-wal", "-shm", "-journal"]) verifyStorePath(`${database}${suffix}`, false);
+  const commonFilesystemIdentity = identity(commonDirectory);
   return { projectId, worktreeId: digest(context.locator), context, commonDirectory, database,
-    filesystemIdentity: `${identity(root)}:${identity(commonDirectory)}` };
+    filesystemIdentity: `${identity(root)}:${commonFilesystemIdentity}`, commonFilesystemIdentity, linked: admin !== commonDirectory };
 }
 
 function assertEnrollment(binding: DesktopEnrollment) {
@@ -236,7 +245,9 @@ export async function prepareDesktopProject(generation: string, registryPath: st
     return await withDesktopRuntime(workspace, { kind: "desktop", registry: runtime.registry, ...reader }, async () => {
       const binding = enrollDesktopProject(projectId, workspace);
       const installedHooks = installDesktopHooks(binding, desktopRuntimeFromReader(workspace, { kind: "desktop", registry: runtime.registry, ...reader }), hooksDirectory);
-      return { ...runtime, projectId, workspace, worktreeId: binding.worktreeId, hooksDirectory: installedHooks.directory };
+      return { ...runtime, projectId, workspace, worktreeId: binding.worktreeId, hooksDirectory: installedHooks.directory,
+        repository: { commonDirectory: binding.commonDirectory, filesystemIdentity: binding.commonFilesystemIdentity,
+          storeDirectory: dirname(binding.database) } };
     });
   } finally { try { registry.release(reader.token, reader.owner); } finally { registry.close(); } }
 }
