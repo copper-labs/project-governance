@@ -75,8 +75,11 @@ export function previewCheckPayloadRetention(input: Scope, now = Date.now()) {
   const registry = presentPath(input.registry), workspace = presentPath(input.workspace);
   let worktreeLocator: string | null = null;
   if (workspace) {
-    try { worktreeLocator = desktopWorktreeIdentity(workspace).locator; }
-    catch { /* An unavailable Git directory permits only recovery of an already admitted operation. */ }
+    try { worktreeLocator = desktopWorktreeIdentity(workspace, undefined, registry).locator; }
+    catch (error) {
+      if (error instanceof Error && error.message.startsWith("desktop-checkout-")) throw error;
+      // An unavailable Git directory permits only recovery of an already admitted operation.
+    }
   }
   const scope = { root: realpathSync(input.root), workspace: workspace ?? input.workspace, registry: registry ?? input.registry,
     registryIdentity: registry ? checkRetentionRegistryIdentity(registry) : null, worktreeLocator };

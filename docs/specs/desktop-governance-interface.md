@@ -261,6 +261,18 @@ switching Git. Every commit and hook
 revalidates the registration, generation, project identity and executable hook bytes. Changed hooks
 block execution rather than bypass checks or fall back to an older runtime.
 
+After trusted setup verifies the hook owner, the macOS runtime can record the checkout root,
+Git administrative directory and common Git directory by volume UUID, inode and creation time.
+These records live beside the selected runtime registry. They preserve the original worktree
+locator and common repository key so a device renumbering does not create a new task workspace
+or switch the check policy. Every use with that registry verifies the saved filesystem objects.
+A different object at the same path refuses entry. Setup can record an older registration while
+its original binding still verifies. A legacy registration that already lost that binding needs
+reconciliation before it can acquire the new identity records.
+If trusted creation is retrying a reserved branch at a missing destination, it can clear the
+old checkout identity after confirming the old Git administrative object is gone. The new checkout
+gets its own identity. Existing tasks, check results and holds retain their original keys.
+
 Local commits reuse canonical selected-file commit handlers and original preservation checks.
 Unrelated staging remains untouched. Native pre-commit and commit-message handlers remain enabled;
 failed checks prevent commits. The desktop task identity and explicit state root propagate into

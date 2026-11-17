@@ -17,7 +17,7 @@ import { schemaErrors } from "./schema-validation.ts";
 import { digest, object, text, fileDigest } from "./core.ts";
 import { inspectRuntimeGeneration } from "./runtime-inspection.ts";
 import { RuntimeGenerations } from "./runtime-generations.ts";
-import { activeDesktopRuntime, withDesktopRuntime, desktopRuntimeFromReader, desktopRuntimeCheckSandbox, desktopWorktreeIdentity } from "./desktop-runtime.ts";
+import { activeDesktopRuntime, withDesktopRuntime, desktopRuntimeFromReader, desktopRuntimeCheckSandbox, desktopRuntimeReader, desktopWorktreeIdentity } from "./desktop-runtime.ts";
 import { assertDesktopGitConfiguration, assertDesktopGitEnvironment, assertDesktopGitIdentity, desktopGitEnvironment, DESKTOP_GIT_EXECUTABLE, DESKTOP_GIT_HOOKS_REFUSED, DESKTOP_GIT_REFUSALS } from "./desktop-git-configuration.ts";
 import { DESKTOP_CHECK_POLICY_REQUIRED, requireDesktopCheckPolicy } from "./desktop-check-sandbox.ts";
 import { inspectDesktopHooks, installDesktopHooks, registeredDesktopCheckPolicy } from "./desktop-hooks.ts";
@@ -28,6 +28,7 @@ import { planDesktopIntegration, type DesktopIntegrationTip } from "./desktop-in
 import { isDesktopInstructionOperation, parseProjectInstructionChange, projectInstructionOperations,
   ProjectInstructionRefusal, type ProjectInstructionSet } from "../../harness/src/model/project-instructions.ts";
 import { desktopCheckRetentionOperation, desktopRetentionOperations, isDesktopRetentionOperation } from "./desktop-check-retention.ts";
+import { assertDesktopIdentityStorage, clearAbsentCheckoutIdentity, readDesktopRepositoryAlias } from "./desktop-checkout-identity.ts";
 
 export { applyProjectInstructionChange, parseProjectInstructionSet, projectInstructionSetDigest, ProjectInstructionRefusal } from "../../harness/src/model/project-instructions.ts";
 export type { ProjectInstruction, ProjectInstructionChange, ProjectInstructionEntry, ProjectInstructionReference,
@@ -68,12 +69,13 @@ function verifyStorePath(path: string, directory: boolean) {
 }
 
 /** Trusted host enrollment, not a model operation. No runtime or database comes from request bytes. */
-export function enrollDesktopProject(projectId: string, root: string): DesktopEnrollment {
+export function enrollDesktopProject(projectId: string, root: string, registry = desktopRuntimeReader()?.registry): DesktopEnrollment {
   text(projectId, "project ID", 160);
   root = realpathSync(root);
   if (realpathSync(git(root, ["rev-parse", "--show-toplevel"])) !== root) throw new Error("desktop-project-root-required");
   const commonDirectory = realpathSync(git(root, ["rev-parse", "--path-format=absolute", "--git-common-dir"]));
-  const { gitDirectory: admin, locator } = desktopWorktreeIdentity(root);
+  if (registry !== undefined && process.platform === "darwin") assertDesktopIdentityStorage(registry, root, commonDirectory);
+  const { gitDirectory: admin, locator, rootIdentity, commonIdentity } = desktopWorktreeIdentity(root, commonDirectory, registry);
   const branch = spawnSync("/usr/bin/git", ["-C", root, "symbolic-ref", "--short", "--quiet", "HEAD"], {
     encoding: "utf8", timeout: 5000, env: { PATH: "/usr/bin:/bin", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" },
   });
@@ -83,13 +85,13 @@ export function enrollDesktopProject(projectId: string, root: string): DesktopEn
   verifyStorePath(storeDirectory, true);
   verifyStorePath(join(storeDirectory, "desktop-requests"), true);
   for (const suffix of ["", "-wal", "-shm", "-journal"]) verifyStorePath(`${database}${suffix}`, false);
-  const commonFilesystemIdentity = identity(commonDirectory);
+  const commonFilesystemIdentity = commonIdentity ?? (registry === undefined ? undefined : readDesktopRepositoryAlias(registry, commonDirectory)) ?? identity(commonDirectory);
   return { projectId, worktreeId: digest(context.locator), context, commonDirectory, database,
-    filesystemIdentity: `${identity(root)}:${commonFilesystemIdentity}`, commonFilesystemIdentity, linked: admin !== commonDirectory };
+    filesystemIdentity: `${rootIdentity ?? identity(root)}:${commonFilesystemIdentity}`, commonFilesystemIdentity, linked: admin !== commonDirectory };
 }
 
-function assertEnrollment(binding: DesktopEnrollment) {
-  const current = enrollDesktopProject(binding.projectId, binding.context.worktree);
+function assertEnrollment(binding: DesktopEnrollment, registry?: string) {
+  const current = enrollDesktopProject(binding.projectId, binding.context.worktree, registry);
   if (current.worktreeId !== binding.worktreeId || current.database !== binding.database ||
       current.commonDirectory !== binding.commonDirectory || current.filesystemIdentity !== binding.filesystemIdentity) {
     throw new Error("desktop-enrollment-changed");
@@ -280,7 +282,8 @@ export async function prepareDesktopProject(generation: string, registryPath: st
   try {
     return await withDesktopRuntime(workspace, { kind: "desktop", registry: runtime.registry, ...reader }, async () => {
       const binding = enrollDesktopProject(projectId, workspace);
-      const installedHooks = installDesktopHooks(binding, desktopRuntimeFromReader(workspace, { kind: "desktop", registry: runtime.registry, ...reader }), hooksDirectory, checkPolicyDigest);
+      const active = desktopRuntimeFromReader(workspace, { kind: "desktop", registry: runtime.registry, ...reader });
+      const installedHooks = installDesktopHooks(binding, active, hooksDirectory, checkPolicyDigest);
       // Initialize the common store before independent controllers contend for their first task.
       if (installedHooks.checkPolicyDigest !== undefined && !existsSync(binding.database)) new Store(binding.database).close();
       return { ...runtime, projectId, workspace, worktreeId: binding.worktreeId, hooksDirectory: installedHooks.directory,
@@ -291,8 +294,8 @@ export async function prepareDesktopProject(generation: string, registryPath: st
   } finally { try { registry.release(reader.token, reader.owner); } finally { registry.close(); } }
 }
 
-function assertDesktopWorktreeReady(binding: DesktopEnrollment, destination: string, branch: string, base: string) {
-  const checkout = enrollDesktopProject(binding.projectId, destination);
+function assertDesktopWorktreeReady(binding: DesktopEnrollment, destination: string, branch: string, base: string, registry: string) {
+  const checkout = enrollDesktopProject(binding.projectId, destination, registry);
   if (!checkout.linked || checkout.commonFilesystemIdentity !== binding.commonFilesystemIdentity)
     throw new Error("desktop-worktree-not-ready");
   assertDesktopGitConfiguration(destination);
@@ -313,7 +316,7 @@ export async function createDesktopWorktree(generation: string, registryPath: st
   const runtime = initializeDesktopRuntime(generation, registryPath);
   const registry = new RuntimeGenerations(runtime.registry), reader = registry.acquire(`desktop-worktree:${projectId}`);
   try {
-    const binding = enrollDesktopProject(projectId, workspace);
+    const binding = enrollDesktopProject(projectId, workspace, runtime.registry);
     const root = binding.context.worktree;
     const fromRoot = relative(root, destination), toRoot = relative(destination, root);
     const outside = (path: string) => path === ".." || path.startsWith("../") || isAbsolute(path);
@@ -328,7 +331,7 @@ export async function createDesktopWorktree(generation: string, registryPath: st
     const env = desktopGitEnvironment({});
     const branch = `ply/${operation}`;
     if (existing) {
-      try { assertDesktopWorktreeReady(binding, destination, branch, base); }
+      try { assertDesktopWorktreeReady(binding, destination, branch, base, runtime.registry); }
       catch { throw new Error("desktop-worktree-not-ready"); }
       return;
     }
@@ -339,11 +342,12 @@ export async function createDesktopWorktree(generation: string, registryPath: st
     if (retry && previous.stdout.trim() !== base) throw new Error("desktop-worktree-reserved-branch-changed");
     if (!retry && execFileSync(DESKTOP_GIT_EXECUTABLE, ["rev-parse", "--verify", "HEAD^{commit}"], gitOptions).trim() !== base)
       throw new Error("desktop-worktree-base-changed");
+    if (retry) clearAbsentCheckoutIdentity(runtime.registry, destination, binding.commonDirectory);
     // The verified generated hooks have no checkout hook, and managed Git permits no external filters.
     const checkout = retry ? ["--", destination, branch] : ["-b", branch, "--", destination, base];
     await promisify(execFile)(DESKTOP_GIT_EXECUTABLE, ["worktree", "add", "--quiet", ...checkout],
       { cwd: root, env, timeout: 60000, maxBuffer: 64 * 1024 });
-    assertDesktopWorktreeReady(binding, destination, branch, base);
+    assertDesktopWorktreeReady(binding, destination, branch, base, runtime.registry);
   } finally { try { registry.release(reader.token, reader.owner); } finally { registry.close(); } }
 }
 
@@ -357,7 +361,7 @@ export function previewDesktopIntegration(generation: string, registryPath: stri
     try {
       const enrollments = [target, source].map(({ root }) => {
         assertDesktopGitConfiguration(root);
-        const enrolled = enrollDesktopProject(projectId, root);
+        const enrolled = enrollDesktopProject(projectId, root, selection.registry);
         const runtime = desktopRuntimeFromReader(root, { kind: "desktop", registry: selection.registry, ...reader });
         const hooks = inspectDesktopHooks(root, runtime, true);
         if (hooks.enrollment.projectId !== projectId || !hooks.checkPolicyDigest || hooks.checkPolicyDigest !== expectedPolicy)
@@ -368,7 +372,7 @@ export function previewDesktopIntegration(generation: string, registryPath: stri
       if (!origin?.linked || origin.commonFilesystemIdentity !== destination?.commonFilesystemIdentity)
         throw new Error("desktop-integration-repository-mismatch");
       const preview = planDesktopIntegration(target, source);
-      for (const enrolled of enrollments) assertEnrollment(enrolled);
+      for (const enrolled of enrollments) assertEnrollment(enrolled, selection.registry);
       return preview;
     } finally { registry.release(reader.token, reader.owner); }
   } finally { registry.close(); }

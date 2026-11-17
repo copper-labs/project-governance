@@ -72,9 +72,9 @@ async function assertStaged(input: DesktopIntegrationCandidateRequest, checkout:
     throw new Error("desktop-integration-staged-candidate-dirty");
 }
 
-function assertCandidateCheckout(projectId: string, root: string, candidate: Pick<Candidate, "checkoutIdentity" | "worktreeId">) {
+function assertCandidateCheckout(registry: string, projectId: string, root: string, candidate: Pick<Candidate, "checkoutIdentity" | "worktreeId">) {
   assertDesktopGitConfiguration(root);
-  const checkout = enrollDesktopProject(projectId, root);
+  const checkout = enrollDesktopProject(projectId, root, registry);
   if (checkout.filesystemIdentity !== candidate.checkoutIdentity || checkout.worktreeId !== candidate.worktreeId)
     throw new Error("desktop-integration-candidate-replaced");
 }
@@ -82,7 +82,7 @@ function assertCandidateCheckout(projectId: string, root: string, candidate: Pic
 function verifyCandidate(input: CandidateDispatch, candidate: Candidate) {
   if (!commitOID.test(candidate.commit) || candidate.tree !== input.tree) throw new Error("desktop-integration-result-mismatch");
   const root = join(input.allocation, "checkout"), ref = `refs/heads/ply/${input.operation}`;
-  assertCandidateCheckout(input.projectId, root, candidate);
+  assertCandidateCheckout(input.registry, input.projectId, root, candidate);
   if (input.disposition === "fast-forward") {
     if (candidate.commit !== input.source.commit) throw new Error("desktop-integration-result-mismatch");
     const tip = cleanIntegrationTip({ root, ref, commit: input.target.commit }, "candidate");
@@ -107,7 +107,7 @@ async function checkCandidate(root: string, args: string[], env: Record<string, 
 }
 
 async function clearStagedCandidate(input: CandidateDispatch, checkout: string, identity: Pick<Candidate, "checkoutIdentity" | "worktreeId">) {
-  assertCandidateCheckout(input.projectId, checkout, identity);
+  assertCandidateCheckout(input.registry, input.projectId, checkout, identity);
   await assertStaged(input, checkout);
   await candidateGit(checkout, ["merge", "--abort"]);
 }
@@ -123,7 +123,7 @@ async function buildCandidate(input: CandidateDispatch): Promise<Candidate> {
   await createDesktopWorktree(generation, registry, projectId, target.root, checkout, operation, target.commit, policy.digest);
   const prepared = await prepareDesktopProject(generation, registry, projectId, checkout, join(allocation, "hooks"));
   if (prepared.checkPolicyDigest !== policy.digest) throw new Error("desktop-integration-candidate-policy-changed");
-  const enrolled = enrollDesktopProject(projectId, checkout);
+  const enrolled = enrollDesktopProject(projectId, checkout, registry);
   if (enrolled.worktreeId !== prepared.worktreeId) throw new Error("desktop-integration-candidate-replaced");
   const identity = { checkoutIdentity: enrolled.filesystemIdentity, worktreeId: enrolled.worktreeId };
   if (disposition === "merge") assertDesktopGitIdentity(checkout);
@@ -201,7 +201,7 @@ export function startDesktopIntegrationCandidate(generation: string, registry: s
     if (digest(previous.input) !== digest(input)) throw new Error("command submission identity conflict");
     return { requestDigest: previous.requestDigest };
   }
-  const { commonDirectory } = enrollDesktopProject(projectId, request.target.root);
+  const { commonDirectory } = enrollDesktopProject(projectId, request.target.root, selected.registry);
   if (contains(commonDirectory, request.allocation) || contains(commonDirectory, request.evidenceRoot))
     throw new Error("desktop-integration-allocation-invalid");
   return submitIntegration(input, directory, "--candidate", input, 660_000);
@@ -294,7 +294,7 @@ function recoverMutation(input: CandidateDispatch, reference: DesktopIntegration
     const intent = JSON.parse(narrativeFile(directory, "mutation.json", 16_384)) as ApplyIntent;
     if (intent.operation !== operation || intent.candidateRequest !== reference.requestDigest || intent.commit !== commit || intent.tree !== tree)
       return "unknown";
-    assertCandidateCheckout(input.projectId, target.root, { checkoutIdentity: intent.targetIdentity, worktreeId: intent.targetWorktreeId });
+    assertCandidateCheckout(input.registry, input.projectId, target.root, { checkoutIdentity: intent.targetIdentity, worktreeId: intent.targetWorktreeId });
   } catch { return "unknown"; }
   try { verifyDesktopIntegrationApplied({ operation, source, target, commit, tree }); return "applied"; }
   catch { /* Inspect the original checkout before declaring that no change landed. */ }
@@ -314,12 +314,12 @@ async function applyCandidate(reference: DesktopIntegrationReference) {
   const { generation, registry, projectId, target, source, policy, disposition, operation, tree } = input;
   const comparison = previewDesktopIntegration(generation, registry, projectId, target, source, policy.digest);
   if (comparison.disposition !== disposition || comparison.tree !== tree) throw new Error("desktop-integration-plan-changed");
-  const checkout = enrollDesktopProject(projectId, join(input.allocation, "checkout"));
-  const destination = enrollDesktopProject(projectId, target.root), commit = verified.candidate.commit;
+  const checkout = enrollDesktopProject(projectId, join(input.allocation, "checkout"), registry);
+  const destination = enrollDesktopProject(projectId, target.root, registry), commit = verified.candidate.commit;
   if (destination.commonFilesystemIdentity !== checkout.commonFilesystemIdentity)
     throw new Error("desktop-integration-repository-mismatch");
   return applyDesktopIntegration({ operation, target, source, commit, tree }, () => {
-    assertCandidateCheckout(projectId, target.root, { checkoutIdentity: destination.filesystemIdentity, worktreeId: destination.worktreeId });
+    assertCandidateCheckout(registry, projectId, target.root, { checkoutIdentity: destination.filesystemIdentity, worktreeId: destination.worktreeId });
     const intent: ApplyIntent = { operation, candidateRequest: reference.requestDigest, commit, tree,
       targetIdentity: destination.filesystemIdentity, targetWorktreeId: destination.worktreeId };
     durableJson(join(input.allocation, "apply", "mutation.json"), intent);

@@ -9,6 +9,7 @@ import { RuntimeGenerations } from "./runtime-generations.ts";
 import { inspectRuntimeGeneration } from "./runtime-inspection.ts";
 import type { RuntimeReader } from "./runtime-reader.ts";
 import { desktopCheckTools, validateDesktopCheckSandbox } from "./desktop-check-sandbox.ts";
+import { desktopCheckoutIdentityExists, readDesktopCheckoutAlias } from "./desktop-checkout-identity.ts";
 
 const invocation = new AsyncLocalStorage<{ reader: RuntimeReader; runtime: DesktopRuntime; checkSandbox: string | undefined; checkTools: Record<string, string> }>();
 export interface DesktopRuntime {
@@ -21,11 +22,19 @@ export interface DesktopRuntime {
 }
 
 /** Enrollment and retention must resolve the same Git directory without inherited overrides. */
-export function desktopWorktreeIdentity(workspace: string) {
-  const gitDirectory = realpathSync(execFileSync("/usr/bin/git", ["-C", workspace, "rev-parse", "--absolute-git-dir"], {
+export function desktopWorktreeIdentity(workspace: string, commonDirectory?: string,
+    registry: string | null | undefined = invocation.getStore()?.runtime.registry):
+    { gitDirectory: string; locator: string; rootIdentity?: string; commonIdentity?: string } {
+  const gitPath = (...args: string[]) => realpathSync(execFileSync("/usr/bin/git", ["-C", workspace, "rev-parse", ...args], {
     encoding: "utf8", timeout: 5000, stdio: ["ignore", "pipe", "pipe"],
     env: { PATH: "/usr/bin:/bin", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" },
   }).trim());
+  const gitDirectory = gitPath("--absolute-git-dir");
+  if (registry && desktopCheckoutIdentityExists(registry, workspace)) {
+    const alias = readDesktopCheckoutAlias(registry, workspace, gitDirectory, commonDirectory ?? gitPath("--path-format=absolute", "--git-common-dir"));
+    if (!alias) throw new Error("desktop-checkout-identity-changed");
+    return { gitDirectory, ...alias };
+  }
   const info = statSync(gitDirectory);
   return { gitDirectory, locator: `fs:${info.dev}:${info.ino}:${info.birthtimeMs}` };
 }

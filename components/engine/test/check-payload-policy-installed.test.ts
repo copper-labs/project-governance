@@ -212,8 +212,8 @@ test("the installed check owner retires superseded originals and keeps immutable
     renameSync(admin, originalAdmin);
     try {
       git("init", "-q");
-      assert.equal(previewCheckPayloadRetention(scope, now).inventoriedRuns, 0);
-      assert.throws(() => applyCheckPayloadRetention(exact, now), /preview changed/);
+      assert.throws(() => previewCheckPayloadRetention(scope, now), /desktop-checkout-identity-changed/u);
+      assert.throws(() => applyCheckPayloadRetention(exact, now), /desktop-checkout-identity-changed/u);
     } finally {
       rmSync(admin, { recursive: true, force: true });
       renameSync(originalAdmin, admin);

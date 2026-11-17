@@ -5,7 +5,8 @@ import { closeSync, fsyncSync, linkSync, openSync, realpathSync, mkdirSync, mkdt
 import { dirname, join, relative, isAbsolute } from "node:path";
 import { randomUUID } from "node:crypto";
 import { enrollDesktopProject, type DesktopEnrollment } from "./desktop-api-v1.ts";
-import { type DesktopRuntime, desktopRuntimeFromReader, withDesktopRuntime, activeDesktopRuntime } from "./desktop-runtime.ts";
+import { type DesktopRuntime, desktopRuntimeFromReader, withDesktopRuntime, activeDesktopRuntime, desktopRuntimeReader, desktopWorktreeIdentity } from "./desktop-runtime.ts";
+import { publishDesktopCheckoutIdentity } from "./desktop-checkout-identity.ts";
 import { withEnrolledWorkContext } from "../../harness/src/store/location.ts";
 import { RuntimeGenerations } from "./runtime-generations.ts";
 import { GIT_HOOKS, gitHookLauncher, type GitHook } from "./git-hooks.ts";
@@ -93,25 +94,33 @@ function assertGeneratedHooks(registration: DesktopHookRegistration, exact: bool
   }
 }
 
-function inspectHookConfiguration(workspace: string, expectedRuntime?: DesktopRuntime, isolatedChecks = false,
-    preparation?: { hookRoot: string; previousPrimary?: string }) {
-  const root = realpathSync(workspace), directory = configured(root, false, isolatedChecks);
+function readHookRegistration(root: string, isolatedChecks: boolean) {
+  const directory = configured(root, false, isolatedChecks);
   if (!directory || !isAbsolute(directory) || realpathSync(directory) !== directory) throw new Error("desktop-managed-hooks-required");
   checkOutside(root, directory);
   const registration = JSON.parse(narrativeFile(directory, "registration.json")) as DesktopHookRegistration;
+  if (registration.version !== 1 || registration.directory !== directory) throw new Error("desktop-hook-registration-mismatch");
+  return registration;
+}
+
+function inspectHookConfiguration(workspace: string, expectedRuntime?: DesktopRuntime, isolatedChecks = false,
+    preparation?: { hookRoot: string; registry: string; previousPrimary?: string }) {
+  const root = realpathSync(workspace), registration = readHookRegistration(root, isolatedChecks);
+  const { directory } = registration;
   validateDesktopCheckPolicyDigest(registration.checkPolicyDigest);
   const ownerRoot = registration.enrollment.context.worktree;
   // A trusted enrollment can read a prior launcher in its own hook root without executing its Node.
   const relocated = registration.node !== realpathSync(process.execPath);
   const canRelocate = preparation?.hookRoot === dirname(directory) && typeof registration.node === "string" &&
     isAbsolute(registration.node) && !/[\x00-\x1f\x7f]/u.test(registration.node);
-  if (registration.version !== 1 || registration.directory !== directory ||
-      relocated && !canRelocate ||
-      registration.runtime.root !== ownerRoot) throw new Error("desktop-hook-registration-mismatch");
-  const owner = enrollDesktopProject(registration.enrollment.projectId, ownerRoot);
+  if (relocated && !canRelocate || registration.runtime.root !== ownerRoot) throw new Error("desktop-hook-registration-mismatch");
+  const registry = expectedRuntime?.registry ?? preparation?.registry ?? desktopRuntimeReader()?.registry;
+  if (registry !== undefined && registration.runtime.registry !== registry)
+    throw new Error(isolatedChecks && preparation ? "desktop-check-policy-registration-changed" : "desktop-hook-runtime-changed");
+  const owner = enrollDesktopProject(registration.enrollment.projectId, ownerRoot, registry);
   if (owner.worktreeId !== registration.enrollment.worktreeId || owner.filesystemIdentity !== registration.enrollment.filesystemIdentity ||
       owner.database !== registration.enrollment.database) throw new Error("desktop-hook-project-changed");
-  const enrollment = root === ownerRoot ? owner : enrollDesktopProject(owner.projectId, root);
+  const enrollment = root === ownerRoot ? owner : enrollDesktopProject(owner.projectId, root, registry);
   const required = repositoryCheckPolicy(enrollment);
   if (required !== registration.checkPolicyDigest &&
       !(preparation && required !== undefined && registration.checkPolicyDigest === undefined))
@@ -148,14 +157,15 @@ export function registeredDesktopCheckPolicy(binding: DesktopEnrollment): string
 }
 
 /** Reuse the active primary owner while retaining valid linked registration provenance. */
-function adoptPrimaryHooks(enrollment: DesktopEnrollment, runtime: DesktopRuntime, previous: string | null, hookRoot: string, policy?: string) {
+function adoptPrimaryHooks(enrollment: DesktopEnrollment, runtime: DesktopRuntime, previous: string | null, hookRoot: string,
+    policy: string | undefined, publishIdentity: () => void) {
   const root = enrollment.context.worktree, primary = dirname(enrollment.commonDirectory);
   if (!enrollment.linked || primary === root || enrollment.commonDirectory !== join(primary, ".git")) return;
   const isolated = policy !== undefined;
   if (isolated) assertDesktopGitConfiguration(primary);
   const primaryHooks = configured(primary, false, isolated);
   if (!primaryHooks || !isAbsolute(primaryHooks) || !existsDesktopRegistration(primaryHooks)) return;
-  const { registration: owner, enrollment: enrolled } = inspectHookConfiguration(primary, undefined, isolated, { hookRoot });
+  const { registration: owner, enrollment: enrolled } = inspectHookConfiguration(primary, undefined, isolated, { hookRoot, registry: runtime.registry });
   if (owner.node !== realpathSync(process.execPath) && (owner.checkPolicyDigest !== undefined || primaryHooks === previous))
     throw new Error("desktop-hook-primary-reenrollment-required");
   if (owner.checkPolicyDigest === undefined) return;
@@ -163,7 +173,8 @@ function adoptPrimaryHooks(enrollment: DesktopEnrollment, runtime: DesktopRuntim
   if (enrolled.commonDirectory !== enrollment.commonDirectory || digest({ ...owner.runtime, root }) !== digest(runtime) ||
       policy !== undefined && policy !== owner.checkPolicyDigest) throw new Error("desktop-check-policy-registration-changed");
   if (previous) {
-    const { registration: prior, runtime: priorRuntime } = inspectHookConfiguration(root, undefined, isolated, { hookRoot, previousPrimary: primary });
+    const { registration: prior, runtime: priorRuntime } = inspectHookConfiguration(root, undefined, isolated,
+      { hookRoot, registry: runtime.registry, previousPrimary: primary });
     if ((prior.enrollment.context.worktree !== root && prior.enrollment.context.worktree !== primary) ||
         prior.enrollment.projectId !== enrollment.projectId || prior.runtime.registry !== runtime.registry ||
         prior.runtime.revision > runtime.revision || prior.runtime.revision === runtime.revision && digest(priorRuntime) !== digest(runtime) ||
@@ -172,9 +183,22 @@ function adoptPrimaryHooks(enrollment: DesktopEnrollment, runtime: DesktopRuntim
   } else assertAdoptableHooks(git(root, ["rev-parse", "--path-format=absolute", "--git-path", "hooks"], isolated));
   if (git(root, ["config", "--bool", "extensions.worktreeConfig"], isolated) !== "true")
     throw new Error("desktop-worktree-local-hook-config-required");
+  publishIdentity();
   if (configured(root, false, isolated) !== previous) throw new Error("desktop-hook-owner-changed");
   git(root, ["config", "--worktree", "core.hooksPath", primaryHooks], isolated);
   return inspectDesktopHooks(root, runtime, isolated);
+}
+
+function saveCheckoutIdentity(binding: DesktopEnrollment, registry: string) {
+  const root = binding.context.worktree, common = binding.commonDirectory;
+  const { gitDirectory } = desktopWorktreeIdentity(root, common, registry);
+  publishDesktopCheckoutIdentity({ registry, root, admin: gitDirectory, common, locator: binding.context.locator,
+    commonIdentity: binding.commonFilesystemIdentity,
+    rootIdentity: binding.filesystemIdentity.slice(0, -binding.commonFilesystemIdentity.length - 1),
+  }, () => {
+    if (digest(enrollDesktopProject(binding.projectId, root, registry)) !== digest(binding))
+      throw new Error("desktop-enrollment-changed");
+  });
 }
 
 /** Called by trusted enrollment only. Unknown/custom hook owners require explicit reconciliation. */
@@ -184,6 +208,7 @@ export function installDesktopHooks(enrollment: DesktopEnrollment, runtime: Desk
   if (existingPolicy !== undefined && checkPolicyDigest !== existingPolicy) throw new Error("desktop-check-policy-registration-changed");
   const root = enrollment.context.worktree;
   if (runtime.root !== root || digest(activeDesktopRuntime(root)) !== digest(runtime)) throw new Error("desktop-hook-runtime-project-mismatch");
+  const publishIdentity = () => saveCheckoutIdentity(enrollment, runtime.registry);
   const isolated = checkPolicyDigest !== undefined;
   if (isolated) assertDesktopGitConfiguration(root);
   directory = join(realpathSync(dirname(directory)), directory.split("/").at(-1)!);
@@ -191,17 +216,18 @@ export function installDesktopHooks(enrollment: DesktopEnrollment, runtime: Desk
   checkOutside(root, directory);
   const previousHooksPath = configured(root, false, isolated);
   if (isolated && previousHooksPath === null && configured(root) !== null) throw new Error("desktop-authored-hooks-require-reconciliation");
-  const inherited = adoptPrimaryHooks(enrollment, runtime, previousHooksPath, hookRoot, checkPolicyDigest);
+  const inherited = adoptPrimaryHooks(enrollment, runtime, previousHooksPath, hookRoot, checkPolicyDigest, publishIdentity);
   if (inherited) return inherited;
   const oldDirectory = previousHooksPath ? (isAbsolute(previousHooksPath) ? previousHooksPath : join(root, previousHooksPath))
     : git(root, ["rev-parse", "--path-format=absolute", "--git-path", "hooks"], isolated);
   let managed = false;
   if (existsDesktopRegistration(oldDirectory)) {
-    const { registration: prior, runtime: effective } = inspectHookConfiguration(root, undefined, isolated, { hookRoot });
+    const { registration: prior, runtime: effective } = inspectHookConfiguration(root, undefined, isolated, { hookRoot, registry: runtime.registry });
     if (prior.enrollment.context.worktree !== root) {
       if (prior.node !== node) throw new Error("desktop-hook-primary-reenrollment-required");
       if (digest(effective) !== digest(runtime)) throw new Error("desktop-hook-runtime-changed");
       if (checkPolicyDigest !== undefined && prior.checkPolicyDigest !== checkPolicyDigest) throw new Error("desktop-check-policy-registration-changed");
+      publishIdentity();
       return prior;
     }
     if (prior.checkPolicyDigest !== undefined && checkPolicyDigest !== undefined && prior.checkPolicyDigest !== checkPolicyDigest)
@@ -210,7 +236,10 @@ export function installDesktopHooks(enrollment: DesktopEnrollment, runtime: Desk
     if (prior.runtime.registry !== runtime.registry || prior.enrollment.projectId !== enrollment.projectId ||
         (!sameRuntime && prior.runtime.revision >= runtime.revision))
       throw new Error("desktop-hook-upgrade-owner-changed");
-    if (sameRuntime && prior.node === node && (checkPolicyDigest === undefined || prior.checkPolicyDigest === checkPolicyDigest)) return prior;
+    if (sameRuntime && prior.node === node && (checkPolicyDigest === undefined || prior.checkPolicyDigest === checkPolicyDigest)) {
+      publishIdentity();
+      return prior;
+    }
     checkPolicyDigest ??= prior.checkPolicyDigest;
     managed = true;
     if (previousHooksPath === directory || lstatSync(directory, { throwIfNoEntry: false })) {
@@ -225,6 +254,7 @@ export function installDesktopHooks(enrollment: DesktopEnrollment, runtime: Desk
   const registration: DesktopHookRegistration = { version: 1, enrollment, runtime, directory,
     node, previousHooksPath, ...(checkPolicyDigest === undefined ? {} : { checkPolicyDigest }) };
   publishHookRegistration(registration);
+  publishIdentity();
   if (configured(root, false, isolated) !== previousHooksPath) throw new Error("desktop-hook-owner-changed");
   if (checkPolicyDigest !== undefined) bindRepositoryCheckPolicy(enrollment, checkPolicyDigest);
   git(root, ["config", worktreeConfig ? "--worktree" : "--local", "core.hooksPath", directory], isolated);
@@ -270,7 +300,10 @@ export async function desktopGitHook(registrationPath: string, hook: string, arg
   const commitHook = hook === "pre-commit" || hook === "commit-msg";
   const checkSandbox = launcherPolicy !== undefined && !commitHook ? undefined : desktopCheckSandboxFromEnvironment();
   const root = realpathSync(process.cwd());
-  const claimed = JSON.parse(narrativeFile(dirname(registrationPath), registrationPath)) as DesktopHookRegistration;
+  const claimed = readHookRegistration(root, checkSandbox !== undefined);
+  if (registrationPath !== join(claimed.directory, "registration.json") || claimed.node !== realpathSync(process.execPath))
+    throw new Error("desktop-hook-path-mismatch");
+  assertGeneratedHooks(claimed, checkSandbox !== undefined);
   if (validateDesktopCheckPolicyDigest(claimed.checkPolicyDigest) !== launcherPolicy)
     throw new Error("desktop-check-policy-registration-changed");
   if (launcherPolicy !== undefined && commitHook) {
@@ -278,15 +311,15 @@ export async function desktopGitHook(registrationPath: string, hook: string, arg
     assertDesktopGitHookEnvironment(root);
   }
   if (checkSandbox !== undefined) assertDesktopGitConfiguration(root);
-  const { registration, enrollment, runtime } = inspectHookConfiguration(root, { ...claimed.runtime, root }, checkSandbox !== undefined);
-  if (registrationPath !== join(registration.directory, "registration.json")) throw new Error("desktop-hook-path-mismatch");
-  if (registration.checkPolicyDigest !== launcherPolicy) throw new Error("desktop-check-policy-registration-changed");
-  const registry = new RuntimeGenerations(registration.runtime.registry);
-  const reader = { kind: "desktop" as const, registry: registration.runtime.registry,
+  const registry = new RuntimeGenerations(claimed.runtime.registry);
+  const reader = { kind: "desktop" as const, registry: claimed.runtime.registry,
     ...registry.acquire(`desktop-hook:${hook}:${process.pid}`) };
   try {
     const actual = desktopRuntimeFromReader(root, reader);
-    if (digest(actual) !== digest(runtime)) throw new Error("desktop-hook-generation-changed");
+    if (digest(actual) !== digest({ ...claimed.runtime, root })) throw new Error("desktop-hook-generation-changed");
+    const { registration, enrollment } = inspectHookConfiguration(root, actual, checkSandbox !== undefined);
+    if (registrationPath !== join(registration.directory, "registration.json")) throw new Error("desktop-hook-path-mismatch");
+    if (registration.checkPolicyDigest !== launcherPolicy) throw new Error("desktop-check-policy-registration-changed");
     return await withDesktopRuntime(actual.root, reader, () => withEnrolledWorkContext(enrollment.context,
       enrollment.database, () => main(["hook", hook, ...args])), checkSandbox,
       checkSandbox === undefined ? undefined : desktopCheckToolsFromHook());
