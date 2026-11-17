@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { desktopCheckHookEnvironment, validateDesktopCheckSandbox } from "../src/desktop-check-sandbox.ts";
+import { desktopCheckHookEnvironment, desktopCheckTools, validateDesktopCheckSandbox } from "../src/desktop-check-sandbox.ts";
 
 test("desktop check sandbox refuses malformed or unsupported launch values", () => {
   const profile = "(version 1) (deny default)";
@@ -10,7 +10,10 @@ test("desktop check sandbox refuses malformed or unsupported launch values", () 
   }
   if (process.platform === "darwin") {
     assert.equal(validateDesktopCheckSandbox(profile), profile);
-    assert.deepEqual(desktopCheckHookEnvironment(profile), { PROJECT_GOVERNANCE_CHECK_SANDBOX: profile });
+    const tools = desktopCheckTools({ PATH: "/project-tools", DEVELOPER_DIR: "/xcode", GIT_CONFIG_GLOBAL: "/ignored" });
+    assert.deepEqual(tools, { PATH: "/project-tools", DEVELOPER_DIR: "/xcode" });
+    assert.deepEqual(desktopCheckHookEnvironment(profile, tools), { PROJECT_GOVERNANCE_CHECK_SANDBOX: profile,
+      PROJECT_GOVERNANCE_CHECK_TOOLS: JSON.stringify(tools) });
   } else {
     assert.throws(() => validateDesktopCheckSandbox(profile), /desktop-check-sandbox-invalid/u);
   }

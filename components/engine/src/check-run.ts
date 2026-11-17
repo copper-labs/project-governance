@@ -19,6 +19,7 @@ import type { Packs } from "./pack-configuration.ts";
 import type { ValidationPlan } from "./planning.ts";
 import { prepareLintInputs } from "./lint-inputs.ts";
 import { runtimeExecutionIdentity } from "./runtime-execution-identity.ts";
+import { assertDesktopGitConfiguration } from "./desktop-git-configuration.ts";
 
 /** The owning runner persists its diagnostic before the worker handles this fixed failure. */
 export class CheckRunFailure extends Error {
@@ -35,7 +36,7 @@ export function checkRunRoot(): string {
   return join(state, "project-governance", "check-runs");
 }
 /** Persist intent before dispatch and terminal evidence afterwards; interruption leaves an explicitly unfinished run. */
-export async function runChecks(packs: Packs, plan: ValidationPlan, request: Omit<BuiltinCheckRequest, "id">, options: { root?: string; deadlineMs?: number; deadlineAt?: number; reservedRunId?: string; checkSandbox?: string; } & CheckObservationContext = {}) {
+export async function runChecks(packs: Packs, plan: ValidationPlan, request: Omit<BuiltinCheckRequest, "id">, options: { root?: string; deadlineMs?: number; deadlineAt?: number; reservedRunId?: string; checkSandbox?: string; checkTools?: Record<string, string> } & CheckObservationContext = {}) {
   checkObservationContext(options.trigger, options.expectedStatus);
   const parent = options.root ?? checkRunRoot(); mkdirSync(parent, { recursive: true, mode: 0o700 });
   const checkRunsRoot = realpathSync(parent);
@@ -51,6 +52,7 @@ export async function runChecks(packs: Packs, plan: ValidationPlan, request: Omi
   durableJson(join(directory, "run.json"), { version: 1, id, ...executionIdentity, root: request.subject.root, started_at: startedAt, ...(options.trigger ? { trigger: options.trigger } : {}), ...(options.expectedStatus ? { expected_status: options.expectedStatus } : {}), state: "running", owner: { pid: process.pid, fingerprint: processFingerprint(process.pid) }, plan, scope: request.scope, packs_digest: digest(JSON.parse(JSON.stringify(packs))) });
   let prepared = false;
   try {
+    if (options.checkSandbox !== undefined) assertDesktopGitConfiguration(request.subject.root);
     const packet = materializeChangePacket(request.subject.root, request.scope, join(directory, "packet"));
     prepared = true;
     const cancelled = () => checkCancellationRequested(directory, id);
@@ -63,7 +65,7 @@ export async function runChecks(packs: Packs, plan: ValidationPlan, request: Omi
         ...(request.pullRequest ? { pr_body_file: request.pullRequest.path, pr_title: request.pullRequest.title } : {}) });
       const result = await runNativeCheckCommand({ directory: join(packDirectory, `command-${index}`), id: `${id}:${packId}:${index}`, root: request.subject.root,
         ...(options.checkSandbox === undefined ? {} : { sandbox: { profile: options.checkSandbox, evidence } }),
-        argv, credentialEnv: commandCredentialNames(entry), deadlineMs: Math.max(1, Math.min(deadlineMs, deadline - Date.now())), cancelled, env: { ...packet.env, ...(lint?.env ?? {}), GOVERNANCE_WORK_ID: request.workId ?? "", PROJECT_GOVERNANCE_RUN_ID: id, PROJECT_GOVERNANCE_EVIDENCE_ROOT: evidence } });
+        argv, credentialEnv: commandCredentialNames(entry), deadlineMs: Math.max(1, Math.min(deadlineMs, deadline - Date.now())), cancelled, env: { ...packet.env, ...(lint?.env ?? {}), ...options.checkTools, GOVERNANCE_WORK_ID: request.workId ?? "", PROJECT_GOVERNANCE_RUN_ID: id, PROJECT_GOVERNANCE_EVIDENCE_ROOT: evidence } });
       if (!lint || result.status === "failed" && (result.process_failure || result.failure_kind === "credential-unavailable")) return result;
       const raw = JSON.parse(result.stdout), files = lint.value.snapshots.map(entry => ({ path: entry.path, sha256: entry.sha256 }));
       if (raw.input_manifest?.status !== "complete" || digest(raw.input_manifest.files) !== digest(files)) throw new Error("Lint result does not cover its captured inputs");

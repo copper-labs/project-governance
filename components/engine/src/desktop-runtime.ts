@@ -7,9 +7,9 @@ import { fileURLToPath } from "node:url";
 import { RuntimeGenerations } from "./runtime-generations.ts";
 import { inspectRuntimeGeneration } from "./runtime-inspection.ts";
 import type { RuntimeReader } from "./runtime-reader.ts";
-import { validateDesktopCheckSandbox } from "./desktop-check-sandbox.ts";
+import { desktopCheckTools, validateDesktopCheckSandbox } from "./desktop-check-sandbox.ts";
 
-const invocation = new AsyncLocalStorage<{ reader: RuntimeReader; runtime: DesktopRuntime; checkSandbox: string | undefined }>();
+const invocation = new AsyncLocalStorage<{ reader: RuntimeReader; runtime: DesktopRuntime; checkSandbox: string | undefined; checkTools: Record<string, string> }>();
 export interface DesktopRuntime {
   kind: "desktop";
   root: string;
@@ -40,14 +40,16 @@ export function desktopRuntimeFromReader(workspace: string, reader: RuntimeReade
 }
 
 /** The entry owns admission; operation code cannot select another installed generation. */
-export function withDesktopRuntime<T>(workspace: string, reader: RuntimeReader, operation: () => T, checkSandbox?: string): T {
+export function withDesktopRuntime<T>(workspace: string, reader: RuntimeReader, operation: () => T, checkSandbox?: string, toolEnvironment = process.env): T {
   const runtime = desktopRuntimeFromReader(workspace, reader);
-  return invocation.run({ reader: { ...reader, registry: runtime.registry, directory: runtime.directory }, runtime,
-    checkSandbox: validateDesktopCheckSandbox(checkSandbox) }, operation);
+  checkSandbox = validateDesktopCheckSandbox(checkSandbox);
+  const checkTools = checkSandbox === undefined ? {} : desktopCheckTools(toolEnvironment);
+  return invocation.run({ reader: { ...reader, registry: runtime.registry, directory: runtime.directory }, runtime, checkSandbox, checkTools }, operation);
 }
 
 export function desktopRuntimeReader() { return invocation.getStore()?.reader; }
 export function desktopRuntimeCheckSandbox() { return invocation.getStore()?.checkSandbox; }
+export function desktopRuntimeCheckTools() { return invocation.getStore()?.checkTools ?? {}; }
 export function activeDesktopRuntime(workspace: string) {
   const current = invocation.getStore();
   if (!current) return null;

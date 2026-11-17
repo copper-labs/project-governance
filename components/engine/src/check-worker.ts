@@ -17,7 +17,8 @@ import type { BuiltinCheckRequest } from "./builtin-checks.ts";
 import { retainRuntimeReader, releaseRuntimeReader, type RuntimeReader } from "./runtime-reader.ts";
 import type { DecisionTaskContext } from "./decision-task-context.ts";
 import type { TaskBindingReceipt } from "./decision-task-binding.ts";
-import { desktopRuntimeCheckSandbox } from "./desktop-runtime.ts";
+import { desktopRuntimeCheckSandbox, desktopRuntimeCheckTools } from "./desktop-runtime.ts";
+import { desktopGitEnvironment } from "./desktop-git-configuration.ts";
 const WORKER = fileURLToPath(import.meta.url);
 interface CheckWork extends CheckObservationContext {
   version: 1; trigger?: "manual" | "hook" | "test"; id: string; root: string; runsRoot: string; assetsRoot: string; workerDigest: string;
@@ -25,6 +26,7 @@ interface CheckWork extends CheckObservationContext {
   narrative: Pick<BuiltinCheckRequest, "commit" | "pullRequest">; managedPaths: string[]; runFixtureProof: boolean; workId: string;
   generation: RuntimeReader | null;
   checkSandbox?: string;
+  checkTools?: Record<string, string>;
   decisionContext?: DecisionTaskContext;
   taskBinding?: TaskBindingReceipt;
 }
@@ -51,7 +53,7 @@ export function dispatchChecks(packs: Packs, plan: ValidationPlan, request: Omit
   const runsRoot = realpathSync(root), id = randomUUID(), directory = join(runsRoot, id); mkdirSync(directory, { mode: 0o700 });
   const work: CheckWork = { version: 1, ...observation, id, root: request.subject.root, runsRoot, assetsRoot: request.assets.root, workerDigest: fileDigest(WORKER),
     generation: retainRuntimeReader(`check:${id}`, { workspace: request.subject.root, stage: request.stage }),
-    ...(checkSandbox === undefined ? {} : { checkSandbox }),
+    ...(checkSandbox === undefined ? {} : { checkSandbox, checkTools: desktopRuntimeCheckTools() }),
     ...(options.decisionContext ? { decisionContext: options.decisionContext } : {}),
     ...(options.taskBinding ? { taskBinding: options.taskBinding } : {}),
     deadlineAt: Date.now() + (options.deadlineMs ?? 300000),
@@ -60,7 +62,9 @@ export function dispatchChecks(packs: Packs, plan: ValidationPlan, request: Omit
     narrative: { ...(request.commit ? { commit: request.commit } : {}), ...(request.pullRequest ? { pullRequest: request.pullRequest } : {}) } };
   durableJson(join(directory, "dispatch.json"), work);
   durableJson(join(directory, "run.json"), { version: 1, id, root: work.root, state: "queued", ...(work.trigger ? { trigger: work.trigger } : {}), ...(work.expectedStatus ? { expected_status: work.expectedStatus } : {}), started_at: new Date().toISOString(), plan, scope: work.scope, owner: null });
-  const child = spawn(process.execPath, [WORKER, "--worker", directory, digest(work)], { detached: true, stdio: "ignore", env: environment });
+  const child = spawn(process.execPath, [WORKER, "--worker", directory, digest(work)], {
+    detached: true, stdio: "ignore", env: checkSandbox === undefined ? environment : desktopGitEnvironment(environment),
+  });
   child.on("error", () => { /* Reservation remains unresolved; never launch a replacement on missing acknowledgment. */ });
   child.unref();
   return { run_id: id, run_directory: directory };
@@ -74,7 +78,7 @@ async function worker(directory: string, expectedDigest: string) {
     const result = await runChecks(work.packs, work.plan, { subject: new ValidationSubject(work.root, work.scope), scope: work.scope,
       assets: new PackagedCheckerAssets(work.assetsRoot), packIds: new Set(Object.keys(work.packs)), stage: work.stage, asOf: work.asOf, workId: work.workId, managedPaths: new Set(work.managedPaths), runFixtureProof: work.runFixtureProof, ...work.narrative },
     { root: work.runsRoot, deadlineMs: work.deadlineMs, deadlineAt: work.deadlineAt, reservedRunId: work.id,
-      ...(work.checkSandbox === undefined ? {} : { checkSandbox: work.checkSandbox }), ...checkObservationContext(work.trigger, work.expectedStatus) });
+      ...(work.checkSandbox === undefined ? {} : { checkSandbox: work.checkSandbox, checkTools: work.checkTools ?? {} }), ...checkObservationContext(work.trigger, work.expectedStatus) });
     // Native check completion resolves its generation obligation; exceptions retain it for reconciliation.
     const unresolved = result.results.some(pack => pack.commands.some(command => command.termination_reason === "cleanup-unknown" || command.termination_reason === "outcome-unknown"));
     if (!unresolved) releaseRuntimeReader(work.generation);

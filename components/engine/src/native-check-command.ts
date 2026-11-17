@@ -43,7 +43,7 @@ export function commandCheckResult(receipt: CommandReceipt, directory: string, a
 export async function runNativeCheckCommand(options: { directory: string; id: string; root: string; argv: string[]; deadlineMs: number; env: Record<string, string>; credentialEnv?: string[]; cancelled?: () => boolean; sandbox?: { profile: string; evidence: string } }) {
   if (!options.argv.length) throw new Error("Validation command is empty");
   nonCredentialEnvironment(options.env);
-  const argv = [commandExecutable(options.argv[0]!, options.root), ...options.argv.slice(1)];
+  const argv = [commandExecutable(options.argv[0]!, options.root, options.sandbox ? options.env.PATH : undefined), ...options.argv.slice(1)];
   // Seal the actual launch with the durable command request. Results still identify the checker.
   const launch = options.sandbox
     ? ["/usr/bin/sandbox-exec", "-D", `checkEvidence=${options.sandbox.evidence}`, "-p", options.sandbox.profile, ...argv]

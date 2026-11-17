@@ -165,6 +165,24 @@ a profile for an independently started Git commit. Before enabling broader contr
 host must qualify the Git configuration and hook boundary, bind the required policy to managed
 operations, and launch the check owner where the child can apply its profile.
 
+The isolated desktop entry uses the system Git with global and system Git configuration disabled.
+It removes inherited overrides for Git metadata, helper executables, configuration and the macOS
+toolchain selector. It turns off automatic fetch and maintenance and ignores user-global attribute
+and ignore files. An in-process caller must establish the same Git environment before dispatch.
+Project checks keep their selected
+tools inside their own sandbox. Before operations that resolve context, check a candidate or commit,
+the component reads the shared repository config and the selected checkout's enabled worktree config.
+It uses Git's parser without expanding includes. Repository settings outside the supported set cause
+a definite refusal. This includes executable filters, filesystem monitors, configuration includes and
+commit signing. Managed commits require repository author and committer configuration. Global identity
+and signing settings are unavailable in this mode. Detached owners recheck admission before using the
+candidate. A commit owner that refuses before launch reports any new intent-to-add entries it was told
+about and leaves preservation unverified. The managed commit checks the registered hooks immediately
+before launching Git. A later configuration refusal leaves the original commit outcome readable and
+marks its current tree verification as unverified. The host must deny writes by project processes to
+the admitted Git metadata throughout the operation. Use the legacy path for independently
+configured installs until the consuming host qualifies and selects this mode.
+
 A packaged fixture without any project-local runtime proves hook rejection, corrected selected
 commit, preservation of unrelated staging, authored-hook refusal, hook-tampering refusal, retained
 readers, verified stdio startup and durable task response replay. The consuming application's

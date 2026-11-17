@@ -25,6 +25,7 @@ import { digest, durableJson, fileDigest, object, text } from "./core.ts";
 import { processHasExited } from "./process-state.ts";
 import type { CommandOperation } from "./workflow-types.ts";
 import { runtimeExecutionIdentity, type RuntimeExecutionIdentity } from "./runtime-execution-identity.ts";
+import { assertDesktopGitConfiguration, assertDesktopGitIdentity, DESKTOP_GIT_HOOKS_REFUSED, DESKTOP_GIT_EXECUTABLE, DESKTOP_GIT_REFUSALS } from "./desktop-git-configuration.ts";
 
 export interface CommandRequest {
   version: 1; id: string; operation: CommandOperation; deadlineMs: number; outputLimit: number;
@@ -250,16 +251,31 @@ async function execute(directory: string, expectedDigest: string): Promise<void>
       return;
     }
   }
-  if (request.decisionBinding || request.provider?.guard) {
+  if (request.commitBinding?.isolatedChecks || request.decisionBinding || request.provider?.guard) {
     let refusalReason = "guarded-admission-changed";
     try {
+      if (request.commitBinding?.isolatedChecks) {
+        refusalReason = "desktop-git-binding-refused";
+        const runtime = request.runtime;
+        if (!runtime || !("kind" in runtime) || runtime.kind !== "desktop" || request.operation.argv[0] !== DESKTOP_GIT_EXECUTABLE ||
+            request.commitBinding.workspace !== request.operation.cwd) throw new Error("Desktop commit binding changed");
+        const { inspectDesktopHooks } = await import("./desktop-hooks.ts");
+        assertDesktopGitConfiguration(request.operation.cwd);
+        assertDesktopGitIdentity(request.operation.cwd);
+        refusalReason = DESKTOP_GIT_HOOKS_REFUSED;
+        inspectDesktopHooks(request.operation.cwd, runtime, true);
+      }
+      refusalReason = "guarded-admission-changed";
       if (request.provider?.guard || request.decisionBinding?.admission) (await import("./provider-dispatch-guard.ts")).validateGuardedDispatch(request, directory);
       refusalReason = "provider-context-invalid";
       if (request.decisionBinding) (await import("./provider-context.ts")).validateProviderContext(request.operation.cwd, request.decisionBinding.context, request.assignment?.context ?? "");
     }
-    catch {
+    catch (error) {
+      if (error instanceof Error && DESKTOP_GIT_REFUSALS.includes(error.message)) refusalReason = error.message;
       durableJson(join(directory, "result.json"), { version: 1, ...request.executionIdentity, requestDigest: expectedDigest, state: "failed",
         exitCode: null, signal: null, reason: refusalReason, cleanup: "confirmed",
+        ...(request.commitBinding?.isolatedChecks ? { commitResult: { status: "not-committed",
+          intent_to_add: request.commitBinding.intentToAdd ?? [], preservation: "unverified" } } : {}),
         startedAt, endedAt: new Date().toISOString(), durationMs: Date.now() - started, log, logBytes: 0 });
       if (registry) { try { registry.release(leases, digest({ requestDigest: expectedDigest, admission: "refused-before-launch" })); } finally { registry.close(); } }
       releaseRuntimeReader(generation, true);
@@ -276,8 +292,10 @@ async function execute(directory: string, expectedDigest: string): Promise<void>
   // A crash between intent and acknowledgment is unresolved, never permission to replay.
   durableJson(join(directory, "launch.json"), { version: 1, requestDigest: expectedDigest,
     state: "intent", host: hostname(), machineId, owner: { pid: process.pid, fingerprint }, startedAt });
+  const operationEnv = nativeOperationEnvironment(request);
   const child = spawn(request.operation.argv[0]!, request.operation.argv.slice(1), {
-    cwd: request.operation.cwd, env: { ...commandEnvironment({}), ...nativeOperationEnvironment(request), ...credentialEnvironment(request.operation.credentialEnv) }, detached: true, stdio: [request.stdin === undefined ? "ignore" : "pipe", "pipe", "pipe"],
+    cwd: request.operation.cwd, env: { ...(request.commitBinding?.isolatedChecks ? {} : commandEnvironment({})),
+      ...operationEnv, ...credentialEnvironment(request.operation.credentialEnv) }, detached: true, stdio: [request.stdin === undefined ? "ignore" : "pipe", "pipe", "pipe"],
   });
   const group = child.pid;
   if (group) {

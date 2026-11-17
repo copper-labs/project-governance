@@ -31,6 +31,8 @@ const staged = stageRuntimeArchive(archive, lock, join(root, 'runtime'));
 const consumer = join(staged.directory, 'desktop-public-consumer.mjs');
 writeFileSync(consumer, "export * from '@organta/project-governance/desktop/v1';\n");
 const api = await import(pathToFileURL(consumer).href);
+const { desktopGitEnvironment, isDesktopGitOverride } = await import(pathToFileURL(join(staged.directory,
+  'node_modules/@organta/project-governance/dist/engine/src/desktop-git-configuration.js')).href);
 mkdirSync(join(root, 'control'));
 mkdirSync(join(root, 'app-state'));
 writeFileSync(join(root, 'app-state/app.db'), 'protected sentinel');
@@ -40,6 +42,18 @@ const selected = api.initializeDesktopRuntime(staged.directory, registryPath);
 assert.equal(selected.artifactDigest, `sha256:${createHash('sha256').update(readFileSync(archive)).digest('hex')}`);
 assert.equal(api.initializeDesktopRuntime(staged.directory, registryPath).generation, selected.generation);
 const parent = { kind: 'desktop', registry: registryPath, ...registry.acquire('desktop-installed-proof') };
+async function withIsolatedChecks(workspace, operation) {
+  if (!splitCheck) return await api.withDesktopRuntime(workspace, parent, operation);
+  const original = { ...process.env };
+  const current = desktopGitEnvironment(original);
+  for (const key of Object.keys(process.env)) if (isDesktopGitOverride(key)) delete process.env[key];
+  Object.assign(process.env, current);
+  try { return await api.withDesktopRuntime(workspace, parent, operation, splitProfile, original); }
+  finally {
+    for (const key of Object.keys(process.env)) if (isDesktopGitOverride(key) || key === 'PATH') delete process.env[key];
+    Object.assign(process.env, original);
+  }
+}
 const project = join(root, 'project'); mkdirSync(project);
 const git = (...args) => execFileSync('/usr/bin/git', ['-C', project, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 const write = (path, value) => { mkdirSync(join(project, path, '..'), { recursive: true }); writeFileSync(join(project, path), value); };
@@ -50,6 +64,7 @@ write('rules.md', 'Keep existing source and staging intact.\n');
 write('selected.proof', 'valid baseline\n'); write('unrelated.proof', 'unrelated baseline\n');
 const protectedApp = join(root, 'app-state/app.db');
 const protectedGit = join(project, '.git/objects/checker-probe');
+const requestedDeveloperDir = join(root, 'missing-xcode');
 write('config/validation/packs/desktop-fixture.yaml', JSON.stringify({ id: 'desktop-fixture', enforcement: 'blocking',
   stages: ['pre-commit'], path_globs: ['*.proof'], change_packet_contract: 1,
   commands: [{ run: [process.execPath, '-e', `
@@ -74,6 +89,9 @@ write('config/validation/packs/desktop-fixture.yaml', JSON.stringify({ id: 'desk
       if (process.env.PROJECT_GOVERNANCE_CHECK_SANDBOX !== undefined) throw new Error('Checker inherited launch profile');
       fs.writeFileSync(join(process.env.PROJECT_GOVERNANCE_EVIDENCE_ROOT, 'checker-wrote-evidence'), 'ok');
     }
+    if (contents.some(value => value.includes('stdio split-check')) &&
+        (process.env.DEVELOPER_DIR !== ${JSON.stringify(requestedDeveloperDir)} ||
+          !process.env.PATH.startsWith(${JSON.stringify(join(root, 'fake-bin') + ':')}))) throw new Error('Checker toolchain was changed');
     function finish() {
       console.log(JSON.stringify({ status: findings.length ? 'failed' : 'passed', findings,
         evidence: { subject_digest: packet.subject_digest, evaluated_paths: rows.map(row => row.path) } }));
@@ -144,13 +162,24 @@ try {
     if (splitCheck) {
       const content = 'valid primary split-check change\n';
       write('selected.proof', content);
-      await api.withDesktopRuntime(project, parent, async () => {
-        const call = (operation, params, extra) => api.desktopOperation(enrollment, request(operation, params, extra));
+      const call = (operation, params, extra) => api.desktopOperation(enrollment, request(operation, params, extra));
+      const checkParams = { session: task.session, candidate: candidateFor(content) };
+      const ref = { taskId: task.task.taskId, expectedRevision: task.task.version };
+      const previous = process.env.GIT_CONFIG_PARAMETERS;
+      try {
+        process.env.GIT_CONFIG_PARAMETERS = "'core.fsmonitor=/untrusted'";
+        const refused = await api.withDesktopRuntime(project, parent, () => call('check.start', checkParams, ref), splitProfile);
+        assert.equal(refused.status, 'failed');
+        assert.deepEqual(refused.error, { code: 'desktop-git-environment-refused' });
+      } finally {
+        if (previous === undefined) delete process.env.GIT_CONFIG_PARAMETERS; else process.env.GIT_CONFIG_PARAMETERS = previous;
+      }
+      await withIsolatedChecks(project, async () => {
         const { result: check } = await call('check.start', { session: task.session, candidate: candidateFor(content) },
           { taskId: task.task.taskId, expectedRevision: task.task.version });
         assert.equal((await waitForCheck(call, task, check.run_id)).status, 'passed');
         assert.ok(wroteEvidence(check.run_directory));
-      }, splitProfile);
+      });
       assert.equal(readFileSync(join(project, 'selected.proof'), 'utf8'), content);
       write('selected.proof', 'valid change\n');
       console.log('Main worktree checker could write evidence, while source and Git config were protected');
@@ -178,7 +207,7 @@ try {
     execFileSync('/usr/bin/git', ['-C', foreign, 'config', 'core.hooksPath', hooks.directory]);
     await assert.rejects(api.prepareDesktopProject(staged.directory, registryPath, 'foreign-fixture', foreign, join(root, 'foreign-hooks')),
       /desktop-hook-registration-mismatch/);
-    await api.withDesktopRuntime(linkedRoot, parent, async () => {
+    await withIsolatedChecks(linkedRoot, async () => {
       const binding = api.enrollDesktopProject(linked.projectId, linkedRoot);
       const call = (operation, params, extra = {}) => api.desktopOperation(binding, { protocol: 1, requestId: randomUUID(),
         projectId: binding.projectId, worktreeId: binding.worktreeId, operation, params, ...extra });
@@ -234,14 +263,32 @@ try {
         assert.equal(readFileSync(join(linkedRoot, 'selected.proof'), 'utf8'), fixture);
         assert.equal(existsSync(protectedGit), false);
         assert.equal(readFileSync(protectedApp, 'utf8'), 'protected sentinel');
+        git('config', '--local', 'core.fsmonitor', '/usr/bin/false');
+        try {
+          const { result: later } = await call('commit.status', { session: task.session, request_id: started.request_id }, { taskId: task.task.taskId });
+          assert.equal(later.result?.status, 'committed');
+          assert.equal(later.result.commit, observed.result.commit);
+          assert.equal(later.tree_verification, 'unverified');
+        } finally { git('config', '--local', '--unset', 'core.fsmonitor'); }
       }
       console.log('Linked worktree reused the verified shared hook and committed in its own checkout');
-    }, splitCheck ? splitProfile : undefined);
+    });
     const packageRoot = join(staged.directory, 'node_modules/@organta/project-governance');
     const entry = JSON.parse(readFileSync(join(packageRoot, 'package.json'), 'utf8')).bin['project-governance-desktop'];
+    const probe = join(root, 'unexpected-git-helper'), monitor = join(root, 'fsmonitor'), globalConfig = join(root, 'git-global');
+    const fakeBin = join(root, 'fake-bin');
+    if (splitCheck) {
+      writeFileSync(monitor, `#!/bin/sh\n/bin/touch "${probe}"\nexit 1\n`, { mode: 0o700 });
+      writeFileSync(globalConfig, `[core]\n\tfsmonitor = ${monitor}\n`);
+      mkdirSync(fakeBin);
+      writeFileSync(join(fakeBin, 'git'), `#!/bin/sh\n/bin/touch "${probe}"\nexec /usr/bin/git "$@"\n`, { mode: 0o700 });
+      git('config', '--local', 'core.fsmonitor', monitor);
+    }
     child = spawn(process.execPath, [join(packageRoot, entry), staged.directory, project, enrollment.projectId, registryPath], {
-      stdio: ['pipe', 'pipe', 'pipe'], env: { PATH: process.env.PATH, HOME: process.env.HOME, XDG_STATE_HOME: process.env.XDG_STATE_HOME,
-        ...(splitCheck ? { PROJECT_GOVERNANCE_CHECK_SANDBOX: splitProfile } : {}) },
+      stdio: ['pipe', 'pipe', 'pipe'], env: { PATH: splitCheck ? `${fakeBin}:${process.env.PATH}` : process.env.PATH,
+        HOME: process.env.HOME, XDG_STATE_HOME: process.env.XDG_STATE_HOME,
+        ...(splitCheck ? { PROJECT_GOVERNANCE_CHECK_SANDBOX: splitProfile, DEVELOPER_DIR: requestedDeveloperDir, GIT_CONFIG_GLOBAL: globalConfig,
+          GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'core.fsmonitor', GIT_CONFIG_VALUE_0: monitor } : {}) },
     });
     let output = '', stderr = ''; child.stdout.on('data', data => { output += data; }); child.stderr.on('data', data => { stderr += data; });
     const until = Date.now() + 15000;
@@ -251,30 +298,83 @@ try {
     assert.equal(hello.artifactDigest, `sha256:${createHash('sha256').update(readFileSync(archive)).digest('hex')}`);
     assert.equal(hello.repositoryIdentity, prepared.repository.filesystemIdentity);
     assert.ok(hello.capabilities.includes('commit.start'));
+    let line = 1;
+    const wire = async input => {
+      child.stdin.write(JSON.stringify(input) + '\n');
+      const deadline = Date.now() + 10000;
+      while (output.trim().split('\n').length <= line && child.exitCode === null && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 100));
+      const response = JSON.parse(output.trim().split('\n')[line++] || '{}');
+      assert.equal(response.requestId, input.requestId, stderr);
+      return response;
+    };
     const wireRequest = request('task.start', { outcome: 'Stdio replay proof', scope: ['.'], acceptance: [], constraints: [] });
-    child.stdin.write(JSON.stringify(wireRequest) + '\n');
-    const responseUntil = Date.now() + 10000;
-    while (output.trim().split('\n').length < 2 && child.exitCode === null && Date.now() < responseUntil) await new Promise(resolve => setTimeout(resolve, 100));
-    const first = JSON.parse(output.trim().split('\n')[1] || '{}');
+    const first = await wire(wireRequest);
     assert.equal(first.status, 'succeeded', JSON.stringify(first));
-    child.stdin.write(JSON.stringify(wireRequest) + '\n');
-    while (output.trim().split('\n').length < 3 && child.exitCode === null && Date.now() < responseUntil) await new Promise(resolve => setTimeout(resolve, 100));
-    assert.deepEqual(JSON.parse(output.trim().split('\n')[2] || '{}'), first);
+    assert.deepEqual(await wire(wireRequest), first);
     if (splitCheck) {
       const content = 'valid stdio split-check change\n', task = first.result;
       write('selected.proof', content);
-      const checkRequest = request('check.start', { session: task.session, candidate: candidateFor(content) },
-        { taskId: task.task.taskId, expectedRevision: task.task.version });
-      child.stdin.write(JSON.stringify(checkRequest) + '\n');
-      const checkResponseUntil = Date.now() + 10000;
-      while (output.trim().split('\n').length < 4 && child.exitCode === null && Date.now() < checkResponseUntil) await new Promise(resolve => setTimeout(resolve, 100));
-      const response = JSON.parse(output.trim().split('\n')[3] || '{}');
+      const ref = { taskId: task.task.taskId, expectedRevision: task.task.version };
+      const params = { session: task.session, candidate: candidateFor(content) };
+      const monitorRequest = request('check.start', params, ref);
+      const denied = { code: 'desktop-git-configuration-refused' };
+      assert.deepEqual((await wire(monitorRequest)).error, denied);
+      assert.equal(existsSync(probe), false);
+      git('config', '--local', '--unset', 'core.fsmonitor');
+      assert.deepEqual((await wire(monitorRequest)).error, denied, 'Replay preserves a definitive refusal');
+      write('.gitattributes', 'selected.proof filter=fixture\n');
+      git('config', '--local', 'filter.fixture.clean', `/bin/touch "${probe}"; /bin/cat`);
+      const refused = await wire(request('commit.start', { ...params, message: 'Unsafe settings must refuse launch' }, ref));
+      assert.equal(refused.status, 'failed');
+      assert.deepEqual(refused.error, denied);
+      assert.equal(existsSync(probe), false);
+      assert.equal(git('rev-parse', 'HEAD'), head);
+      git('config', '--local', '--unset', 'filter.fixture.clean');
+      rmSync(join(project, '.gitattributes'));
+      const extraHook = join(hooks.directory, 'post-index-change');
+      writeFileSync(extraHook, readFileSync(monitor), { mode: 0o700 });
+      try {
+        const refusedHook = await wire(request('commit.start', { ...params, message: 'Unregistered hooks must refuse launch' }, ref));
+        assert.equal(refusedHook.status, 'failed');
+        assert.deepEqual(refusedHook.error, { code: 'desktop-git-hooks-refused' });
+        assert.equal(existsSync(probe), false);
+      } finally { rmSync(extraHook); }
+      git('config', '--local', '--unset', 'user.email');
+      const missingIdentity = await wire(request('commit.start', { ...params, message: 'Missing author must refuse launch' }, ref));
+      assert.equal(missingIdentity.status, 'failed');
+      assert.deepEqual(missingIdentity.error, { code: 'desktop-git-identity-required' });
+      assert.equal(git('rev-parse', 'HEAD'), head);
+      git('config', '--local', 'user.email', 'desktop@example.invalid');
+      const response = await wire(request('check.start', params, ref));
       assert.equal(response.status, 'succeeded', JSON.stringify(response));
       const call = (operation, params, extra) => api.desktopOperation(enrollment, request(operation, params, extra));
       assert.equal((await waitForCheck(call, task, response.result.run_id)).status, 'passed');
       assert.ok(wroteEvidence(response.result.run_directory));
       assert.equal(readFileSync(join(project, 'selected.proof'), 'utf8'), content);
-      console.log('Verified-generation stdio bound its launch profile to a real check');
+      assert.equal(existsSync(probe), false);
+      console.log('Verified stdio refused repository monitors and filters and ignored injected global settings and Git executable');
+
+      // Exercise the detached owner after the submitting process has already reserved a new index entry.
+      const newPath = 'new.proof';
+      write(newPath, 'valid staged intent\n');
+      git('add', '--intent-to-add', '--', newPath);
+      git('config', '--local', 'core.fsmonitor', monitor);
+      try {
+        const owner = await import(pathToFileURL(join(packageRoot, 'dist/engine/src/process-owner.js')).href);
+        const started = owner.submitCommand(join(root, 'late-commit'), {
+          id: 'late-managed-commit', runtime, deadlineMs: 30000, outputLimit: 1024,
+          operation: { argv: ['/usr/bin/git', 'commit', '--only', '--file', '-', '--', newPath],
+            cwd: enrollment.context.worktree, env: {}, expectedExitCodes: [0], effect: 'local' },
+          commitBinding: { workspace: enrollment.context.worktree, taskId: task.task.taskId, session: task.session,
+            branch: git('symbolic-ref', 'HEAD'), parent: head, selected: [],
+            unrelatedIndex: '', unrelatedFiles: '', isolatedChecks: true, intentToAdd: [newPath] },
+        });
+        const observed = await owner.waitCommand(started.directory, started.requestDigest, 10000);
+        assert.equal(observed.receipt?.reason, denied.code);
+        assert.deepEqual(observed.receipt?.commitResult, { status: 'not-committed', intent_to_add: [newPath], preservation: 'unverified' });
+        assert.equal(existsSync(join(started.directory, 'launch.json')), false);
+        assert.equal(existsSync(probe), false);
+      } finally { git('config', '--local', '--unset', 'core.fsmonitor'); }
     }
     const exit = once(child, 'exit'); child.stdin.end();
     const timer = setTimeout(() => child.kill('SIGTERM'), 10000);
@@ -286,7 +386,7 @@ try {
   assert.equal(registry.state().readers.length, 1, JSON.stringify(registry.state()));
   writeFileSync(join(root, 'RESULT.json'), JSON.stringify({ status: 'passed', generation: staged.directory,
     cases: ['hook-rejection', 'selected-commit', 'unrelated-staging', 'no-project-runtime', 'verified-stdio', 'retained-reader-drain', 'authored-hook-preserved', 'hook-tampering-refused', 'active-generation-refused', 'linked-selected-commit', 'foreign-hook-refused', 'stdio-task-replay',
-      ...(splitCheck ? ['linked-standalone-and-hook-check-sandbox', 'stdio-check-sandbox'] : [])] }, null, 2));
+      ...(splitCheck ? ['linked-standalone-and-hook-check-sandbox', 'stdio-check-sandbox', 'managed-git-config-and-path-refusal'] : [])] }, null, 2));
   const packageRoot = join(staged.directory, 'node_modules/@organta/project-governance');
   const entry = join(packageRoot, JSON.parse(readFileSync(join(packageRoot, 'package.json'), 'utf8')).bin['project-governance-desktop']);
   const sha = path => `sha256:${createHash('sha256').update(readFileSync(path)).digest('hex')}`;

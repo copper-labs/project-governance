@@ -16,8 +16,9 @@ import { schemaErrors } from "./schema-validation.ts";
 import { digest, object, text, fileDigest } from "./core.ts";
 import { inspectRuntimeGeneration } from "./runtime-inspection.ts";
 import { RuntimeGenerations } from "./runtime-generations.ts";
-import { withDesktopRuntime, desktopRuntimeFromReader } from "./desktop-runtime.ts";
-import { installDesktopHooks } from "./desktop-hooks.ts";
+import { activeDesktopRuntime, withDesktopRuntime, desktopRuntimeFromReader, desktopRuntimeCheckSandbox } from "./desktop-runtime.ts";
+import { assertDesktopGitConfiguration, assertDesktopGitEnvironment, assertDesktopGitIdentity, DESKTOP_GIT_HOOKS_REFUSED, DESKTOP_GIT_REFUSALS } from "./desktop-git-configuration.ts";
+import { inspectDesktopHooks, installDesktopHooks } from "./desktop-hooks.ts";
 import { fileURLToPath } from "node:url";
 import { upgradeDesktopGeneration, type DesktopUpgrade } from "./desktop-upgrade.ts";
 import { Store } from "../../harness/src/store/store.ts";
@@ -135,6 +136,23 @@ export async function desktopOperation(binding: DesktopEnrollment, raw: unknown)
   }
   const requestId = text(input.requestId, "request ID", 160), operation = text(input.operation, "operation", 160);
   const context = assertEnrollment(binding);
+  if (desktopRuntimeCheckSandbox() !== undefined && ["context.read", "check.start", "commit.start"].includes(operation)) {
+    let checkingHooks = false;
+    try {
+      assertDesktopGitEnvironment();
+      assertDesktopGitConfiguration(context.worktree);
+      if (operation === "commit.start") {
+        assertDesktopGitIdentity(context.worktree);
+        checkingHooks = true;
+        inspectDesktopHooks(context.worktree, activeDesktopRuntime(context.worktree) ?? undefined, true);
+      }
+    } catch (error) {
+      const code = checkingHooks ? DESKTOP_GIT_HOOKS_REFUSED : error instanceof Error ? error.message : "";
+      if (!DESKTOP_GIT_REFUSALS.includes(code)) throw error;
+      return { protocol: 1 as const, requestId, projectId: binding.projectId, worktreeId: binding.worktreeId,
+        status: "failed" as const, error: { code } };
+    }
+  }
   if (isDesktopInstructionOperation(operation)) return desktopInstructions(binding, input, operation, requestId);
   const params = object(input.params);
   const result = await withEnrolledWorkContext(context, binding.database, async () => {

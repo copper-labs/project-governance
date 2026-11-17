@@ -12,7 +12,8 @@ import { randomUUID } from "node:crypto";
 import { RuntimeGenerations } from "./runtime-generations.ts";
 import { withDesktopRuntime } from "./desktop-runtime.ts";
 import { digest, durableJson, object, text } from "./core.ts";
-import { desktopCheckSandboxFromEnvironment } from "./desktop-check-sandbox.ts";
+import { desktopCheckSandboxFromEnvironment, desktopCheckTools } from "./desktop-check-sandbox.ts";
+import { desktopGitEnvironment, DESKTOP_GIT_REFUSALS, isDesktopGitOverride } from "./desktop-git-configuration.ts";
 
 /** One JSON request per line. The bound is enforced before buffering or JSON parsing. */
 export async function* desktopFrames(stream: AsyncIterable<Buffer | string>) {
@@ -58,8 +59,9 @@ export async function dispatchDesktopRequest(binding: ReturnType<typeof enrollDe
       if (previous.requestDigest !== requestDigest) throw new Error("desktop-request-id-conflict");
       if (previous.state === "completed") {
         const response = object(previous.response);
+        const refused = response.status === "failed" && DESKTOP_GIT_REFUSALS.includes(String(object(response.error).code));
         if (response.protocol !== 1 || response.requestId !== requestId || response.projectId !== binding.projectId ||
-            response.worktreeId !== binding.worktreeId || response.status !== "succeeded") throw new Error("desktop-receipt-invalid");
+            response.worktreeId !== binding.worktreeId || (response.status !== "succeeded" && !refused)) throw new Error("desktop-receipt-invalid");
         return response;
       }
       throw new Error("desktop-dispatch-unknown");
@@ -78,7 +80,7 @@ export async function dispatchDesktopRequest(binding: ReturnType<typeof enrollDe
 }
 
 /** Only a verified immutable package generation can become the executable desktop component. */
-export async function desktopStdio(args: string[]) {
+export async function desktopStdio(args: string[], toolEnvironment = process.env) {
   if (args.length !== 4) throw new Error("desktop-generation-workspace-project-required");
   const checkSandbox = desktopCheckSandboxFromEnvironment();
   const [generation, workspace, projectId, registryPath] = args as [string, string, string, string];
@@ -103,13 +105,23 @@ export async function desktopStdio(args: string[]) {
         projectId, worktreeId: binding.worktreeId, status: code === "desktop-dispatch-unknown" ? "unknown" : "failed", error: { code } }) + "\n");
     }
   }
-    }, checkSandbox);
+    }, checkSandbox, toolEnvironment);
   } finally {
     try { registry.release(reader.token, reader.owner); } finally { registry.close(); }
   }
 }
 
 if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
-  try { await desktopStdio(process.argv.slice(2)); }
+  try {
+    let toolEnvironment: NodeJS.ProcessEnv | undefined;
+    if (desktopCheckSandboxFromEnvironment() !== undefined) {
+      toolEnvironment = desktopCheckTools(process.env);
+      // This executable serves one checkout. Keep older in-process callers out of this global change.
+      const environment = desktopGitEnvironment(process.env);
+      for (const name of Object.keys(process.env)) if (isDesktopGitOverride(name)) delete process.env[name];
+      Object.assign(process.env, environment);
+    }
+    await desktopStdio(process.argv.slice(2), toolEnvironment);
+  }
   catch { process.stderr.write("desktop-component-unavailable\n"); process.exitCode = 1; }
 }

@@ -11,18 +11,20 @@ import { GIT_HOOKS, gitHookLauncher, type GitHook } from "./git-hooks.ts";
 import { durableJson, durableText, digest } from "./core.ts";
 import { narrativeFile } from "./narrative-inputs.ts";
 import { main } from "./cli.ts";
-import { desktopCheckSandboxFromEnvironment } from "./desktop-check-sandbox.ts";
+import { desktopCheckSandboxFromEnvironment, desktopCheckToolsFromHook } from "./desktop-check-sandbox.ts";
+import { assertDesktopGitConfiguration, desktopGitEnvironment } from "./desktop-git-configuration.ts";
 
 interface DesktopHookRegistration {
   version: 1; enrollment: DesktopEnrollment; runtime: DesktopRuntime; node: string; directory: string;
   previousHooksPath: string | null;
 }
 const quote = (v: string) => `'${v.replaceAll("'", "'\\''")}'`;
-const git = (root: string, args: string[]) => execFileSync("/usr/bin/git", ["-C", root, ...args], {
+const git = (root: string, args: string[], isolatedChecks = false) => execFileSync("/usr/bin/git", ["-C", root, ...args], {
+  ...(isolatedChecks ? { env: desktopGitEnvironment({}) } : {}),
   encoding: "utf8", timeout: 5000, stdio: ["ignore", "pipe", "pipe"],
 }).trim();
-function configured(root: string, sharedOnly = false) {
-  try { return git(root, ["config", ...(sharedOnly ? ["--local"] : []), "--get", "core.hooksPath"]); }
+function configured(root: string, sharedOnly = false, isolatedChecks = false) {
+  try { return git(root, ["config", ...(sharedOnly ? ["--local"] : []), "--get", "core.hooksPath"], isolatedChecks); }
   catch (error) { if ((error as { status?: number }).status === 1) return null; throw error; }
 }
 function hookText(registration: DesktopHookRegistration, hook: GitHook) {
@@ -34,8 +36,8 @@ function checkOutside(root: string, path: string) {
   if (!(rel === ".." || rel.startsWith("../") || isAbsolute(rel))) throw new Error("desktop-hook-authority-inside-project");
 }
 
-function inspectHookConfiguration(workspace: string, expectedRuntime?: DesktopRuntime) {
-  const root = realpathSync(workspace), directory = configured(root);
+function inspectHookConfiguration(workspace: string, expectedRuntime?: DesktopRuntime, isolatedChecks = false) {
+  const root = realpathSync(workspace), directory = configured(root, false, isolatedChecks);
   if (!directory || !isAbsolute(directory) || realpathSync(directory) !== directory) throw new Error("desktop-managed-hooks-required");
   checkOutside(root, directory);
   const registration = JSON.parse(narrativeFile(directory, "registration.json")) as DesktopHookRegistration;
@@ -47,10 +49,12 @@ function inspectHookConfiguration(workspace: string, expectedRuntime?: DesktopRu
       owner.database !== registration.enrollment.database) throw new Error("desktop-hook-project-changed");
   const enrollment = root === ownerRoot ? owner : enrollDesktopProject(owner.projectId, root);
   if (root !== ownerRoot && (!enrollment.linked || enrollment.commonDirectory !== owner.commonDirectory ||
-      enrollment.commonFilesystemIdentity !== owner.commonFilesystemIdentity || configured(root, true) !== directory ||
-      configured(ownerRoot) !== directory)) throw new Error("desktop-hook-registration-mismatch");
+      enrollment.commonFilesystemIdentity !== owner.commonFilesystemIdentity || configured(root, true, isolatedChecks) !== directory ||
+      configured(ownerRoot, false, isolatedChecks) !== directory)) throw new Error("desktop-hook-registration-mismatch");
   const runtime = { ...registration.runtime, root };
   if (expectedRuntime && digest(runtime) !== digest(expectedRuntime)) throw new Error("desktop-hook-runtime-changed");
+  if (isolatedChecks && readdirSync(directory).some(name => name !== "registration.json" && !GIT_HOOKS.includes(name as GitHook)))
+    throw new Error("desktop-unregistered-hook");
   for (const hook of GIT_HOOKS) {
     const path = join(directory, hook), stat = lstatSync(path);
     if (!stat.isFile() || stat.isSymbolicLink() || !(stat.mode & 0o100) || narrativeFile(directory, hook) !== hookText(registration, hook)) {
@@ -61,8 +65,8 @@ function inspectHookConfiguration(workspace: string, expectedRuntime?: DesktopRu
 }
 
 /** Revalidate the complete registered hook set immediately before commit or hook execution. */
-export function inspectDesktopHooks(workspace: string, expectedRuntime?: DesktopRuntime) {
-  return inspectHookConfiguration(workspace, expectedRuntime).registration;
+export function inspectDesktopHooks(workspace: string, expectedRuntime?: DesktopRuntime, isolatedChecks = false) {
+  return inspectHookConfiguration(workspace, expectedRuntime, isolatedChecks).registration;
 }
 
 /** Called by trusted enrollment only. Unknown/custom hook owners require explicit reconciliation. */
@@ -127,9 +131,10 @@ function existsDesktopRegistration(directory: string) {
 export async function desktopGitHook(registrationPath: string, hook: string, args: string[]) {
   if (!GIT_HOOKS.includes(hook as GitHook)) throw new Error("desktop-hook-unsupported");
   const checkSandbox = desktopCheckSandboxFromEnvironment();
-  const claimed = JSON.parse(narrativeFile(dirname(registrationPath), registrationPath)) as DesktopHookRegistration;
   const root = realpathSync(process.cwd());
-  const { registration, enrollment, runtime } = inspectHookConfiguration(root, { ...claimed.runtime, root });
+  if (checkSandbox !== undefined) assertDesktopGitConfiguration(root);
+  const claimed = JSON.parse(narrativeFile(dirname(registrationPath), registrationPath)) as DesktopHookRegistration;
+  const { registration, enrollment, runtime } = inspectHookConfiguration(root, { ...claimed.runtime, root }, checkSandbox !== undefined);
   if (registrationPath !== join(registration.directory, "registration.json")) throw new Error("desktop-hook-path-mismatch");
   const registry = new RuntimeGenerations(registration.runtime.registry);
   const reader = { kind: "desktop" as const, registry: registration.runtime.registry,
@@ -138,6 +143,7 @@ export async function desktopGitHook(registrationPath: string, hook: string, arg
     const actual = desktopRuntimeFromReader(root, reader);
     if (digest(actual) !== digest(runtime)) throw new Error("desktop-hook-generation-changed");
     return await withDesktopRuntime(actual.root, reader, () => withEnrolledWorkContext(enrollment.context,
-      enrollment.database, () => main(["hook", hook, ...args])), checkSandbox);
+      enrollment.database, () => main(["hook", hook, ...args])), checkSandbox,
+      checkSandbox === undefined ? undefined : desktopCheckToolsFromHook());
   } finally { try { registry.release(reader.token, reader.owner); } finally { registry.close(); } }
 }

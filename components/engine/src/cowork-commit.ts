@@ -18,7 +18,8 @@ import { checkRunRoot } from "./check-run.ts";
 import { commandExecutable } from "./native-check-command.ts";
 import { digest } from "./core.ts";
 import { desktopCheckHookEnvironment } from "./desktop-check-sandbox.ts";
-import { desktopRuntimeCheckSandbox } from "./desktop-runtime.ts";
+import { desktopRuntimeCheckSandbox, desktopRuntimeCheckTools } from "./desktop-runtime.ts";
+import { assertDesktopGitConfiguration, desktopGitEnvironment, DESKTOP_GIT_EXECUTABLE } from "./desktop-git-configuration.ts";
 
 const commandsRoot = () => join(dirname(checkRunRoot()), "cowork-commits");
 export function coworkCommit(workspace: string, input: CoworkBinding & { candidate: Array<{ path: string; expected: string }>; message: string }) {
@@ -29,7 +30,8 @@ export function coworkCommit(workspace: string, input: CoworkBinding & { candida
     const runtime = providerRuntime(workspace);
     if (!runtime) throw new Error("cowork-commit-installed-runtime-required");
     const desktop = "kind" in runtime && runtime.kind === "desktop";
-    if (desktop) inspectDesktopHooks(workspace, runtime);
+    const checkSandbox = desktopRuntimeCheckSandbox(), isolatedChecks = desktop && checkSandbox !== undefined;
+    if (desktop) inspectDesktopHooks(workspace, runtime, isolatedChecks);
     else {
       const launcher = join(workspace, ".governance/runtime/bin/project-governance");
       const executable = join(runtime.directory, "node_modules/@organta/project-governance/dist/engine/src/cli.js");
@@ -38,11 +40,14 @@ export function coworkCommit(workspace: string, input: CoworkBinding & { candida
       const hooks = planGitHookInstallation(workspace);
       if (hooks.hooksPath !== ".githooks" || hooks.hooks.some(hook => hook.action !== "current")) throw new Error("cowork-commit-managed-hooks-required");
     }
-    if (Object.keys(process.env).some(name => name.startsWith("GIT_CONFIG") && process.env[name]))
+    if (!isolatedChecks && Object.keys(process.env).some(name => name.startsWith("GIT_CONFIG") && process.env[name]))
       throw new Error("cowork-commit-file-based-configuration-required");
-    const before = gitOperationAdmission(workspace), env = commandEnvironment({
-      HARNESS_SESSION: input.session, ...desktopCheckHookEnvironment(desktopRuntimeCheckSandbox()),
+    const gitEnvironment = isolatedChecks ? desktopGitEnvironment(commandEnvironment({})) : process.env;
+    const executable = isolatedChecks ? DESKTOP_GIT_EXECUTABLE : commandExecutable("git", workspace);
+    const before = gitOperationAdmission(workspace, gitEnvironment, executable), inherited = commandEnvironment({
+      HARNESS_SESSION: input.session, ...desktopCheckHookEnvironment(checkSandbox, desktopRuntimeCheckTools()),
     });
+    const env = isolatedChecks ? desktopGitEnvironment(inherited) : inherited;
     const selected = input.candidate.map(item => {
       if (coworkFileIdentity(workspace, item.path) !== item.expected) throw new Error("cowork-commit-candidate-conflict");
       const indexEntry = before.git("ls-files", "--stage", "-z", "--", `:(literal)${item.path}`).toString("utf8");
@@ -56,20 +61,20 @@ export function coworkCommit(workspace: string, input: CoworkBinding & { candida
       const mode = !trustMode && indexEntry ? indexEntry.slice(0, 6) : lstatSync(join(workspace, item.path)).mode & 0o100 ? "100755" : "100644";
       return { path: item.path, blob, mode };
     });
-    const preservation = unrelatedCommitState(workspace, paths);
+    const preservation = unrelatedCommitState(workspace, paths, isolatedChecks);
+    const intentToAdd = selected.filter(item => item.blob && !before.git("ls-files", "--", `:(literal)${item.path}`).length).map(item => item.path);
     const commitBinding: CoworkCommitBinding = { workspace: before.root, taskId: input.task_id, session: input.session,
-      branch: before.branch, parent: before.head, selected, ...preservation };
+      branch: before.branch, parent: before.head, selected, ...preservation, ...(isolatedChecks ? { isolatedChecks, intentToAdd } : {}) };
     // New paths need index admission for --only. No selected content is staged, and no unrelated entry changes.
-    for (const item of selected) if (item.blob && !before.git("ls-files", "--", `:(literal)${item.path}`).length)
-      before.git("add", "--intent-to-add", "--", `:(literal)${item.path}`);
+    for (const path of intentToAdd) before.git("add", "--intent-to-add", "--", `:(literal)${path}`);
     for (const item of input.candidate)
       if (coworkFileIdentity(workspace, item.path) !== item.expected) throw new Error("cowork-commit-candidate-conflict");
-    const current = gitOperationAdmission(workspace);
-    if (current.head !== before.head || current.branch !== before.branch || digest(unrelatedCommitState(workspace, paths)) !== digest(preservation))
+    const current = gitOperationAdmission(workspace, gitEnvironment, executable);
+    if (current.head !== before.head || current.branch !== before.branch || digest(unrelatedCommitState(workspace, paths, isolatedChecks)) !== digest(preservation))
       throw new Error("cowork-commit-state-changed");
     const request_id = randomUUID(), root = commandsRoot(); mkdirSync(root, { recursive: true, mode: 0o700 });
     const submitted = submitCommand(join(root, request_id), { id: `cowork-commit:${request_id}`, commitBinding,
-      operation: { argv: [commandExecutable("git", workspace), "commit", "--only", "--file", "-", "--", ...paths.map(path => `:(literal)${path}`)],
+      operation: { argv: [executable, "commit", "--only", "--file", "-", "--", ...paths.map(path => `:(literal)${path}`)],
         cwd: workspace, env, expectedExitCodes: [0], effect: "local" }, stdin: input.message + "\n", deadlineMs: 600_000,
       outputLimit: 1024 * 1024, runtime });
     return { status: "submitted", request_id, request_digest: submitted.requestDigest };
@@ -91,11 +96,17 @@ export function coworkCommitStatus(workspace: string, input: CoworkBinding & { r
         throw new Error("cowork-commit-finalization-mismatch");
       result = saved.result;
     }
-    if (result?.status === "committed") verifyCoworkCommitTree(request.commitBinding, result.commit);
+    let canVerify = true;
+    if (request.commitBinding.isolatedChecks && (result?.status === "committed" || result?.status === "recovery-required" || observed.state === "unknown")) {
+      try { assertDesktopGitConfiguration(workspace); } catch { canVerify = false; }
+    }
+    if (canVerify && result?.status === "committed") verifyCoworkCommitTree(request.commitBinding, result.commit);
     let recovery = null;
     if ((!result && observed.state === "unknown") || result?.status === "recovery-required") {
       let candidate_commit: string | null = null;
-      try { candidate_commit = verifyCoworkCommitTree(request.commitBinding, originalCoworkCommit(request.commitBinding)); } catch { /* No verified tree yet. */ }
+      if (canVerify) {
+        try { candidate_commit = verifyCoworkCommitTree(request.commitBinding, originalCoworkCommit(request.commitBinding)); } catch { /* No verified tree yet. */ }
+      }
       recovery = { status: "recovery-required", candidate_commit, preservation: "unverified",
         owner: existsSync(join(directory, "owner.json")) ? "lost" : "not-acknowledged" };
     }
@@ -104,6 +115,7 @@ export function coworkCommitStatus(workspace: string, input: CoworkBinding & { r
       return [name, coworkLogTail(path)];
     }));
     return { request_id: input.request_id, state: observed.state, result: recovery ?? result, output,
+      ...(!canVerify ? { tree_verification: "unverified" } : {}),
       reason: observed.receipt?.reason ?? null, command_state: observed.receipt?.state ?? null, cleanup: observed.receipt?.cleanup ?? null };
   });
 }
