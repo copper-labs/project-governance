@@ -2,9 +2,10 @@
  * The consuming application owns lifecycle; this component owns task and store identity checks. */
 
 import { coworkCommit, coworkCommitStatus } from "./cowork-commit.ts";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { realpathSync, statSync, lstatSync, existsSync } from "node:fs";
-import { join, dirname } from "node:path";
+import { isAbsolute, join, dirname, relative } from "node:path";
+import { promisify } from "node:util";
 import { defaultDbPath, withEnrolledWorkContext, type WorkContext } from "../../harness/src/store/location.ts";
 import { coworkTaskStart, coworkTaskResume } from "./cowork-tasks.ts";
 import { withCoworkBinding, type CoworkBinding } from "./cowork-binding.ts";
@@ -17,7 +18,7 @@ import { digest, object, text, fileDigest } from "./core.ts";
 import { inspectRuntimeGeneration } from "./runtime-inspection.ts";
 import { RuntimeGenerations } from "./runtime-generations.ts";
 import { activeDesktopRuntime, withDesktopRuntime, desktopRuntimeFromReader, desktopRuntimeCheckSandbox } from "./desktop-runtime.ts";
-import { assertDesktopGitConfiguration, assertDesktopGitEnvironment, assertDesktopGitIdentity, DESKTOP_GIT_HOOKS_REFUSED, DESKTOP_GIT_REFUSALS } from "./desktop-git-configuration.ts";
+import { assertDesktopGitConfiguration, assertDesktopGitEnvironment, assertDesktopGitIdentity, desktopGitEnvironment, DESKTOP_GIT_EXECUTABLE, DESKTOP_GIT_HOOKS_REFUSED, DESKTOP_GIT_REFUSALS } from "./desktop-git-configuration.ts";
 import { DESKTOP_CHECK_POLICY_REQUIRED, requireDesktopCheckPolicy } from "./desktop-check-sandbox.ts";
 import { inspectDesktopHooks, installDesktopHooks, registeredDesktopCheckPolicy } from "./desktop-hooks.ts";
 import { fileURLToPath } from "node:url";
@@ -281,5 +282,61 @@ export async function prepareDesktopProject(generation: string, registryPath: st
         repository: { commonDirectory: binding.commonDirectory, filesystemIdentity: binding.commonFilesystemIdentity,
           storeDirectory: dirname(binding.database) } };
     });
+  } finally { try { registry.release(reader.token, reader.owner); } finally { registry.close(); } }
+}
+
+function assertDesktopWorktreeReady(binding: DesktopEnrollment, destination: string, branch: string, base: string) {
+  const checkout = enrollDesktopProject(binding.projectId, destination);
+  if (!checkout.linked || checkout.commonFilesystemIdentity !== binding.commonFilesystemIdentity)
+    throw new Error("desktop-worktree-not-ready");
+  assertDesktopGitConfiguration(destination);
+  const git = (args: string[]) => execFileSync(DESKTOP_GIT_EXECUTABLE, args, { cwd: destination, encoding: "utf8", timeout: 15000,
+    env: { ...desktopGitEnvironment({}), GIT_OPTIONAL_LOCKS: "0" } }).trim();
+  const admin = git(["rev-parse", "--absolute-git-dir"]);
+  if (lstatSync(join(admin, "locked"), { throwIfNoEntry: false }) || !lstatSync(join(admin, "index"), { throwIfNoEntry: false })?.isFile() ||
+      git(["symbolic-ref", "HEAD"]) !== `refs/heads/${branch}` || git(["rev-parse", "HEAD^{commit}"]) !== base ||
+      git(["status", "--porcelain=v1", "--untracked-files=all"])) throw new Error("desktop-worktree-not-ready");
+}
+
+/** Trusted host only. Git owns creation of the checkout and its new branch. */
+export async function createDesktopWorktree(generation: string, registryPath: string, projectId: string, workspace: string,
+  destination: string, operation: string, base: string, expectedPolicy: string) {
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u.test(operation) ||
+      !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u.test(base) || !isAbsolute(destination) || /[\x00-\x1f]/u.test(destination))
+    throw new Error("desktop-worktree-input-invalid");
+  const runtime = initializeDesktopRuntime(generation, registryPath);
+  const registry = new RuntimeGenerations(runtime.registry), reader = registry.acquire(`desktop-worktree:${projectId}`);
+  try {
+    const binding = enrollDesktopProject(projectId, workspace);
+    const root = binding.context.worktree;
+    const fromRoot = relative(root, destination), toRoot = relative(destination, root);
+    const outside = (path: string) => path === ".." || path.startsWith("../") || isAbsolute(path);
+    const existing = lstatSync(destination, { throwIfNoEntry: false });
+    if (!outside(fromRoot) || !outside(toRoot) || !outside(relative(binding.commonDirectory, destination)) ||
+        destination !== join(realpathSync(dirname(destination)), "checkout") || existing && !existing.isDirectory())
+      throw new Error("desktop-worktree-destination-unavailable");
+    assertDesktopGitConfiguration(root);
+    const active = desktopRuntimeFromReader(root, { kind: "desktop", registry: runtime.registry, ...reader });
+    const hooks = inspectDesktopHooks(root, active, true);
+    if (!hooks.checkPolicyDigest || hooks.checkPolicyDigest !== expectedPolicy) throw new Error(DESKTOP_CHECK_POLICY_REQUIRED);
+    const env = desktopGitEnvironment({});
+    const branch = `ply/${operation}`;
+    if (existing) {
+      try { assertDesktopWorktreeReady(binding, destination, branch, base); }
+      catch { throw new Error("desktop-worktree-not-ready"); }
+      return;
+    }
+    const gitOptions = { cwd: root, env, encoding: "utf8" as const, timeout: 5000 };
+    const previous = spawnSync(DESKTOP_GIT_EXECUTABLE, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}^{commit}`], gitOptions);
+    if (previous.error || ![0, 1].includes(previous.status ?? -1)) throw new Error("desktop-worktree-branch-unavailable");
+    const retry = previous.status === 0;
+    if (retry && previous.stdout.trim() !== base) throw new Error("desktop-worktree-reserved-branch-changed");
+    if (!retry && execFileSync(DESKTOP_GIT_EXECUTABLE, ["rev-parse", "--verify", "HEAD^{commit}"], gitOptions).trim() !== base)
+      throw new Error("desktop-worktree-base-changed");
+    // The verified generated hooks have no checkout hook, and managed Git permits no external filters.
+    const checkout = retry ? ["--", destination, branch] : ["-b", branch, "--", destination, base];
+    await promisify(execFile)(DESKTOP_GIT_EXECUTABLE, ["worktree", "add", "--quiet", ...checkout],
+      { cwd: root, env, timeout: 60000, maxBuffer: 64 * 1024 });
+    assertDesktopWorktreeReady(binding, destination, branch, base);
   } finally { try { registry.release(reader.token, reader.owner); } finally { registry.close(); } }
 }

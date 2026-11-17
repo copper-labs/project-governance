@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
@@ -31,6 +31,37 @@ async function verifyUntrustedPreviousOwners({ root, main, worktree, generation,
     writeFileSync(registered, original);
     runGit(main, ['worktree', 'remove', '--', sibling]);
   }
+}
+
+async function verifyWorktreeCreation({ root, main, generation, registryPath, api, profileDigest, runGit }) {
+  const operation = randomUUID(), allocation = join(root, operation), destination = join(allocation, 'checkout');
+  mkdirSync(allocation);
+  const base = runGit(main, ['rev-parse', 'HEAD']);
+  const create = (commit, policy) => api.createDesktopWorktree(generation, registryPath, 'required-main', main, destination, operation, commit, policy);
+  const original = readFileSync(join(main, 'selected.proof'), 'utf8');
+  await assert.rejects(create(base, `sha256:${'0'.repeat(64)}`), /desktop-check-policy-required/);
+  await assert.rejects(create('0'.repeat(base.length), profileDigest), /desktop-worktree-base-changed/);
+  assert.equal(existsSync(destination), false);
+  await create(base, profileDigest);
+  assert.equal(runGit(destination, ['symbolic-ref', 'HEAD']), `refs/heads/ply/${operation}`);
+  assert.equal(runGit(destination, ['rev-parse', 'HEAD']), base);
+  assert.equal(runGit(destination, ['status', '--porcelain']), '');
+  assert.equal(readFileSync(join(main, 'selected.proof'), 'utf8'), original);
+  await create(base, profileDigest);
+  runGit(main, ['worktree', 'lock', '--reason', 'initializing', '--', destination]);
+  await assert.rejects(create(base, profileDigest), /desktop-worktree-not-ready/);
+  runGit(main, ['worktree', 'unlock', '--', destination]);
+  writeFileSync(join(destination, 'selected.proof'), 'A checkout edit must survive refusal\n');
+  await assert.rejects(create(base, profileDigest), /desktop-worktree-not-ready/);
+  assert.equal(readFileSync(join(destination, 'selected.proof'), 'utf8'), 'A checkout edit must survive refusal\n');
+  runGit(destination, ['restore', '--', 'selected.proof']);
+  runGit(main, ['worktree', 'remove', '--', destination]);
+  // Model an interrupted checkout that retained the branch but left no working directory.
+  await create(base, profileDigest);
+  assert.equal(runGit(destination, ['symbolic-ref', 'HEAD']), `refs/heads/ply/${operation}`);
+  runGit(main, ['worktree', 'remove', '--', destination]);
+  await assert.rejects(create('0'.repeat(base.length), profileDigest), /desktop-worktree-reserved-branch-changed/);
+  assert.equal(runGit(main, ['rev-parse', `refs/heads/ply/${operation}`]), base);
 }
 
 async function enrollRequiredPolicy({
@@ -77,6 +108,7 @@ async function enrollRequiredPolicy({
   assert.equal(repaired.hooksDirectory, configured.hooksDirectory);
   const inherited = await api.prepareDesktopProject(generation, registryPath, 'required-main', main, hooks);
   assert.equal(inherited.checkPolicyDigest, profileDigest);
+  await verifyWorktreeCreation({ root, main, generation, registryPath, api, profileDigest, runGit });
   const treeBeforeAdoption = runGit(worktree, ['rev-parse', 'HEAD']);
   writeFileSync(join(worktree, 'selected.proof'), 'valid old hook must now refuse\n');
   assert.throws(() => runGit(worktree, ['commit', '--only', '-qm', 'Old hook must not bypass policy', '--', 'selected.proof']),
