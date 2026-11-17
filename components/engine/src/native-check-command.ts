@@ -40,14 +40,18 @@ export function commandCheckResult(receipt: CommandReceipt, directory: string, a
   return { ...result, ...(input_manifest ? { input_manifest } : {}) };
 }
 /** Run one native checker through the durable owner; an uncertain result is never retried. */
-export async function runNativeCheckCommand(options: { directory: string; id: string; root: string; argv: string[]; deadlineMs: number; env: Record<string, string>; credentialEnv?: string[]; cancelled?: () => boolean }) {
+export async function runNativeCheckCommand(options: { directory: string; id: string; root: string; argv: string[]; deadlineMs: number; env: Record<string, string>; credentialEnv?: string[]; cancelled?: () => boolean; sandbox?: { profile: string; evidence: string } }) {
   if (!options.argv.length) throw new Error("Validation command is empty");
   nonCredentialEnvironment(options.env);
   const argv = [commandExecutable(options.argv[0]!, options.root), ...options.argv.slice(1)];
+  // Seal the actual launch with the durable command request. Results still identify the checker.
+  const launch = options.sandbox
+    ? ["/usr/bin/sandbox-exec", "-D", `checkEvidence=${options.sandbox.evidence}`, "-p", options.sandbox.profile, ...argv]
+    : argv;
   let submitted: ReturnType<typeof submitCommand>;
   try {
     submitted = submitCommand(options.directory, { id: options.id,
-      operation: { argv, cwd: options.root, env: options.env, ...(options.credentialEnv === undefined ? {} : { credentialEnv: options.credentialEnv }), expectedExitCodes: [0], effect: "local" }, deadlineMs: options.deadlineMs, outputLimit: 8 * 1024 * 1024 });
+      operation: { argv: launch, cwd: options.root, env: options.env, ...(options.credentialEnv === undefined ? {} : { credentialEnv: options.credentialEnv }), expectedExitCodes: [0], effect: "local" }, deadlineMs: options.deadlineMs, outputLimit: 8 * 1024 * 1024 });
   }
   catch (error) {
     if (!(error instanceof CredentialUnavailableError)) throw error;

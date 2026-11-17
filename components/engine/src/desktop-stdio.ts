@@ -12,6 +12,7 @@ import { randomUUID } from "node:crypto";
 import { RuntimeGenerations } from "./runtime-generations.ts";
 import { withDesktopRuntime } from "./desktop-runtime.ts";
 import { digest, durableJson, object, text } from "./core.ts";
+import { desktopCheckSandboxFromEnvironment } from "./desktop-check-sandbox.ts";
 
 /** One JSON request per line. The bound is enforced before buffering or JSON parsing. */
 export async function* desktopFrames(stream: AsyncIterable<Buffer | string>) {
@@ -79,6 +80,7 @@ export async function dispatchDesktopRequest(binding: ReturnType<typeof enrollDe
 /** Only a verified immutable package generation can become the executable desktop component. */
 export async function desktopStdio(args: string[]) {
   if (args.length !== 4) throw new Error("desktop-generation-workspace-project-required");
+  const checkSandbox = desktopCheckSandboxFromEnvironment();
   const [generation, workspace, projectId, registryPath] = args as [string, string, string, string];
   const installed = inspectRuntimeGeneration(generation);
   const expected = join(installed.directory, "node_modules/@organta/project-governance/dist/engine/src/desktop-stdio.js");
@@ -101,7 +103,7 @@ export async function desktopStdio(args: string[]) {
         projectId, worktreeId: binding.worktreeId, status: code === "desktop-dispatch-unknown" ? "unknown" : "failed", error: { code } }) + "\n");
     }
   }
-    });
+    }, checkSandbox);
   } finally {
     try { registry.release(reader.token, reader.owner); } finally { registry.close(); }
   }

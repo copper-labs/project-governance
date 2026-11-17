@@ -11,6 +11,7 @@ import { GIT_HOOKS, gitHookLauncher, type GitHook } from "./git-hooks.ts";
 import { durableJson, durableText, digest } from "./core.ts";
 import { narrativeFile } from "./narrative-inputs.ts";
 import { main } from "./cli.ts";
+import { desktopCheckSandboxFromEnvironment } from "./desktop-check-sandbox.ts";
 
 interface DesktopHookRegistration {
   version: 1; enrollment: DesktopEnrollment; runtime: DesktopRuntime; node: string; directory: string;
@@ -125,6 +126,7 @@ function existsDesktopRegistration(directory: string) {
 /** Native Git invokes the canonical hook handler under the registered central generation. */
 export async function desktopGitHook(registrationPath: string, hook: string, args: string[]) {
   if (!GIT_HOOKS.includes(hook as GitHook)) throw new Error("desktop-hook-unsupported");
+  const checkSandbox = desktopCheckSandboxFromEnvironment();
   const claimed = JSON.parse(narrativeFile(dirname(registrationPath), registrationPath)) as DesktopHookRegistration;
   const root = realpathSync(process.cwd());
   const { registration, enrollment, runtime } = inspectHookConfiguration(root, { ...claimed.runtime, root });
@@ -136,6 +138,6 @@ export async function desktopGitHook(registrationPath: string, hook: string, arg
     const actual = desktopRuntimeFromReader(root, reader);
     if (digest(actual) !== digest(runtime)) throw new Error("desktop-hook-generation-changed");
     return await withDesktopRuntime(actual.root, reader, () => withEnrolledWorkContext(enrollment.context,
-      enrollment.database, () => main(["hook", hook, ...args])));
+      enrollment.database, () => main(["hook", hook, ...args])), checkSandbox);
   } finally { try { registry.release(reader.token, reader.owner); } finally { registry.close(); } }
 }

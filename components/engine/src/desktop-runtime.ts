@@ -7,8 +7,9 @@ import { fileURLToPath } from "node:url";
 import { RuntimeGenerations } from "./runtime-generations.ts";
 import { inspectRuntimeGeneration } from "./runtime-inspection.ts";
 import type { RuntimeReader } from "./runtime-reader.ts";
+import { validateDesktopCheckSandbox } from "./desktop-check-sandbox.ts";
 
-const invocation = new AsyncLocalStorage<{ reader: RuntimeReader; runtime: DesktopRuntime }>();
+const invocation = new AsyncLocalStorage<{ reader: RuntimeReader; runtime: DesktopRuntime; checkSandbox: string | undefined }>();
 export interface DesktopRuntime {
   kind: "desktop";
   root: string;
@@ -39,12 +40,14 @@ export function desktopRuntimeFromReader(workspace: string, reader: RuntimeReade
 }
 
 /** The entry owns admission; operation code cannot select another installed generation. */
-export function withDesktopRuntime<T>(workspace: string, reader: RuntimeReader, operation: () => T): T {
+export function withDesktopRuntime<T>(workspace: string, reader: RuntimeReader, operation: () => T, checkSandbox?: string): T {
   const runtime = desktopRuntimeFromReader(workspace, reader);
-  return invocation.run({ reader: { ...reader, registry: runtime.registry, directory: runtime.directory }, runtime }, operation);
+  return invocation.run({ reader: { ...reader, registry: runtime.registry, directory: runtime.directory }, runtime,
+    checkSandbox: validateDesktopCheckSandbox(checkSandbox) }, operation);
 }
 
 export function desktopRuntimeReader() { return invocation.getStore()?.reader; }
+export function desktopRuntimeCheckSandbox() { return invocation.getStore()?.checkSandbox; }
 export function activeDesktopRuntime(workspace: string) {
   const current = invocation.getStore();
   if (!current) return null;

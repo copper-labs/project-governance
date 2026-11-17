@@ -153,6 +153,18 @@ failed checks prevent commits. The desktop task identity and explicit state root
 those hooks. Trusted setup is not a model-callable operation and does not itself drain an old
 adopter installation: the consuming application must perform its declared cutover before real use.
 
+On macOS, a trusted desktop launcher can supply the project check Seatbelt profile using
+`PROJECT_GOVERNANCE_CHECK_SANDBOX`. The stdio entry captures it at launch and binds it to that
+runtime invocation. An in-process trusted consumer can bind it explicitly. The detached check
+dispatch records the exact profile and the native process owner launches each pack command under it.
+The profile can allow output under `(subpath (param "checkEvidence"))`, bound to the pack's evidence
+directory. The generated Git hook path uses the same profile for a desktop-started commit. Pack
+commands receive their ordinary check environment and evidence location. A Seatbelt initialization
+error appears as a failed command with the native error output. This option alone does not require
+a profile for an independently started Git commit. Before enabling broader controller access, the
+host must qualify the Git configuration and hook boundary, bind the required policy to managed
+operations, and launch the check owner where the child can apply its profile.
+
 A packaged fixture without any project-local runtime proves hook rejection, corrected selected
 commit, preservation of unrelated staging, authored-hook refusal, hook-tampering refusal, retained
 readers, verified stdio startup and durable task response replay. The consuming application's

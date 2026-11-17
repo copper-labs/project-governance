@@ -17,6 +17,8 @@ import { unrelatedCommitState, originalCoworkCommit, verifyCoworkCommitTree, typ
 import { checkRunRoot } from "./check-run.ts";
 import { commandExecutable } from "./native-check-command.ts";
 import { digest } from "./core.ts";
+import { desktopCheckHookEnvironment } from "./desktop-check-sandbox.ts";
+import { desktopRuntimeCheckSandbox } from "./desktop-runtime.ts";
 
 const commandsRoot = () => join(dirname(checkRunRoot()), "cowork-commits");
 export function coworkCommit(workspace: string, input: CoworkBinding & { candidate: Array<{ path: string; expected: string }>; message: string }) {
@@ -26,7 +28,8 @@ export function coworkCommit(workspace: string, input: CoworkBinding & { candida
     assertPaths(paths);
     const runtime = providerRuntime(workspace);
     if (!runtime) throw new Error("cowork-commit-installed-runtime-required");
-    if ("kind" in runtime && runtime.kind === "desktop") inspectDesktopHooks(workspace, runtime);
+    const desktop = "kind" in runtime && runtime.kind === "desktop";
+    if (desktop) inspectDesktopHooks(workspace, runtime);
     else {
       const launcher = join(workspace, ".governance/runtime/bin/project-governance");
       const executable = join(runtime.directory, "node_modules/@organta/project-governance/dist/engine/src/cli.js");
@@ -37,7 +40,9 @@ export function coworkCommit(workspace: string, input: CoworkBinding & { candida
     }
     if (Object.keys(process.env).some(name => name.startsWith("GIT_CONFIG") && process.env[name]))
       throw new Error("cowork-commit-file-based-configuration-required");
-    const before = gitOperationAdmission(workspace), env = commandEnvironment({ HARNESS_SESSION: input.session });
+    const before = gitOperationAdmission(workspace), env = commandEnvironment({
+      HARNESS_SESSION: input.session, ...desktopCheckHookEnvironment(desktopRuntimeCheckSandbox()),
+    });
     const selected = input.candidate.map(item => {
       if (coworkFileIdentity(workspace, item.path) !== item.expected) throw new Error("cowork-commit-candidate-conflict");
       const indexEntry = before.git("ls-files", "--stage", "-z", "--", `:(literal)${item.path}`).toString("utf8");
