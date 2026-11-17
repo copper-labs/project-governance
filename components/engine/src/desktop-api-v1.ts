@@ -274,6 +274,8 @@ export async function prepareDesktopProject(generation: string, registryPath: st
     return await withDesktopRuntime(workspace, { kind: "desktop", registry: runtime.registry, ...reader }, async () => {
       const binding = enrollDesktopProject(projectId, workspace);
       const installedHooks = installDesktopHooks(binding, desktopRuntimeFromReader(workspace, { kind: "desktop", registry: runtime.registry, ...reader }), hooksDirectory, checkPolicyDigest);
+      // Initialize the common store before independent controllers contend for their first task.
+      if (installedHooks.checkPolicyDigest !== undefined && !existsSync(binding.database)) new Store(binding.database).close();
       return { ...runtime, projectId, workspace, worktreeId: binding.worktreeId, hooksDirectory: installedHooks.directory,
         ...(installedHooks.checkPolicyDigest === undefined ? {} : { checkPolicyDigest: installedHooks.checkPolicyDigest }),
         repository: { commonDirectory: binding.commonDirectory, filesystemIdentity: binding.commonFilesystemIdentity,

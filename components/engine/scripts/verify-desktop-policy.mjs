@@ -13,12 +13,28 @@ async function enrollRequiredPolicy({
   runGit(main, ['config', 'user.name', 'Desktop Fixture']);
   runGit(main, ['config', 'user.email', 'desktop@example.invalid']);
   runGit(main, ['config', 'extensions.worktreeConfig', 'true']);
+  const globalConfig = join(root, 'global-hooks-config'), originalGlobal = process.env.GIT_CONFIG_GLOBAL;
+  writeFileSync(globalConfig, '[core]\n\thooksPath = /authored-hooks\n');
+  process.env.GIT_CONFIG_GLOBAL = globalConfig;
+  try {
+    await assert.rejects(api.prepareDesktopProject(generation, registryPath, 'required-main', main, hooks, profileDigest), /desktop-authored-hooks-require-reconciliation/);
+    assert.equal(runGit(main, ['config', '--default', 'none', '--get', 'core.hooksPath']), 'none');
+  } finally {
+    if (originalGlobal === undefined) delete process.env.GIT_CONFIG_GLOBAL;
+    else process.env.GIT_CONFIG_GLOBAL = originalGlobal;
+  }
   const legacy = await api.prepareDesktopProject(generation, registryPath, 'required-main', main, hooks);
   runGit(main, ['worktree', 'add', '-qb', 'strict-linked', worktree]);
   if (runGit(worktree, ['config', '--default', 'none', '--get', 'core.hooksPath']) === legacy.hooksDirectory)
     runGit(worktree, ['config', '--worktree', '--unset', 'core.hooksPath']);
   const legacyLinked = await api.prepareDesktopProject(generation, registryPath, 'required-linked', worktree, join(root, 'legacy-linked-hooks'));
   assert.notEqual(legacyLinked.hooksDirectory, legacy.hooksDirectory);
+  runGit(main, ['config', 'core.fsmonitor', '/unexpected-monitor']);
+  try {
+    await assert.rejects(api.prepareDesktopProject(generation, registryPath, 'required-main', main, hooks, profileDigest), /desktop-git-configuration-refused/);
+    assert.equal(runGit(main, ['config', '--get', 'core.hooksPath']), legacy.hooksDirectory);
+    assert.equal(existsSync(join(main, '.git/harness/desktop-check-policy.json')), false);
+  } finally { runGit(main, ['config', '--unset', 'core.fsmonitor']); }
   const configured = await api.prepareDesktopProject(generation, registryPath, 'required-main', main, hooks, profileDigest);
   assert.notEqual(configured.hooksDirectory, legacy.hooksDirectory);
   assert.equal(configured.checkPolicyDigest, profileDigest);

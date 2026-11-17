@@ -170,8 +170,12 @@ Trusted enrollment can require one checker policy by passing the SHA-256 digest 
 profile. The canonical repository store records the requirement independently of the Git hook pointer.
 The protected hook registration and launcher must match it. A legacy registration can add the
 requirement by installing a complete new hook directory, publishing the requirement, then switching
-the Git pointer. Re-enrollment and component upgrades preserve the policy. Linked checkouts
-use the primary registration through the common config or their own worktree config.
+the Git pointer. Prepare checks the repository Git configuration before switching a policy or hook
+owner. It preserves an existing authored hook owner, including one inherited from Git configuration
+outside the repository. Re-enrollment and component upgrades preserve the policy. Linked checkouts
+use the primary registration through the common config or their own worktree config. Trusted
+preparation can replace a previously verified primary or worktree registration in the same registry
+when the primary has advanced. Runtime operations still require the active registration.
 Managed checks, commits and the commit hooks refuse missing or different profiles. Native push
 and PR hooks keep their existing authority. The managed entry accepts the digest as a fifth
 argument and announces it only after verifying the profile and registration. The legacy hello omits
