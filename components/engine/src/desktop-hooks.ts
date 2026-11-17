@@ -1,7 +1,7 @@
 /** Trusted desktop enrollment replaces only recognized generated Git wiring.
  * Authored hooks remain untouched; canonical check handlers still enforce every supported stage. */
 import { execFileSync } from "node:child_process";
-import { chmodSync, closeSync, fsyncSync, linkSync, openSync, realpathSync, mkdirSync, mkdtempSync, lstatSync, readdirSync, renameSync, rmSync, unlinkSync } from "node:fs";
+import { closeSync, fsyncSync, linkSync, openSync, realpathSync, mkdirSync, mkdtempSync, lstatSync, readdirSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, isAbsolute } from "node:path";
 import { randomUUID } from "node:crypto";
 import { enrollDesktopProject, type DesktopEnrollment } from "./desktop-api-v1.ts";
@@ -9,7 +9,7 @@ import { type DesktopRuntime, desktopRuntimeFromReader, withDesktopRuntime, acti
 import { withEnrolledWorkContext } from "../../harness/src/store/location.ts";
 import { RuntimeGenerations } from "./runtime-generations.ts";
 import { GIT_HOOKS, gitHookLauncher, type GitHook } from "./git-hooks.ts";
-import { durableJson, durableText, digest } from "./core.ts";
+import { durableJson, digest } from "./core.ts";
 import { narrativeFile } from "./narrative-inputs.ts";
 import { main } from "./cli.ts";
 import { DESKTOP_CHECK_POLICY_REQUIRED, desktopCheckSandboxFromEnvironment, desktopCheckToolsFromHook, requireDesktopCheckPolicy, validateDesktopCheckPolicyDigest } from "./desktop-check-sandbox.ts";
@@ -156,8 +156,9 @@ function adoptPrimaryHooks(enrollment: DesktopEnrollment, runtime: DesktopRuntim
   const primaryHooks = configured(primary, false, isolated);
   if (!primaryHooks || !isAbsolute(primaryHooks) || !existsDesktopRegistration(primaryHooks)) return;
   const { registration: owner, enrollment: enrolled } = inspectHookConfiguration(primary, undefined, isolated, { hookRoot });
+  if (owner.node !== realpathSync(process.execPath) && (owner.checkPolicyDigest !== undefined || primaryHooks === previous))
+    throw new Error("desktop-hook-primary-reenrollment-required");
   if (owner.checkPolicyDigest === undefined) return;
-  if (owner.node !== realpathSync(process.execPath)) throw new Error("desktop-hook-primary-reenrollment-required");
   if (primaryHooks === previous) return;
   if (enrolled.commonDirectory !== enrollment.commonDirectory || digest({ ...owner.runtime, root }) !== digest(runtime) ||
       policy !== undefined && policy !== owner.checkPolicyDigest) throw new Error("desktop-check-policy-registration-changed");
@@ -198,7 +199,8 @@ export function installDesktopHooks(enrollment: DesktopEnrollment, runtime: Desk
   if (existsDesktopRegistration(oldDirectory)) {
     const { registration: prior, runtime: effective } = inspectHookConfiguration(root, undefined, isolated, { hookRoot });
     if (prior.enrollment.context.worktree !== root) {
-      if (digest(effective) !== digest(runtime) || prior.node !== node) throw new Error("desktop-hook-runtime-changed");
+      if (prior.node !== node) throw new Error("desktop-hook-primary-reenrollment-required");
+      if (digest(effective) !== digest(runtime)) throw new Error("desktop-hook-runtime-changed");
       if (checkPolicyDigest !== undefined && prior.checkPolicyDigest !== checkPolicyDigest) throw new Error("desktop-check-policy-registration-changed");
       return prior;
     }
@@ -212,7 +214,7 @@ export function installDesktopHooks(enrollment: DesktopEnrollment, runtime: Desk
     checkPolicyDigest ??= prior.checkPolicyDigest;
     managed = true;
     if (previousHooksPath === directory || lstatSync(directory, { throwIfNoEntry: false })) {
-      directory += `-owner-${digest({ node, runtime, policy: checkPolicyDigest ?? null, previousHooksPath }).slice(7, 31)}`;
+      directory += `-owner-${digest({ node, runtime, enrollment, policy: checkPolicyDigest ?? null }).slice(7, 31)}`;
     }
   }
   assertAdoptableHooks(oldDirectory, managed);
@@ -238,8 +240,10 @@ function publishHookRegistration(registration: DesktopHookRegistration) {
       durableJson(join(temporary, "registration.json"), registration);
       for (const hook of GIT_HOOKS) {
         const path = join(temporary, hook);
-        durableText(path, hookText(registration, hook)); chmodSync(path, 0o700);
+        writeFileSync(path, hookText(registration, hook), { flag: "wx", mode: 0o700, flush: true });
       }
+      const prepared = openSync(temporary, "r");
+      try { fsyncSync(prepared); } finally { closeSync(prepared); }
       try { renameSync(temporary, directory); }
       catch (error) { if (!["EEXIST", "ENOTEMPTY"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error; }
       const fd = openSync(parent, "r");
@@ -248,7 +252,9 @@ function publishHookRegistration(registration: DesktopHookRegistration) {
   }
   if (realpathSync(directory) !== directory) throw new Error("desktop-hook-directory-alias");
   if (!existsDesktopRegistration(directory)) throw new Error("desktop-hook-preparation-incomplete");
-  if (digest(JSON.parse(narrativeFile(directory, "registration.json"))) !== digest(registration))
+  const prior = JSON.parse(narrativeFile(directory, "registration.json")) as DesktopHookRegistration;
+  // The original pointer records first publication. It does not change ownership if this set is reused.
+  if (digest({ ...prior, previousHooksPath: registration.previousHooksPath }) !== digest(registration))
     throw new Error("desktop-hook-registration-mismatch");
   assertGeneratedHooks(registration, true);
 }

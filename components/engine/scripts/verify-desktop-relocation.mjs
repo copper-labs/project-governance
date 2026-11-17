@@ -21,13 +21,14 @@ export async function verifyDesktopHookRelocation({ root, generation, registryPa
 
 async function verifyCheckout({ fixture, formerNode, generation, registryPath, consumer, api, desktopGitEnvironment, policy, splitProfile }, isolated) {
   const name = isolated ? 'isolated' : 'legacy', root = join(fixture, name), hooksRoot = join(fixture, `${name}-hooks`);
-  const linkage = join(fixture, 'linked'), hooks = join(hooksRoot, 'primary'), linkedHooks = join(hooksRoot, 'linked');
+  const linkage = join(fixture, `${name}-linked`), hooks = join(hooksRoot, 'primary'), linkedHooks = join(hooksRoot, 'linked');
   const projectId = randomUUID(), env = desktopGitEnvironment({ XDG_STATE_HOME: process.env.XDG_STATE_HOME });
   const git = (cwd, ...args) => execFileSync('/usr/bin/git', args, { cwd, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
   mkdirSync(hooksRoot); git(fixture, 'init', '-qb', 'main', root);
   git(root, 'config', 'user.name', 'Relocation Fixture'); git(root, 'config', 'user.email', 'relocation@example.invalid');
   git(root, 'commit', '--allow-empty', '-qm', 'Create relocation fixture');
-  if (isolated) { git(root, 'config', 'extensions.worktreeConfig', 'true'); git(root, 'worktree', 'add', '-qb', 'linked', linkage); }
+  if (isolated) git(root, 'config', 'extensions.worktreeConfig', 'true');
+  git(root, 'worktree', 'add', '-qb', 'linked', linkage);
   const enroll = (checkout, destination) => [generation, registryPath, projectId, checkout, destination, ...(isolated ? [policy] : [])];
   const install = checkout => enroll(checkout, checkout === root ? hooks : linkedHooks);
   const former = checkout => JSON.parse(execFileSync(formerNode, ['--input-type=module', '-e',
@@ -35,7 +36,7 @@ async function verifyCheckout({ fixture, formerNode, generation, registryPath, c
     pathToFileURL(consumer).href, ...install(checkout)], { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }));
 
   const original = former(root), originalRegistration = readFileSync(join(original.hooksDirectory, 'registration.json'), 'utf8');
-  if (isolated) assert.equal(former(linkage).hooksDirectory, hooks);
+  assert.equal(former(linkage).hooksDirectory, hooks);
   assert.throws(() => api.inspectDesktopHooks(root), /desktop-hook-registration-mismatch/u);
   await assert.rejects(api.prepareDesktopProject(...enroll(root, join(fixture, 'foreign-hook-root'))), /desktop-hook-registration-mismatch/u);
   const extra = join(hooks, 'post-commit'); writeFileSync(extra, '#!/bin/sh\nexit 0\n', { mode: 0o700 });
@@ -52,18 +53,28 @@ async function verifyCheckout({ fixture, formerNode, generation, registryPath, c
   const previousTip = git(root, 'rev-parse', 'HEAD');
   renameSync(formerNode, `${formerNode}-moved`);
   try {
-    if (isolated) await assert.rejects(api.prepareDesktopProject(...install(linkage)), /desktop-hook-primary-reenrollment-required/u);
+    await assert.rejects(api.prepareDesktopProject(...install(linkage)), /desktop-hook-primary-reenrollment-required/u);
     const relocated = await api.prepareDesktopProject(...install(root));
     await verifyRelocatedRegistration({ api, install, relocated, root, hooks, originalRegistration, git, previousTip,
       env, policy: isolated ? policy : undefined, splitProfile, linkage });
     assert.equal(readFileSync(join(interrupted, 'registration.json'), 'utf8'), '{');
     if (!isolated && policy) {
+      renameSync(`${formerNode}-moved`, formerNode);
+      try { await verifyRelocationReuse(api, install(root), former, root, relocated); }
+      finally { renameSync(formerNode, `${formerNode}-moved`); }
       const tightened = await api.prepareDesktopProject(...enroll(root, hooks), policy);
       assert.notEqual(tightened.hooksDirectory, relocated.hooksDirectory);
       assert.equal(tightened.checkPolicyDigest, policy);
       assert.equal(api.inspectDesktopHooks(root).node, relocated.executable);
     }
   } finally { renameSync(`${formerNode}-moved`, formerNode); }
+}
+
+async function verifyRelocationReuse(api, input, former, root, relocated) {
+  const back = former(root);
+  assert.deepEqual(await api.prepareDesktopProject(...input), relocated);
+  assert.deepEqual(former(root), back);
+  assert.deepEqual(await api.prepareDesktopProject(...input), relocated);
 }
 
 async function verifyRelocatedRegistration({ api, install, relocated, root, hooks, originalRegistration, git, previousTip, env, policy, splitProfile, linkage }) {
@@ -77,11 +88,9 @@ async function verifyRelocatedRegistration({ api, install, relocated, root, hook
   const hookEnv = policy ? { ...env, PROJECT_GOVERNANCE_CHECK_SANDBOX: splitProfile } : env;
   const runHook = cwd => execFileSync('/usr/bin/git', ['hook', 'run', 'pre-commit'], { cwd, env: hookEnv, stdio: ['ignore', 'pipe', 'pipe'] });
   runHook(root);
-  if (policy) {
-    const linked = await api.prepareDesktopProject(...install(linkage));
-    assert.equal(linked.hooksDirectory, relocated.hooksDirectory);
-    assert.equal(linked.checkPolicyDigest, policy);
-    assert.equal(git(linkage, 'rev-parse', 'HEAD'), previousTip);
-    runHook(linkage);
-  }
+  const linked = await api.prepareDesktopProject(...install(linkage));
+  assert.equal(linked.hooksDirectory, relocated.hooksDirectory);
+  assert.equal(linked.checkPolicyDigest, policy);
+  assert.equal(git(linkage, 'rev-parse', 'HEAD'), previousTip);
+  runHook(linkage);
 }

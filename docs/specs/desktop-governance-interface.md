@@ -54,12 +54,12 @@ operation. Completed replay cannot activate again. This replaces only the genera
 project task/evidence stores keep their existing owners and locations. There is no automatic
 post-write downgrade or implicit alternate runtime.
 
-Initialization returns the selected registry revision. A consuming host uses a new hook directory
-for that revision. Enrollment can replace only a completely verified prior desktop hook set for
-the same project and registry at an older revision. It writes the complete new set before switching
-Git's hook pointer; modified/authored hooks refuse. Old hooks fail closed after registry activation
-until the project is re-enrolled. The host must prepare a project before admitting its work. This handover requires the managed Node
-executable to retain its canonical installed path; relocating an application is not qualified here.
+Initialization returns the selected registry revision. Enrollment replaces a verified hook set for
+the same project and registry when a newer generation takes over or the selected Node path changes
+within the same private hook root. It publishes a complete hook set before switching Git's pointer.
+It can reuse a verified hook directory for the same Node, enrollment, runtime and policy. Authored
+or modified hooks refuse. Old hooks fail closed after registry activation until the host re-enrolls
+the project. The host prepares the project before admitting work.
 After activation, restoring only an older application bundle is unsupported: resume/repair the
 selected operation instead. No automatic pre-write rollback is exposed by this setup API.
 
@@ -208,9 +208,10 @@ including denial of attempted app-state writes by project code.
 
 If the desktop host's Node path changes, trusted enrollment verifies the prior generated hooks in
 the same private hook root. It checks the project and runtime binding and prepares a complete new
-hook directory for the current executable before switching Git's pointer. Linked checkouts adopt
-the verified primary registration during enrollment. Running a hook still requires its exact
-registered Node path.
+hook directory for the current executable before switching Git's pointer. The host enrolls the
+primary checkout before linked checkouts adopt its verified registration. A stale shared owner in
+the same hook root returns `desktop-hook-primary-reenrollment-required`. A foreign hook root
+requires reconciliation. Hook execution requires the exact registered Node path.
 
 ### Apply a checked worktree integration
 
