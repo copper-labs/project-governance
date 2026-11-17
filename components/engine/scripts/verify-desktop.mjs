@@ -1,4 +1,4 @@
-import { mkdtempSync, mkdirSync, readFileSync, readdirSync, writeFileSync, existsSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, readdirSync, writeFileSync, existsSync, rmSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { execFileSync, spawn } from 'node:child_process';
@@ -13,7 +13,7 @@ import { verifyRequiredPolicy } from './verify-desktop-policy.mjs';
 // Installed boundary proof is explicit and consumes one already-built, bundled local archive.
 const archive = resolve(process.argv[2] ?? '');
 if (!process.argv[2] || !existsSync(archive)) throw new Error('Pass the built bundled archive');
-const root = mkdtempSync(join(tmpdir(), 'desktop-installed-'));
+const root = realpathSync(mkdtempSync(join(tmpdir(), 'desktop-installed-')));
 const previousState = process.env.XDG_STATE_HOME;
 process.env.XDG_STATE_HOME = join(root, 'state');
 const splitCheck = process.platform === 'darwin';
@@ -394,7 +394,7 @@ try {
   assert.equal(registry.state().readers.length, 1, JSON.stringify(registry.state()));
   writeFileSync(join(root, 'RESULT.json'), JSON.stringify({ status: 'passed', generation: staged.directory,
     cases: ['hook-rejection', 'selected-commit', 'unrelated-staging', 'no-project-runtime', 'verified-stdio', 'retained-reader-drain', 'authored-hook-preserved', 'hook-tampering-refused', 'active-generation-refused', 'linked-selected-commit', 'foreign-hook-refused', 'stdio-task-replay',
-      ...(splitCheck ? ['linked-standalone-and-hook-check-sandbox', 'stdio-check-sandbox', 'managed-git-config-and-path-refusal', 'required-linked-check-policy'] : [])] }, null, 2));
+      ...(splitCheck ? ['linked-standalone-and-hook-check-sandbox', 'stdio-check-sandbox', 'managed-git-config-and-path-refusal', 'required-linked-check-policy', 'worktree-integration-preview'] : [])] }, null, 2));
   const packageRoot = join(staged.directory, 'node_modules/@organta/project-governance');
   const entry = join(packageRoot, JSON.parse(readFileSync(join(packageRoot, 'package.json'), 'utf8')).bin['project-governance-desktop']);
   const sha = path => `sha256:${createHash('sha256').update(readFileSync(path)).digest('hex')}`;

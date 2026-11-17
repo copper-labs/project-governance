@@ -24,6 +24,7 @@ import { inspectDesktopHooks, installDesktopHooks, registeredDesktopCheckPolicy 
 import { fileURLToPath } from "node:url";
 import { upgradeDesktopGeneration, type DesktopUpgrade } from "./desktop-upgrade.ts";
 import { Store } from "../../harness/src/store/store.ts";
+import { planDesktopIntegration, type DesktopIntegrationTip } from "./desktop-integration.ts";
 import { isDesktopInstructionOperation, parseProjectInstructionChange, projectInstructionOperations,
   ProjectInstructionRefusal, type ProjectInstructionSet } from "../../harness/src/model/project-instructions.ts";
 
@@ -339,4 +340,31 @@ export async function createDesktopWorktree(generation: string, registryPath: st
       { cwd: root, env, timeout: 60000, maxBuffer: 64 * 1024 });
     assertDesktopWorktreeReady(binding, destination, branch, base);
   } finally { try { registry.release(reader.token, reader.owner); } finally { registry.close(); } }
+}
+
+/** Trusted host only. The result describes an exact comparison and grants no Git write authority. */
+export function previewDesktopIntegration(generation: string, registryPath: string, projectId: string,
+  target: DesktopIntegrationTip, source: DesktopIntegrationTip, expectedPolicy: string) {
+  const selection = initializeDesktopRuntime(generation, registryPath);
+  const registry = new RuntimeGenerations(selection.registry);
+  try {
+    const reader = registry.acquire(`desktop-integration:${projectId}`);
+    try {
+      const enrollments = [target, source].map(({ root }) => {
+        assertDesktopGitConfiguration(root);
+        const enrolled = enrollDesktopProject(projectId, root);
+        const runtime = desktopRuntimeFromReader(root, { kind: "desktop", registry: selection.registry, ...reader });
+        const hooks = inspectDesktopHooks(root, runtime, true);
+        if (hooks.enrollment.projectId !== projectId || !hooks.checkPolicyDigest || hooks.checkPolicyDigest !== expectedPolicy)
+          throw new Error(DESKTOP_CHECK_POLICY_REQUIRED);
+        return enrolled;
+      });
+      const [destination, origin] = enrollments;
+      if (!origin?.linked || origin.commonFilesystemIdentity !== destination?.commonFilesystemIdentity)
+        throw new Error("desktop-integration-repository-mismatch");
+      const preview = planDesktopIntegration(target, source);
+      for (const enrolled of enrollments) assertEnrollment(enrolled);
+      return preview;
+    } finally { registry.release(reader.token, reader.owner); }
+  } finally { registry.close(); }
 }
