@@ -5,6 +5,34 @@ import { createHash, randomUUID } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import assert from 'node:assert/strict';
 
+async function verifyUntrustedPreviousOwners({ root, main, worktree, generation, registryPath, api, legacyLinked, runGit }) {
+  const registered = join(legacyLinked.hooksDirectory, 'registration.json');
+  const original = readFileSync(registered, 'utf8');
+  const legacy = JSON.parse(original), { runtime, enrollment } = legacy;
+  const sibling = join(root, 'strict-sibling');
+  runGit(main, ['worktree', 'add', '--quiet', '--detach', '--', sibling]);
+  runGit(sibling, ['config', '--worktree', 'core.hooksPath', legacyLinked.hooksDirectory]);
+  const cases = [
+    ['newer revision', { runtime: { ...runtime, revision: runtime.revision + 1 } }],
+    ['foreign registry', { runtime: { ...runtime, registry: join(root, 'another-registry') } }],
+    ['foreign project', { enrollment: { ...enrollment, projectId: 'foreign-project' } }],
+    ['changed runtime', { runtime: { ...runtime, lockDigest: `sha256:${'b'.repeat(64)}` } }],
+    ['different profile', { checkPolicyDigest: `sha256:${'c'.repeat(64)}` }],
+    ['sibling owner', { enrollment: api.enrollDesktopProject(legacyLinked.projectId, sibling), runtime: { ...runtime, root: sibling } }],
+  ];
+  try {
+    for (const [label, variation] of cases) {
+      writeFileSync(registered, JSON.stringify({ ...legacy, ...variation }));
+      await assert.rejects(api.prepareDesktopProject(generation, registryPath, legacyLinked.projectId, worktree, join(root, 'unused-hooks')),
+        /desktop-check-policy-(required|registration-changed)/, label);
+      assert.equal(runGit(worktree, ['config', '--worktree', '--get', 'core.hooksPath']), legacyLinked.hooksDirectory, label);
+    }
+  } finally {
+    writeFileSync(registered, original);
+    runGit(main, ['worktree', 'remove', '--', sibling]);
+  }
+}
+
 async function enrollRequiredPolicy({
   root, project, main, worktree, hooks, generation, registryPath, api, profileDigest, splitProfile, runGit, entryEnvironment,
 }) {
@@ -54,6 +82,7 @@ async function enrollRequiredPolicy({
   assert.throws(() => runGit(worktree, ['commit', '--only', '-qm', 'Old hook must not bypass policy', '--', 'selected.proof']),
     error => /requires a managed desktop commit/u.test(String(error.stderr)));
   assert.equal(runGit(worktree, ['rev-parse', 'HEAD']), treeBeforeAdoption);
+  await verifyUntrustedPreviousOwners({ root, main, worktree, generation, registryPath, api, legacyLinked, runGit });
   const prepared = await api.prepareDesktopProject(generation, registryPath, 'required-linked', worktree, join(root, 'unused-hooks'));
   assert.equal(prepared.hooksDirectory, configured.hooksDirectory);
   assert.equal(prepared.checkPolicyDigest, profileDigest);
