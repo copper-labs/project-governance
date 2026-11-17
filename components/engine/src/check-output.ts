@@ -2,6 +2,7 @@ import { realpathSync, readdirSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { digest, fileDigest, object } from "./core.ts";
 import { checkRunRoot } from "./check-run.ts";
+import { claimCheckPayload, CheckPayloadBusy } from "./check-payload.ts";
 import { inspectCheckRun, readCheckPayloadAvailability, readCheckRecord, type CheckPayloadAvailability } from "./check-status.ts";
 import { checkSummary } from "./check-summary.ts";
 import { observeCommand } from "./process-owner.ts";
@@ -34,6 +35,15 @@ export async function checkOutput(id: string, workspace: string, options: Decisi
   const readAvailability = () => readCheckPayloadAvailability(directory, result);
   const initial = readAvailability() ?? observed.payload_availability;
   if (initial) return unavailable(initial);
+  let protection: Disposable | undefined;
+  try { protection = claimCheckPayload(directory, "reader"); }
+  catch (error) {
+    const reason = error instanceof CheckPayloadBusy ? "busy" : (error as NodeJS.ErrnoException).code ? "unreadable" : "invalid";
+    return unavailable(readAvailability() ?? { state: "unknown", reason });
+  }
+  using reader = protection;
+  const availabilityAfterClaim = readAvailability();
+  if (availabilityAfterClaim) return unavailable(availabilityAfterClaim);
   const task = dispatch?.decisionContext ? decisionTaskContext(dispatch.decisionContext, workspace) : null;
   const scope = task ? resolveDecisionScope(workspace, {}, task) : null;
   const settings = loadProfileDecisionSettings(workspace), stateRoot = contextStateRoot(workspace);

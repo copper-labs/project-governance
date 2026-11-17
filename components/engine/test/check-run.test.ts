@@ -1,8 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { appendFileSync, linkSync, mkdtempSync, realpathSync, renameSync, writeFileSync, readFileSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import fs from "node:fs";
+import { appendFileSync, existsSync, linkSync, mkdtempSync, realpathSync, renameSync, writeFileSync, readFileSync, rmSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
+import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import { readRunProjection } from "../src/telemetry-projection.ts";
@@ -12,7 +14,7 @@ import { buildPlan } from "../src/planning.ts";
 import { resolveChangeScope, ValidationSubject } from "../src/change-subject.ts";
 import { PackagedCheckerAssets } from "../src/checker-assets.ts";
 import { inspectEvidenceManifest } from "../src/evidence-manifest.ts";
-import { CHECK_PAYLOAD_MANIFEST, inspectCheckPayload } from "../src/check-payload.ts";
+import { CHECK_PAYLOAD_MANIFEST, claimCheckPayload, inspectCheckPayload, setCheckPayloadHold } from "../src/check-payload.ts";
 import { CHECK_PAYLOAD_AVAILABILITY } from "../src/check-status.ts";
 import { digest, durableJson } from "../src/core.ts";
 const defaults = fileURLToPath(new URL("../../../src/project_governance_runtime/defaults/", import.meta.url));
@@ -29,7 +31,19 @@ test("custom pack receives captured packet bytes and durable terminal evidence",
     const finish = "const fs=require('fs');fs.writeFileSync(require('path').join(process.env.PROJECT_GOVERNANCE_EVIDENCE_ROOT,'evidence-manifest.json'),JSON.stringify({kind:'project-governance-evidence-manifest',version:1,subject_digest:process.env.PROJECT_GOVERNANCE_SUBJECT_DIGEST,claims:[]}));console.log(JSON.stringify({status:'passed',findings:[]}));";
     const packs = mergePacks([{ source: "fixture", origin: "target", value: { id: "fixture", enforcement: "blocking", stages: ["pre-commit"], commands: [{ run: [process.execPath, "-e", draft + code] }, { run: [process.execPath, "-e", finish] }] } }]);
     const plan = buildPlan(packs, { stage: "pre-commit", mode: "all", changedPaths: [] });
-    const result = await runChecks(packs, plan, { scope, subject: new ValidationSubject(root, scope), assets: new PackagedCheckerAssets(defaults), packIds: new Set(["fixture"]), stage: "pre-commit", asOf: "2026-09-20T12:00:00Z", workId: "approved-work" }, { root: runs, deadlineMs: 3000, trigger: "hook" });
+    const move = fs.renameSync, runsRoot = realpathSync(runs);
+    let terminalPublished = false;
+    fs.renameSync = (temporary, destination) => {
+      if (typeof destination === "string" && basename(destination) === "result.json" && dirname(dirname(destination)) === runsRoot) {
+        assert.ok(existsSync(join(dirname(destination), CHECK_PAYLOAD_MANIFEST)));
+        terminalPublished = true;
+      }
+      return move(temporary, destination);
+    };
+    syncBuiltinESMExports();
+    const result = await runChecks(packs, plan, { scope, subject: new ValidationSubject(root, scope), assets: new PackagedCheckerAssets(defaults), packIds: new Set(["fixture"]), stage: "pre-commit", asOf: "2026-09-20T12:00:00Z", workId: "approved-work" }, { root: runs, deadlineMs: 3000, trigger: "hook" })
+      .finally(() => { fs.renameSync = move; syncBuiltinESMExports(); });
+    assert.equal(terminalPublished, true);
     assert.equal(result.status, "passed");
     const projection = readRunProjection(runs, root);
     assert.equal(projection.state, "available");
@@ -56,7 +70,35 @@ test("custom pack receives captured packet bytes and durable terminal evidence",
     assert.equal(observed.manifest.result_digest, digest(result));
     assert.throws(() => inspectCheckPayload(runs, result.run_id, runs), /workspace binding/);
 
+    const holdRequest = { root: runs, runId: result.run_id, workspace: root, inventory: observed.identity };
+    const release = { kind: "release" as const, id: "release-1" }, operator = { kind: "operator" as const, id: "manual" };
+    assert.throws(() => setCheckPayloadHold({ ...holdRequest, inventory: digest("previous preview"), hold: release, retain: true }), /inventory changed/);
+    assert.deepEqual(setCheckPayloadHold({ ...holdRequest, hold: release, retain: true }), [release]);
+    assert.deepEqual(setCheckPayloadHold({ ...holdRequest, hold: operator, retain: true }), [release, operator]);
+    assert.deepEqual(setCheckPayloadHold({ ...holdRequest, hold: operator, retain: true }), [release, operator]);
+    assert.deepEqual(setCheckPayloadHold({ ...holdRequest, hold: operator, retain: false }), [release]);
+    const held = inspect();
+    assert.equal(held.state, "observed");
+    assert.deepEqual(held.holds, [release]);
+    {
+      using reader = claimCheckPayload(result.run_directory, "reader");
+      assert.ok(reader);
+      assert.deepEqual(setCheckPayloadHold({ ...holdRequest, hold: operator, retain: true }), [release, operator]);
+      assert.throws(() => claimCheckPayload(result.run_directory, "writer"), /payload is in use/);
+    }
+    {
+      using writer = claimCheckPayload(result.run_directory, "writer");
+      assert.ok(writer);
+      assert.throws(() => setCheckPayloadHold({ ...holdRequest, hold: release, retain: false }), /payload is in use/);
+    }
+    const holds = join(result.run_directory, "payload-holds.json");
+    durableJson(holds, { version: 1, run_id: result.run_id, result_digest: digest("other run"), holds: [release] });
+    assert.throws(inspect, /hold binding differs/);
+    rmSync(holds);
+
     const file = join(result.run_directory, CHECK_PAYLOAD_MANIFEST), originalInventory = readFileSync(file);
+    durableJson(file, { ...observed.manifest, version: 1 });
+    assert.deepEqual(inspect(), { state: "unrecorded", runId: result.run_id });
     durableJson(file, { ...observed.manifest, files: [...observed.manifest.files, { path: "result.json" }] });
     assert.throws(inspect, /files changed/);
     rmSync(file);

@@ -129,7 +129,7 @@ canonical stream/receipt owner, not a copied desktop result.
 When a terminal run has a result-bound availability record, `check.status` and `check.output`
 include `payload_availability.state` alongside the recorded outcome. The states are `offline`,
 `expired`, `missing` and `retirement-pending`. `unknown` includes a reason for invalid identity or
-shape, unreadable storage, or an unsupported version or state. Future versions keep `run_id`
+shape, contention, unreadable storage, or an unsupported version or state. Future versions keep `run_id`
 and `result_digest` so older readers can verify the binding before reporting an unsupported state.
 `check.output` returns the compact result without original streams in these cases. Runs without
 an availability record use the existing output path. Use a fresh request ID to observe current
@@ -148,7 +148,26 @@ The inventory leaves checker-owned
 artifacts and control receipts with their original owners. It records file identities and apparent
 bytes for inspection. A missing inventory, changed identity or uncertain result leaves the payload
 unqualified for retirement. A missing recorded workspace is reported as unavailable. Observation
-gives no consent to reclaim files.
+gives no consent to reclaim files. Version 2 inventories are published before the terminal result.
+This ordering lets readers observe the inventory before opening any payload files. Earlier
+inventories cannot enter retirement through the new owner.
+
+Explicit output and new plan proof register readers before accessing a managed payload. The plan
+writer retains its reader through durable publication of the updated plan. A retention writer
+defers while readers or another writer have a claim. It keeps the inventory and control receipts,
+including after retirement. Older runs without an inventory remain outside retirement. A crashed
+claim stays visible for reconciliation. Historical plan validation remains read-only. It checks a
+retained snapshot or explains a known absence through the availability record. Ordinary status reads
+the terminal record without opening the payload.
+Live output and fresh proof need write access to register a claim in a managed run. If registration
+cannot access the store, explicit output reports `unknown` with reason `unreadable`.
+
+The runtime can record separate operator, acceptance and release holds for a run. A trusted caller
+provides the exact inventory identity and changes one named hold with other writes excluded. Readers
+can continue while a hold changes. Releasing
+one hold preserves the other claims. The hold record is bound to the original result digest.
+Reading an invalid record fails inspection. These controls remain internal to the runtime until
+the host's authorization and retirement paths are integrated.
 
 Compiled public-export proof uses a real temporary project: required local context, an unstaged
 valid/fault/corrected checker sequence, stale candidate rejection, cross-task run rejection and

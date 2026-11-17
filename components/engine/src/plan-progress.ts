@@ -43,13 +43,14 @@ export function updateImplementationProgress(options: { subject: ValidationSubje
   const future = new Map([...plan.slots].map(([id, slot]) => [id, slot.completed]));
   request.updates.forEach(update => future.set(update.id, update.completed));
   const patches: Array<{ start: number; end: number; text: string }> = [];
+  using payloadReaders = new DisposableStack();
   for (const update of request.updates) {
     const slot = plan.slots.get(update.id)!, item = slot.item;
     if (update.completed && (item.requires.some(id => !future.get(id)) || batch.depends_on.some(id => plan.declaration.batches.find(batch => batch.id === id)!.items.some(item => !future.get(item.id))))) throw new Error("Implementation prerequisite is incomplete");
     if (update.completed && item.kind === "closeout" && batch.items.some(item => item.kind !== "closeout" && !future.get(item.id))) throw new Error("Closeout requires completed implementation and declared verification");
     if (!update.completed && (!update.reason?.trim() || update.reason.length > 1000)) throw new Error("Invalidation needs a bounded reason");
     if (item.kind !== "verification" && update.run_id) throw new Error("Only verification items bind native check runs");
-    const proof = update.completed && item.kind === "verification" ? qualifyPlanCheck({ plan, item, subject, scope, packs, runId: update.run_id ?? "", ...(options.runsRoot ? { runsRoot: options.runsRoot } : {}) }) : { kind: update.completed ? "caller-declaration" : "invalidation", ...(update.reason ? { reason: update.reason } : {}) };
+    const proof = update.completed && item.kind === "verification" ? qualifyPlanCheck({ plan, item, subject, scope, packs, runId: update.run_id ?? "", ...(options.runsRoot ? { runsRoot: options.runsRoot } : {}) }, payloadReaders) : { kind: update.completed ? "caller-declaration" : "invalidation", ...(update.reason ? { reason: update.reason } : {}) };
     const evidence = [...slot.evidence, { ...proof, request: { expected_digest: request.expected_digest, ...update } }];
     patches.push({ start: slot.stateOffset, end: slot.stateOffset + 1, text: update.completed ? "x" : " " }, { start: slot.evidenceStart, end: slot.evidenceEnd, text: JSON.stringify(evidence) });
   }

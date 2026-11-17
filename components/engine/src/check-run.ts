@@ -78,11 +78,12 @@ export async function runChecks(packs: Packs, plan: ValidationPlan, request: Omi
       return { ...result, input_manifest: raw.input_manifest, lint_evidence: raw.lint_evidence };
     }, packId => inspectEvidenceManifest(join(directory, digest(packId).slice(7), "evidence"), request.scope.subject_digest, request.assets.schema("evidence-manifest")), cancelled, () => Date.now() >= deadline);
     const receipt = { version: 1, kind: "project-governance-check-run", ...executionIdentity, ...result, ...checkPolicy, duration_ms: Date.now() - Date.parse(startedAt), run_id: id, run_directory: directory, started_at: startedAt, ended_at: new Date().toISOString() };
-    durableJson(join(directory, "result.json"), receipt);
+    // Terminal readers must see the inventory before they decide whether to register a reader.
     if (captured) {
       try { recordCheckPayload(directory, receipt, captured); }
       catch { /* Missing inventory protects the original payload, regardless of the check outcome. */ }
     }
+    durableJson(join(directory, "result.json"), receipt);
     try { const metric: RunMetric = { version: 1, ...(options.trigger ? { trigger: options.trigger } : {}), ...(options.expectedStatus ? { expected_status: options.expectedStatus } : {}), run_id: id, workspace: request.subject.root, stage: plan.stage, runtime_version: RELEASE_VERSION,
       archive_digest: executionIdentity.archiveDigest,
       status: receipt.status, termination_reason: receipt.termination_reason ?? "completed", duration_ms: receipt.duration_ms, started_at: startedAt, ended_at: receipt.ended_at,

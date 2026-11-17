@@ -31,7 +31,7 @@ export const CHECK_PAYLOAD_AVAILABILITY = "payload-availability.json";
 const unavailableStates = ["offline", "expired", "missing", "retirement-pending"] as const;
 export type CheckPayloadUnavailableState = (typeof unavailableStates)[number];
 export type CheckPayloadAvailability = { state: CheckPayloadUnavailableState } |
-  { state: "unknown"; reason: "unsupported" | "unreadable" | "invalid" };
+  { state: "unknown"; reason: "unsupported" | "unreadable" | "invalid" | "busy" };
 
 /** Separate the mutable observation from the immutable result. Older runs have no sidecar. */
 export function readCheckPayloadAvailability(directory: string, result: Record<string, unknown>): CheckPayloadAvailability | undefined {

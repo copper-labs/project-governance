@@ -1,5 +1,6 @@
 /** The check runner records the exact files it produced, separately from its immutable outcome. */
-import { lstatSync, realpathSync } from "node:fs";
+import { lstatSync, mkdirSync, readdirSync, realpathSync, rmdirSync } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { digest, durableJson, object } from "./core.ts";
 import { readCheckPayloadAvailability, readCheckRecord } from "./check-status.ts";
@@ -7,8 +8,12 @@ import { checkPayloadFileIdentity } from "./process-owner.ts";
 import type { ChangeScope } from "./change-subject.ts";
 
 export const CHECK_PAYLOAD_MANIFEST = "verification-payload.json";
+const holdsFile = "payload-holds.json";
 const maxFiles = 4096;
 const maxManifestBytes = 2 * 1024 * 1024;
+const manifestVersion = 2;
+const prefixes = { reader: ".payload-reader-", hold: ".payload-hold-", writer: ".payload-writer-" };
+const conflicts = { reader: [prefixes.writer], hold: [prefixes.writer, prefixes.hold], writer: Object.values(prefixes) };
 const runIdentity = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u;
 const logNames = ["output.log", "stdout.log", "stderr.log"] as const;
 const packetFile = /^packet\/(?:change-packet\.json|[0-9]+-(?:before|after)\.source)$/u;
@@ -23,12 +28,43 @@ interface PayloadFile {
 }
 interface CapturedPacket { allocation: DirectoryIdentity; files: PayloadFile[] }
 interface ExpectedPayload { path: string; identity?: string }
+export interface CheckPayloadHold { kind: "operator" | "acceptance" | "release"; id: string }
+
+export class CheckPayloadBusy extends Error {}
 
 function allocationIdentity(directory: string): DirectoryIdentity {
   const info = lstatSync(directory, { bigint: true });
   if (!info.isDirectory() || info.uid !== BigInt(process.getuid?.() ?? -1) || (info.mode & 0o077n) !== 0n || realpathSync(directory) !== directory)
     throw new Error("Check allocation is not a canonical private directory");
   return { device: String(info.dev), inode: String(info.ino), birth: String(info.birthtimeNs) };
+}
+
+/** Publish before checking for contenders. At least one side of any reader/writer race sees the other. */
+export function claimCheckPayload(directory: string, access: keyof typeof prefixes): Disposable | undefined {
+  const manifest = lstatSync(join(directory, CHECK_PAYLOAD_MANIFEST), { throwIfNoEntry: false });
+  if (!manifest && access === "reader") {
+    if (readdirSync(directory).some(entry => entry.startsWith(prefixes.writer))) throw new CheckPayloadBusy("Original check payload is in use");
+    return;
+  }
+  if (!manifest?.isFile() || manifest.nlink !== 1) throw new Error("Check payload inventory is unavailable or unsafe");
+  allocationIdentity(directory);
+  const name = `${prefixes[access]}${process.pid}-${randomUUID()}`;
+  const path = join(directory, name);
+  mkdirSync(path, { mode: 0o700 });
+  const identity = allocationIdentity(path);
+  const dispose = () => {
+    try {
+      if (digest(allocationIdentity(path)) === digest(identity)) rmdirSync(path);
+    } catch { /* A residual claim defers retirement without changing the operation's result. */ }
+  };
+  try {
+    const conflicting = readdirSync(directory).some(entry => entry !== name && conflicts[access].some(prefix => entry.startsWith(prefix)));
+    if (conflicting) throw new CheckPayloadBusy("Original check payload is in use");
+    return { [Symbol.dispose]: dispose };
+  } catch (error) {
+    dispose();
+    throw error;
+  }
 }
 
 function observePayloadFile(directory: string, allocation: DirectoryIdentity, path: string): PayloadFile {
@@ -102,7 +138,7 @@ function observeManifest(directory: string, result: Record<string, unknown>, exp
   });
   const bytes = files.reduce((total, file) => total + file.bytes, 0);
   if (!Number.isSafeInteger(bytes)) throw new Error("Check payload byte count exceeds the inventory limit");
-  return { kind: "project-governance-check-payload", version: 1, run_id: result.run_id, result_digest: digest(result), allocation, bytes, files };
+  return { kind: "project-governance-check-payload", version: manifestVersion, run_id: result.run_id, result_digest: digest(result), allocation, bytes, files };
 }
 
 /** Publish an inventory only for a runner-owned terminal allocation with confirmed native cleanup. */
@@ -113,17 +149,35 @@ export function recordCheckPayload(directory: string, result: Record<string, unk
   durableJson(join(directory, CHECK_PAYLOAD_MANIFEST), manifest);
 }
 
+function validateHold(value: unknown): CheckPayloadHold {
+  const hold = object(value);
+  const { kind, id } = hold;
+  if (Object.keys(hold).length !== 2 || (kind !== "operator" && kind !== "acceptance" && kind !== "release") ||
+      typeof id !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u.test(id)) throw new Error("Invalid check payload hold");
+  return { kind, id };
+}
+
+function readHolds(directory: string, runId: string, resultDigest: string) {
+  const record = readCheckRecord(join(directory, holdsFile), 16 * 1024);
+  if (!record) return [];
+  if (record.version !== 1 || record.run_id !== runId || record.result_digest !== resultDigest ||
+      !Array.isArray(record.holds) || record.holds.length > 64) throw new Error("Check payload hold binding differs");
+  const holds = record.holds.map(validateHold);
+  if (new Set(holds.map(hold => `${hold.kind}/${hold.id}`)).size !== holds.length) throw new Error("Duplicate check payload hold");
+  return holds;
+}
+
 /** Observe the exact live inventory for one workspace. Legacy or changed data stays unqualified. */
 export function inspectCheckPayload(root: string, runId: string, workspace: string) {
   if (!runIdentity.test(runId)) throw new Error("Invalid check run ID");
   const directory = join(realpathSync(root), runId);
   allocationIdentity(directory);
   const retained = readCheckRecord(join(directory, CHECK_PAYLOAD_MANIFEST), maxManifestBytes);
-  if (!retained) return { state: "unrecorded" as const, runId };
+  if (!retained || retained.version !== manifestVersion) return { state: "unrecorded" as const, runId };
   const intent = readCheckRecord(join(directory, "run.json")), result = readCheckRecord(join(directory, "result.json"));
   if (!intent || intent.version !== 1 || intent.id !== runId || !result || result.run_id !== runId ||
       result.kind !== "project-governance-check-run" || result.version !== 1 || result.run_directory !== directory || result.termination_reason !== "completed" || digest(intent.plan) !== digest(result.plan) ||
-      retained.version !== 1 || retained.result_digest !== digest(result)) throw new Error("Check payload result or workspace binding differs");
+      retained.result_digest !== digest(result)) throw new Error("Check payload result or workspace binding differs");
   let workspaceRoot: string;
   try { workspaceRoot = realpathSync(workspace); }
   catch (error) {
@@ -138,5 +192,22 @@ export function inspectCheckPayload(root: string, runId: string, workspace: stri
   const observed = observeManifest(directory, result, [...packetPaths(scope).map(path => ({ path })), ...expectedLogs(directory, result)]);
   const identity = digest(retained);
   if (digest(observed) !== identity) throw new Error("Check payload files changed after capture");
-  return { state: "observed" as const, runId, identity, manifest: observed };
+  const holds = readHolds(directory, runId, observed.result_digest);
+  return { state: "observed" as const, runId, identity, manifest: observed, holds };
+}
+
+/** Trusted host callers bind hold changes to the preview they observed. */
+export function setCheckPayloadHold(options: { root: string; runId: string; workspace: string; inventory: string; hold: CheckPayloadHold; retain: boolean }) {
+  const { root, runId, workspace, inventory, retain } = options;
+  if (!runIdentity.test(runId) || typeof retain !== "boolean") throw new Error("Invalid check payload hold change");
+  const hold = validateHold(options.hold), directory = join(realpathSync(root), runId);
+  using protection = claimCheckPayload(directory, "hold");
+  const observed = inspectCheckPayload(root, runId, workspace);
+  if (observed.state !== "observed" || observed.identity !== inventory) throw new Error("Check payload inventory changed");
+  const match = (value: CheckPayloadHold) => value.kind === hold.kind && value.id === hold.id;
+  if (observed.holds.some(match) === retain) return observed.holds;
+  const holds = retain ? [...observed.holds, hold] : observed.holds.filter(value => !match(value));
+  if (holds.length > 64) throw new Error("Check payload hold limit reached");
+  durableJson(join(directory, holdsFile), { version: 1, run_id: runId, result_digest: observed.manifest.result_digest, holds });
+  return holds;
 }

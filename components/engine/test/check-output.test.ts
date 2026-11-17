@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
-import { mkdtempSync, mkdirSync, realpathSync, rmSync, readFileSync, writeFileSync, renameSync, symlinkSync } from "node:fs";
+import { linkSync, mkdtempSync, mkdirSync, realpathSync, rmSync, readFileSync, writeFileSync, renameSync, symlinkSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { join, resolve, dirname } from "node:path";
 import { tmpdir } from "node:os";
@@ -14,6 +14,7 @@ import { ValidationSubject, resolveChangeScope } from "../src/change-subject.ts"
 import { PackagedCheckerAssets } from "../src/checker-assets.ts";
 import { digest, durableJson, fileDigest } from "../src/core.ts";
 import { CHECK_PAYLOAD_AVAILABILITY } from "../src/check-status.ts";
+import { CHECK_PAYLOAD_MANIFEST, claimCheckPayload, CheckPayloadBusy } from "../src/check-payload.ts";
 import { decisionOutcomeReport } from "../src/decision-outcomes.ts";
 
 test("native check output selects before delivery, preserves failure and cleanup, joins outcomes and refuses changed evidence", async () => {
@@ -39,7 +40,49 @@ test("native check output selects before delivery, preserves failure and cleanup
     const pilot = { purpose: "long-log-filtering" as const, arm: "jev" as const };
     const untouched = await checkOutput(result.run_id, root, { root: runs, token: "fixture", fetch: transport });
     assert.ok("outputs" in untouched); assert.equal(untouched.outputs[0]!.reason, "log-pilot-not-requested"); assert.equal(calls, 0);
-    const selected = await checkOutput(result.run_id, root, { root: runs, token: "fixture", fetch: transport, pilot });
+    const createDirectory = fs.mkdirSync;
+    fs.mkdirSync = ((path, options) => {
+      if (typeof path === "string" && path.startsWith(join(directory, ".payload-reader-")))
+        throw Object.assign(new Error("Fixture read-only allocation"), { code: "EROFS" });
+      return createDirectory(path, options);
+    }) as typeof fs.mkdirSync;
+    syncBuiltinESMExports();
+    const unreadable = await checkOutput(result.run_id, root, { root: runs, token: "fixture", fetch: transport, pilot })
+      .finally(() => { fs.mkdirSync = createDirectory; syncBuiltinESMExports(); });
+    assert.ok("payload_availability" in unreadable);
+    assert.deepEqual(unreadable.payload_availability, { state: "unknown", reason: "unreadable" });
+    const inventoryLink = join(temp, "linked-inventory.json");
+    linkSync(join(directory, CHECK_PAYLOAD_MANIFEST), inventoryLink);
+    const invalid = await checkOutput(result.run_id, root, { root: runs, token: "fixture", fetch: transport, pilot });
+    assert.ok("payload_availability" in invalid);
+    assert.deepEqual(invalid.payload_availability, { state: "unknown", reason: "invalid" });
+    rmSync(inventoryLink);
+    {
+      using writer = claimCheckPayload(directory, "writer");
+      assert.ok(writer);
+      assert.throws(() => claimCheckPayload(directory, "writer"), CheckPayloadBusy);
+      const busy = await checkOutput(result.run_id, root, { root: runs, token: "fixture", fetch: transport, pilot });
+      assert.ok("outputs" in busy && "payload_availability" in busy);
+      assert.deepEqual(busy.outputs, []);
+      assert.deepEqual(busy.payload_availability, { state: "unknown", reason: "busy" });
+      const inventory = join(directory, CHECK_PAYLOAD_MANIFEST), hidden = `${inventory}.hidden`;
+      renameSync(inventory, hidden);
+      try {
+        const hiddenInventory = await checkOutput(result.run_id, root, { root: runs, token: "fixture", fetch: transport, pilot });
+        assert.ok("payload_availability" in hiddenInventory);
+        assert.deepEqual(hiddenInventory.payload_availability, { state: "unknown", reason: "busy" });
+      } finally { renameSync(hidden, inventory); }
+      assert.equal(calls, 0);
+    }
+    const contender = `import { claimCheckPayload, CheckPayloadBusy } from ${JSON.stringify(new URL("../src/check-payload.ts", import.meta.url).href)};
+      try { using writer = claimCheckPayload(process.argv[1], "writer"); process.stdout.write(writer ? "admitted" : "unrecorded"); }
+      catch (error) { if (!(error instanceof CheckPayloadBusy)) throw error; process.stdout.write("busy"); }`;
+    const tryWriter = () => execFileSync(process.execPath, ["--input-type=module", "-e", contender, directory], { encoding: "utf8", timeout: 5000 });
+    const selected = await checkOutput(result.run_id, root, { root: runs, token: "fixture", pilot, fetch: async (...args) => {
+      assert.equal(tryWriter(), "busy");
+      return transport(...args);
+    } });
+    assert.equal(tryWriter(), "admitted");
     assert.ok("outputs" in selected);
     assert.equal(calls, 1); assert.equal(selected.status, "failed");
     const output = selected.outputs[0]!;
@@ -115,5 +158,9 @@ test("native check output selects before delivery, preserves failure and cleanup
     assert.doesNotMatch(JSON.stringify(expired), /output\.log|stdout\.log|stderr\.log/u);
     assert.equal(readFileSync(resultPath, "utf8"), original);
     await assert.rejects(checkOutput(result.run_id, temp, { root: runs }), /workspace binding/u);
+    const abandoned = `import { claimCheckPayload } from ${JSON.stringify(new URL("../src/check-payload.ts", import.meta.url).href)};
+      if (!claimCheckPayload(process.argv[1], "reader")) process.exit(1);`;
+    execFileSync(process.execPath, ["--input-type=module", "-e", abandoned, directory], { timeout: 5000 });
+    assert.throws(() => claimCheckPayload(directory, "writer"), CheckPayloadBusy);
   } finally { if (previous === undefined) delete process.env.XDG_STATE_HOME; else process.env.XDG_STATE_HOME = previous; rmSync(temp, { recursive: true, force: true }); }
 });

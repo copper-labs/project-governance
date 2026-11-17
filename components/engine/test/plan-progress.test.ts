@@ -1,6 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import { mkdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { hasImplementationPlanDeclaration, parseImplementationPlan, planBytesDigest, normalizedPlanContent } from "../src/implementation-plan.ts";
@@ -12,6 +14,7 @@ import { PackagedCheckerAssets } from "../src/checker-assets.ts";
 import { digest, durableJson } from "../src/core.ts";
 import { checkStructuredPlans } from "../src/structured-plan-check.ts";
 import { qualifyPlanCheck } from "../src/plan-proof.ts";
+import { claimCheckPayload, CheckPayloadBusy } from "../src/check-payload.ts";
 import { commandExecutable } from "../src/native-check-command.ts";
 import { RUFF_STARTER } from "../src/lint-setup.ts";
 import { path, resources, template, fixture, runFixtureCheck, replaceDeclaration } from "./fixtures/plan-progress.ts";
@@ -314,7 +317,40 @@ test("completed verification uses original native receipt, tolerates bookkeeping
     const result = await runChecks(captured.packs, validation, { subject: captured.subject, scope: captured.scope, assets: new PackagedCheckerAssets(join(resources, "defaults")), packIds: new Set(Object.keys(captured.packs)), stage: "batch", asOf: new Date().toISOString() }, { root: join(f.directory, "runs"), trigger: "test" });
     assert.equal(result.status, "passed");
     const request: PlanProgressRequest = { version: 1, expected_digest: before.digest, batch: "B1", updates: [{ id: "B1.V", completed: true, run_id: result.run_id }] };
-    assert.equal(f.update(request).status, "updated"); assert.equal(f.update(request).status, "unchanged");
+    {
+      using writer = claimCheckPayload(result.run_directory, "writer");
+      assert.ok(writer);
+      assert.throws(() => f.update(request), CheckPayloadBusy);
+      assert.equal(f.current().content, before.content);
+    }
+    const move = fs.renameSync, removeClaim = fs.rmdirSync;
+    let publishObserved = false, retainedClaim: string | undefined;
+    fs.renameSync = (temporary, destination) => {
+      if (destination === join(f.root, path)) {
+        publishObserved = true;
+        assert.throws(() => claimCheckPayload(result.run_directory, "writer"), CheckPayloadBusy);
+      }
+      return move(temporary, destination);
+    };
+    fs.rmdirSync = (directory, options) => {
+      if (typeof directory === "string" && directory.startsWith(join(result.run_directory, ".payload-reader-"))) {
+        retainedClaim = directory;
+        throw Object.assign(new Error("Fixture claim disposal failed"), { code: "EROFS" });
+      }
+      return removeClaim(directory, options);
+    };
+    syncBuiltinESMExports();
+    try { assert.equal(f.update(request).status, "updated"); }
+    finally { fs.renameSync = move; fs.rmdirSync = removeClaim; syncBuiltinESMExports(); }
+    assert.equal(publishObserved, true);
+    assert.ok(retainedClaim);
+    assert.throws(() => claimCheckPayload(result.run_directory, "writer"), CheckPayloadBusy);
+    removeClaim(retainedClaim);
+    {
+      using writer = claimCheckPayload(result.run_directory, "writer");
+      assert.ok(writer);
+      assert.equal(f.update(request).status, "unchanged");
+    }
     assert.equal(f.current().slots.get("B1.V")?.completed, true);
     f.update({ version: 1, expected_digest: f.current().digest, batch: "B1", updates: [{ id: "B1.V", completed: false, reason: "New candidate" }] });
     writeFileSync(join(f.root, "code.txt"), "later source\n");

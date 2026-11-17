@@ -10,6 +10,7 @@ import { dispatchChecks } from "../src/check-worker.ts";
 import { PackagedCheckerAssets } from "../src/checker-assets.ts";
 import { digest, durableJson } from "../src/core.ts";
 import { CHECK_PAYLOAD_AVAILABILITY } from "../src/check-status.ts";
+import { claimCheckPayload } from "../src/check-payload.ts";
 import { checkStructuredPlans } from "../src/structured-plan-check.ts";
 import { qualifyPlanCheck } from "../src/plan-proof.ts";
 import { processLiveFingerprint } from "../src/process-owner.ts";
@@ -78,6 +79,11 @@ test("expired check payloads preserve completed history and cannot qualify a new
     const sidecar = join(run.run_directory, CHECK_PAYLOAD_AVAILABILITY), binding = { version: 1, run_id: run.run_id, result_digest: digest(run) };
     const findings = () => { const capture = f.capture(); return checkStructuredPlans(capture.subject, capture.scope, capture.packs, runsRoot); };
     assert.deepEqual(findings(), []);
+    {
+      using writer = claimCheckPayload(run.run_directory, "writer");
+      assert.ok(writer);
+      assert.deepEqual(findings(), []);
+    }
     const planIndex = captured.scope.records.findIndex(record => record.path === path);
     assert.ok(planIndex >= 0);
     const snapshot = join(run.run_directory, "packet", `${planIndex}-after.source`), source = readFileSync(snapshot, "utf8");

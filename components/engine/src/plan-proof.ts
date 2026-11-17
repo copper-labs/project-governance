@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { digest } from "./core.ts";
 import { readCheckPayloadAvailability, readCheckRecord, type CheckPayloadAvailability } from "./check-status.ts";
+import { claimCheckPayload } from "./check-payload.ts";
 import { checkRunRoot } from "./check-run.ts";
 import { observeCommand } from "./process-owner.ts";
 import { ValidationSubject, readSubjectSource, resolveChangeScope, safeSubjectPath, worktreeBytes, type ChangeScope } from "./change-subject.ts";
@@ -58,13 +59,16 @@ function qualifiedInputs(command: Record<string, unknown>, subject: ValidationSu
   return true;
 }
 /** Read original check intent and native command owners. Summary JSON and caller-supplied paths cannot certify proof. */
-export function qualifyPlanCheck(options: { plan: ParsedImplementationPlan; item: PlanItem; subject: ValidationSubject; scope: ChangeScope; packs: Packs; runId: string; runsRoot?: string; historical?: boolean }) {
+export function qualifyPlanCheck(options: { plan: ParsedImplementationPlan; item: PlanItem; subject: ValidationSubject; scope: ChangeScope; packs: Packs; runId: string; runsRoot?: string; historical?: boolean }, throughPublication?: DisposableStack) {
   const { plan, item, subject, scope, packs, runId } = options;
   if (!item.check || !runIdentity(runId)) throw new Error("Original native check identity required");
   const directory = join(realpathSync(options.runsRoot ?? checkRunRoot()), runId);
   if (realpathSync(directory) !== directory) throw new Error("Original check directory must be canonical");
   const intent = readCheckRecord(join(directory, "run.json")), result = readCheckRecord(join(directory, "result.json")), dispatch = readCheckRecord(join(directory, "dispatch.json"));
   if (!intent || !result || intent.id !== runId || result.run_id !== runId || result.kind !== "project-governance-check-run" || result.version !== 1 || intent.version !== 1 || typeof intent.root !== "string" || (!options.historical && intent.root !== subject.root) || result.status !== "passed" || result.termination_reason !== "completed" || digest(result.plan) !== digest(intent.plan) || (!options.historical && intent.packs_digest !== digest(JSON.parse(JSON.stringify(packs))))) throw new Error("Check proof is failed, unrelated or incomplete");
+  const protection = options.historical ? undefined : claimCheckPayload(directory, "reader");
+  using reader = throughPublication ? undefined : protection;
+  throughPublication?.use(protection);
   const captured = intent.scope as ChangeScope | undefined;
   if (!proofDigest(captured?.subject_digest) || !Array.isArray(captured.records)) throw new Error("Check candidate inputs are stale or unqualified");
   const readAvailability = () => readCheckPayloadAvailability(directory, result);
