@@ -10,6 +10,7 @@ import { stageRuntimeArchive } from '../src/runtime-staging.ts';
 import { RuntimeGenerations } from '../src/runtime-generations.ts';
 import { verifyRequiredPolicy } from './verify-desktop-policy.mjs';
 import { verifyIntegrationCandidates } from './verify-desktop-integration.mjs';
+import { verifyDesktopHookRelocation } from './verify-desktop-relocation.mjs';
 
 // Installed boundary proof is explicit and consumes one already-built, bundled local archive.
 const archive = resolve(process.argv[2] ?? '');
@@ -283,6 +284,7 @@ try {
       desktopGitEnvironment, withIsolatedChecks, candidateFor, waitForCheck, waitForCommit,
     });
     if (splitCheck) await verifyIntegrationCandidates({ root, generation: staged.directory, registryPath, api, splitProfile, desktopGitEnvironment });
+    await verifyDesktopHookRelocation({ root, generation: staged.directory, registryPath, consumer, api, splitProfile, desktopGitEnvironment });
     const packageRoot = join(staged.directory, 'node_modules/@organta/project-governance');
     const entry = JSON.parse(readFileSync(join(packageRoot, 'package.json'), 'utf8')).bin['project-governance-desktop'];
     const probe = join(root, 'unexpected-git-helper'), monitor = join(root, 'fsmonitor'), globalConfig = join(root, 'git-global');

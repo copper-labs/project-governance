@@ -206,6 +206,12 @@ readers, verified stdio startup and durable task response replay. The consuming 
 private client separately proves check and native commit through its actual macOS write envelope,
 including denial of attempted app-state writes by project code.
 
+If the desktop host's Node path changes, trusted enrollment verifies the prior generated hooks in
+the same private hook root. It checks the project and runtime binding and prepares a complete new
+hook directory for the current executable before switching Git's pointer. Linked checkouts adopt
+the verified primary registration during enrollment. Running a hook still requires its exact
+registered Node path.
+
 ### Apply a checked worktree integration
 
 The trusted host confirms the source and destination tips, checks their combined tree in an isolated
