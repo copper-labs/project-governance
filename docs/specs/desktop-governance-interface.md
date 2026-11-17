@@ -126,6 +126,20 @@ a new task cannot observe another task’s run. Cancellation requests the native
 only the terminal native receipt confirms interruption and cleanup. Check output uses its existing
 canonical stream/receipt owner, not a copied desktop result.
 
+When a terminal run has a result-bound availability record, `check.status` and `check.output`
+include `payload_availability.state` alongside the recorded outcome. The states are `offline`,
+`expired`, `missing` and `retirement-pending`. `unknown` includes a reason for invalid identity or
+shape, unreadable storage, or an unsupported version or state. Future versions keep `run_id`
+and `result_digest` so older readers can verify the binding before reporting an unsupported state.
+`check.output` returns the compact result without original streams in these cases. Runs without
+an availability record use the existing output path. Use a fresh request ID to observe current
+availability. A saved response under an earlier request ID describes that earlier observation.
+An unavailable payload cannot qualify new plan proof. The historical gate checks retained originals
+and accepts a declared absence of the captured plan only under a recognized, result-bound state.
+The retirement owner must establish reader exclusion and persist `retirement-pending` before
+removing payloads. Keep run, result, dispatch and native command control receipts for the history
+and recovery readers. This read path confers no retirement authority.
+
 Compiled public-export proof uses a real temporary project: required local context, an unstaged
 valid/fault/corrected checker sequence, stale candidate rejection, cross-task run rejection and
 cancellation of a running checker. The checker reads the captured packet and emits its real protocol.

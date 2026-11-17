@@ -8,7 +8,7 @@ import { inspectImplementationBatch } from "./plan-progress.ts";
 import { worktreeBytes, ValidationSubject, type ChangeScope } from "./change-subject.ts";
 import { historicalPlanProofFindings } from "./plan-proof.ts";
 import { checkRunRoot } from "./check-run.ts";
-import { readCheckRecord } from "./check-status.ts";
+import { readCheckPayloadAvailability, readCheckRecord } from "./check-status.ts";
 import type { Packs } from "./pack-configuration.ts";
 import { digest } from "./core.ts";
 import { readWorkflowFacts } from "./workflow-store.ts";
@@ -110,13 +110,16 @@ export function readTaskFacts(workspace: string, session: string, options: {
                 const intent = readCheckRecord(join(directory, "run.json")), result = readCheckRecord(join(directory, "result.json")), dispatch = readCheckRecord(join(directory, "dispatch.json"));
                 if (!intent || !result) throw new Error("check originals unavailable");
                 if (result.run_id !== run || digest(result) !== retained.result_digest) throw new Error("check original identity differs");
+                const availability = readCheckPayloadAvailability(directory, result);
+                if (availability) check.payload_availability = availability;
                 const binding = dispatch?.taskBinding as Record<string, unknown> | undefined;
                 check.task_attribution = binding?.status === "bound" && binding.taskId === task.taskId && binding.revision === retained.task_revision
                   ? "same-task-recorded-revision" : dispatch ? "unbound-or-other-task" : "original-task-binding-unavailable";
                 if (options.qualifyHistoricalChecks === false || !dispatch || !(intent.scope as ChangeScope)?.records?.some(record => record.path === plan.path)) {
                   check.qualification = "original-outcome-only";
-                  check.limitations = [!dispatch ? "Original dispatch and task binding are unavailable; this outcome proves no task attribution or current candidate freshness."
-                    : "Detailed historical qualification is deferred to the explicit task-facts reader; this compact result proves no current candidate freshness."];
+                  check.limitations = [!dispatch ? "Original dispatch and task binding are unavailable. This outcome establishes neither task attribution nor current candidate freshness."
+                    : "The explicit task-facts reader qualifies historical checks. This compact result establishes no current candidate freshness.",
+                    ...(availability ? [`Original check payload is ${availability.state}.`] : [])];
                   check.original_outcome = result.status; check.original_time = result.ended_at; check.original_result_digest = digest(result);
                   continue;
                 }

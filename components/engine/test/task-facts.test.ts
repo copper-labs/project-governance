@@ -9,7 +9,8 @@ import { resolveTaskContext } from "../src/decision-task-binding.ts";
 import { authorizeAction, proposeAction } from "../../harness/src/ops/actions.ts";
 import { defaultPolicy } from "../../harness/src/ops/authority.ts";
 import { WorkflowStore } from "../src/workflow-store.ts";
-import { digest } from "../src/core.ts";
+import { digest, durableJson } from "../src/core.ts";
+import { CHECK_PAYLOAD_AVAILABILITY } from "../src/check-status.ts";
 import { fixture, path, runFixtureCheck } from "./fixtures/plan-progress.ts";
 
 test("real task and plan progress remain separate from proof, and observation performs no writes", () => {
@@ -178,6 +179,14 @@ test("prompt facts defer detailed historical proof, preserve attribution, deadli
     assert.equal(facts.checks?.[0]?.qualification, "original-outcome-only");
     assert.equal(facts.checks?.[0]?.task_attribution, "original-task-binding-unavailable");
     assert.equal(facts.checks?.[0]?.current_candidate_freshness, "unknown");
+    durableJson(join(check.run_directory, CHECK_PAYLOAD_AVAILABILITY), {
+      version: 1, run_id: check.run_id, result_digest: digest(check), state: "offline",
+    });
+    const offline = readTaskFacts(f.root, "proof-chat", { runsRoot: join(f.directory, "runs"), qualifyHistoricalChecks: false });
+    assert.deepEqual(offline.checks?.[0]?.payload_availability, { state: "offline" });
+    assert.equal(offline.checks?.[0]?.original_outcome, "passed");
+    assert.equal(offline.checks?.[0]?.current_candidate_freshness, "unknown");
+    assert.equal(offline.checks?.[0]?.qualification, "original-outcome-only");
     const expired = readTaskFacts(f.root, "proof-chat", { runsRoot: join(f.directory, "runs"), deadlineAt: performance.now() - 1 });
     assert.equal(expired.checks?.[0]?.qualification, "qualification-deferred-deadline");
     mkdirSync(join(f.root, "docs/exec-plans/completed"));

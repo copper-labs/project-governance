@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseImplementationPlan, planBytesDigest } from "../src/implementation-plan.ts";
 import { updateImplementationProgress } from "../src/plan-progress.ts";
@@ -8,7 +8,8 @@ import { buildPlan } from "../src/planning.ts";
 import { checkRunRoot, runChecks } from "../src/check-run.ts";
 import { dispatchChecks } from "../src/check-worker.ts";
 import { PackagedCheckerAssets } from "../src/checker-assets.ts";
-import { durableJson } from "../src/core.ts";
+import { digest, durableJson } from "../src/core.ts";
+import { CHECK_PAYLOAD_AVAILABILITY } from "../src/check-status.ts";
 import { checkStructuredPlans } from "../src/structured-plan-check.ts";
 import { qualifyPlanCheck } from "../src/plan-proof.ts";
 import { processLiveFingerprint } from "../src/process-owner.ts";
@@ -63,6 +64,61 @@ test("historical gate permits missing originals but rejects malformed metadata a
     if (previousState === undefined) delete process.env.XDG_STATE_HOME; else process.env.XDG_STATE_HOME = previousState;
     rmSync(f.directory, { recursive: true, force: true });
   }
+});
+
+test("expired check payloads preserve completed history and cannot qualify a new verification event", async () => {
+  const f = fixture(), runsRoot = join(f.directory, "runs");
+  try {
+    f.update({ version: 1, expected_digest: f.current().digest, batch: "B1", updates: [{ id: "B1.I", completed: true }] });
+    const captured = f.capture();
+    const run = await runFixtureCheck(f, "batch", runsRoot, captured);
+    assert.equal(run.status, "passed");
+    f.update({ version: 1, expected_digest: f.current().digest, batch: "B1", updates: [{ id: "B1.V", completed: true, run_id: run.run_id }] });
+    const completed = f.current(), resultPath = join(run.run_directory, "result.json"), original = readFileSync(resultPath);
+    const sidecar = join(run.run_directory, CHECK_PAYLOAD_AVAILABILITY), binding = { version: 1, run_id: run.run_id, result_digest: digest(run) };
+    const findings = () => { const capture = f.capture(); return checkStructuredPlans(capture.subject, capture.scope, capture.packs, runsRoot); };
+    assert.deepEqual(findings(), []);
+    const planIndex = captured.scope.records.findIndex(record => record.path === path);
+    assert.ok(planIndex >= 0);
+    const snapshot = join(run.run_directory, "packet", `${planIndex}-after.source`), source = readFileSync(snapshot, "utf8");
+    chmodSync(snapshot, 0o600);
+    for (const state of ["offline", "retirement-pending"]) {
+      durableJson(sidecar, { ...binding, state });
+      assert.equal(findings()[0]?.reason, `payload-${state}`);
+      writeFileSync(snapshot, replaceDeclaration(source, declaration => {
+        declaration.specifications = [{ path: "docs/other.md", digest: digest("different contents"), criteria: ["other-criterion"] }];
+      }));
+      assert.equal(findings()[0]?.severity, "blocking");
+      writeFileSync(snapshot, source);
+      assert.throws(() => qualifyPlanCheck({ ...f.capture(), plan: completed, item: completed.slots.get("B1.V")!.item, runId: run.run_id, runsRoot }), new RegExp(`payload is ${state}`, "u"));
+    }
+    durableJson(sidecar, { ...binding, version: 2, state: "expired" });
+    assert.equal(findings()[0]?.reason, "payload-unknown");
+    rmSync(snapshot);
+    assert.equal(findings()[0]?.severity, "blocking");
+    symlinkSync(join(run.run_directory, "does-not-exist"), snapshot);
+    durableJson(sidecar, { ...binding, state: "expired" });
+    assert.equal(findings()[0]?.severity, "blocking");
+    durableJson(sidecar, { ...binding, state: "expired" });
+    rmSync(join(run.run_directory, "packet"), { recursive: true });
+    const historical = findings();
+    assert.equal(historical.length, 1);
+    assert.equal(historical[0]!.severity, "advisory");
+    assert.equal(historical[0]!.reason, "payload-expired");
+    assert.equal(f.current().slots.get("B1.V")!.completed, true);
+    const tampered = replaceVerificationReference(completed.content, ref => { ref.subject_digest = digest("different input"); });
+    writeFileSync(join(f.root, path), tampered);
+    assert.equal(findings()[0]?.severity, "blocking");
+    writeFileSync(join(f.root, path), completed.content);
+    durableJson(sidecar, { ...binding, state: "expired", result_digest: digest("different result") });
+    assert.equal(findings()[0]?.severity, "blocking");
+    durableJson(sidecar, { ...binding, state: "expired" });
+    f.update({ version: 1, expected_digest: f.current().digest, batch: "B1", updates: [{ id: "B1.V", completed: false, reason: "Require a fresh check" }] });
+    const pending = f.current();
+    assert.throws(() => f.update({ version: 1, expected_digest: pending.digest, batch: "B1", updates: [{ id: "B1.V", completed: true, run_id: run.run_id }] }), /payload is expired/u);
+    assert.equal(f.current().content, pending.content);
+    assert.deepEqual(readFileSync(resultPath), original);
+  } finally { rmSync(f.directory, { recursive: true, force: true }); }
 });
 
 test("documentation gate uses the canonical owning run root outside the ambient default and blocks present tampering", async () => {

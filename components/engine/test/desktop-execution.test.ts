@@ -8,6 +8,8 @@ import { join } from "node:path";
 import { randomUUID, createHash } from "node:crypto";
 import { processLiveFingerprint } from "../src/process-owner.ts";
 import { contextStateRoot } from "../src/context-command.ts";
+import { digest, durableJson } from "../src/core.ts";
+import { CHECK_PAYLOAD_AVAILABILITY } from "../src/check-status.ts";
 import { enrollDesktopProject, desktopOperation } from "@organta/project-governance/desktop/v1";
 
 function checkHandle(value: unknown) {
@@ -114,6 +116,24 @@ test("public desktop API delivers required local context and checks the real uns
     assert.equal(delivered.run_id, run.run_id);
     assert.equal(delivered.state, "terminal");
     assert.equal(delivered.status, expected);
+    const resultPath = join(run.run_directory, "result.json");
+    const original = readFileSync(resultPath, "utf8");
+    durableJson(join(run.run_directory, CHECK_PAYLOAD_AVAILABILITY), {
+      version: 1, run_id: run.run_id, result_digest: digest(JSON.parse(original)), state: "expired",
+    });
+    const expiredStatus = await desktopOperation(binding, request("check.status", { ...params, run_id: run.run_id }, { taskId: task.taskId }));
+    const history = expiredStatus.result as typeof state & { payload_availability: unknown };
+    assert.equal(expiredStatus.status, "succeeded");
+    assert.equal(history.result?.status, expected);
+    assert.deepEqual(history.payload_availability, { state: "expired" });
+    assert.doesNotMatch(JSON.stringify(history), /output\.log|stdout\.log|stderr\.log/u);
+    const expiredOutput = await desktopOperation(binding, request("check.output", { ...params, run_id: run.run_id }, { taskId: task.taskId }));
+    const archived = expiredOutput.result as typeof delivered & { payload_availability: unknown; outputs: unknown[] };
+    assert.equal(expiredOutput.status, "succeeded");
+    assert.equal(archived.status, expected);
+    assert.deepEqual(archived.payload_availability, { state: "expired" });
+    assert.deepEqual(archived.outputs, []);
+    assert.equal(readFileSync(resultPath, "utf8"), original);
     const dispatch = JSON.parse(readFileSync(join(run.run_directory, "dispatch.json"), "utf8"));
     assert.equal(dispatch.taskBinding.taskId, task.taskId);
     assert.equal(dispatch.taskBinding.source, "session");

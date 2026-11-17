@@ -567,7 +567,7 @@ Use the owning command contract for structured request fields.
       }
       // Reconnection should not replay the full archived output into the agent's context.
       const presentation = command === "check-status" && !parsed.values.full && observed.state === "terminal"
-        ? { ...observed, result: checkSummary(observed.result) } : observed;
+        ? { ...observed, result: checkSummary(observed.result, !observed.payload_availability) } : observed;
       console.log(JSON.stringify(presentation));
       return observed.state === "terminal" ? (observed.status === "failed" ? 1 : 0) : 2;
     }
@@ -598,15 +598,18 @@ Use the owning command contract for structured request fields.
           } catch { progress = { status: "refused", reason: "Plan changed, a prerequisite is incomplete or original native proof could not qualify. Inspect the selected batch and retained run; do not rerun checks automatically." }; }
         }
         const advice = await withDecisionCancellation(options => checkDecisionAdvice(prepared, { ...prepared.decisionOptions, runId: submission.run_id }, true, options));
-        const projection = { ...observed.result, ...(progress ? { planProgress: progress } : {}), ...(advice.value ? { decisionAdvice: advice.value } : {}) };
+        const availability = observed.payload_availability ? { payload_availability: observed.payload_availability } : {};
+        const projection = { ...observed.result, ...availability, ...(progress ? { planProgress: progress } : {}), ...(advice.value ? { decisionAdvice: advice.value } : {}) };
         if (prepared.jsonOutput) durableJson(prepared.jsonOutput, projection);
         let output: Awaited<ReturnType<typeof checkOutput>> | null = null;
         if (prepared.summary) {
           try { output = (await withDecisionCancellation(options => checkOutput(submission.run_id, prepared.subject.root, options))).value; }
           catch { /* Optional output delivery cannot change a native check result. */ }
         }
-        console.log(JSON.stringify(prepared.summary ? { ...checkSummary(observed.result), ...(progress ? { planProgress: progress } : {}), ...(advice.value ? { decisionAdvice: advice.value } : {}),
-          outputDelivery: output && "outputs" in output ? { outputs: output.outputs, coverage: output.coverage, episode: output.episode } : { reason: "output-delivery-unavailable" } } : projection));
+        console.log(JSON.stringify(prepared.summary ? { ...checkSummary(observed.result, !observed.payload_availability), ...availability,
+          ...(progress ? { planProgress: progress } : {}), ...(advice.value ? { decisionAdvice: advice.value } : {}),
+          outputDelivery: output && "outputs" in output ? { outputs: output.outputs, coverage: output.coverage, episode: output.episode,
+            ...("payload_availability" in output ? { payload_availability: output.payload_availability } : {}) } : { reason: "output-delivery-unavailable" } } : projection));
         return progress?.status === "refused" ? 2 : advice.exitCode ?? (observed.status === "failed" ? 1 : 0); }
       // An incomplete snapshot can race worker acknowledgment or terminal publication. Keep
       // observing this same run within its existing budget; only a recorded failure ends it early.

@@ -1,7 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import fs from "node:fs";
 import { mkdtempSync, mkdirSync, realpathSync, rmSync, readFileSync, writeFileSync, renameSync, symlinkSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { join, resolve, dirname } from "node:path";
 import { tmpdir } from "node:os";
 import { runChecks } from "../src/check-run.ts";
@@ -10,7 +12,8 @@ import { mergePacks } from "../src/pack-configuration.ts";
 import { buildPlan } from "../src/planning.ts";
 import { ValidationSubject, resolveChangeScope } from "../src/change-subject.ts";
 import { PackagedCheckerAssets } from "../src/checker-assets.ts";
-import { durableJson, fileDigest } from "../src/core.ts";
+import { digest, durableJson, fileDigest } from "../src/core.ts";
+import { CHECK_PAYLOAD_AVAILABILITY } from "../src/check-status.ts";
 import { decisionOutcomeReport } from "../src/decision-outcomes.ts";
 
 test("native check output selects before delivery, preserves failure and cleanup, joins outcomes and refuses changed evidence", async () => {
@@ -72,6 +75,45 @@ test("native check output selects before delivery, preserves failure and cleanup
     durableJson(resultPath, { ...result, results: [{ ...result.results[0], commands: [{ ...result.results[0]!.commands[0], request_digest: "sha256:" + "0".repeat(64) }] }] });
     await assert.rejects(checkOutput(result.run_id, root, { root: runs, token: "fixture", fetch: transport, pilot }), /binding/);
     writeFileSync(resultPath, original);
+    const originalLog = readFileSync(log);
     await assert.rejects(checkOutput(result.run_id, root, { root: runs, token: "fixture", pilot, fetch: async (...args) => { const answer = await transport(...args); writeFileSync(log, "changed"); return answer; } }), /changed/);
+    const availability = (state: string) => durableJson(join(directory, CHECK_PAYLOAD_AVAILABILITY), {
+      version: 1, run_id: result.run_id, result_digest: digest(result), state,
+    });
+    writeFileSync(log, originalLog); dispatch("7");
+    const openFile = fs.openSync;
+    let retireOnNextLogRead = false;
+    fs.openSync = (...args) => {
+      if (args[0] === log && retireOnNextLogRead) {
+        retireOnNextLogRead = false;
+        availability("retirement-pending"); rmSync(log);
+      }
+      return openFile(...args);
+    };
+    syncBuiltinESMExports();
+    const pending = await checkOutput(result.run_id, root, { root: runs, token: "fixture", pilot, fetch: async (...args) => {
+      const answer = await transport(...args);
+      retireOnNextLogRead = true;
+      return answer;
+    } }).finally(() => { fs.openSync = openFile; syncBuiltinESMExports(); });
+    assert.ok("outputs" in pending && "payload_availability" in pending);
+    assert.deepEqual(pending.payload_availability, { state: "retirement-pending" });
+    assert.deepEqual(pending.outputs, []);
+    assert.equal(pending.episode.status, "recorded");
+    if (pending.episode.status === "recorded") {
+      const caller = JSON.parse(readFileSync(pending.episode.episode.path, "utf8"));
+      assert.equal(caller.decisions.length, 1);
+      assert.equal(caller.exposure.outputs[0].delivered, false);
+      assert.equal(caller.exposure.outputs[0].deliveredBytes, 0);
+    }
+    availability("expired");
+    const beforeRead = calls, expired = await checkOutput(result.run_id, root, { root: runs, token: "fixture", fetch: transport, pilot });
+    assert.ok("outputs" in expired && "payload_availability" in expired);
+    assert.equal(expired.state, "terminal"); assert.equal(expired.status, "failed");
+    assert.deepEqual(expired.payload_availability, { state: "expired" });
+    assert.deepEqual(expired.outputs, []); assert.equal(calls, beforeRead);
+    assert.doesNotMatch(JSON.stringify(expired), /output\.log|stdout\.log|stderr\.log/u);
+    assert.equal(readFileSync(resultPath, "utf8"), original);
+    await assert.rejects(checkOutput(result.run_id, temp, { root: runs }), /workspace binding/u);
   } finally { if (previous === undefined) delete process.env.XDG_STATE_HOME; else process.env.XDG_STATE_HOME = previous; rmSync(temp, { recursive: true, force: true }); }
 });

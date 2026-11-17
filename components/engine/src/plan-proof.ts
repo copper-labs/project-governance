@@ -1,8 +1,8 @@
-import { readFileSync, realpathSync } from "node:fs";
+import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { digest } from "./core.ts";
-import { readCheckRecord } from "./check-status.ts";
+import { readCheckPayloadAvailability, readCheckRecord, type CheckPayloadAvailability } from "./check-status.ts";
 import { checkRunRoot } from "./check-run.ts";
 import { observeCommand } from "./process-owner.ts";
 import { ValidationSubject, readSubjectSource, resolveChangeScope, safeSubjectPath, worktreeBytes, type ChangeScope } from "./change-subject.ts";
@@ -14,6 +14,7 @@ import { decodePlanBytes, normalizedPlanContent, parseImplementationPlan, planBy
 const runIdentity = (value: unknown): value is string => typeof value === "string" && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u.test(value);
 const proofDigest = (value: unknown): value is string => typeof value === "string" && /^sha256:[a-f0-9]{64}$/u.test(value);
 const referenceText = (value: unknown, maximum: number): value is string => typeof value === "string" && Boolean(value.trim()) && value.length <= maximum && !value.includes("\0");
+const referenceFields = ["run_id", "result_digest", "subject_digest", "declaration_digest", "stage", "packs", "task_id", "task_revision"];
 export const planCheckDeclarationDigest = (plan: ParsedImplementationPlan, item: PlanItem) => digest({ version: 1, item, specifications: plan.declaration.specifications });
 
 /** Exact source comparisons tolerate parsed bookkeeping slots, never a new source/config/requirement change. */
@@ -64,16 +65,31 @@ export function qualifyPlanCheck(options: { plan: ParsedImplementationPlan; item
   if (realpathSync(directory) !== directory) throw new Error("Original check directory must be canonical");
   const intent = readCheckRecord(join(directory, "run.json")), result = readCheckRecord(join(directory, "result.json")), dispatch = readCheckRecord(join(directory, "dispatch.json"));
   if (!intent || !result || intent.id !== runId || result.run_id !== runId || result.kind !== "project-governance-check-run" || result.version !== 1 || intent.version !== 1 || typeof intent.root !== "string" || (!options.historical && intent.root !== subject.root) || result.status !== "passed" || result.termination_reason !== "completed" || digest(result.plan) !== digest(intent.plan) || (!options.historical && intent.packs_digest !== digest(JSON.parse(JSON.stringify(packs))))) throw new Error("Check proof is failed, unrelated or incomplete");
-  if (!options.historical && !sameCandidate(subject.root, directory, intent.scope as ChangeScope, scope, plan)) throw new Error("Check candidate inputs are stale or unqualified");
-  let historicalLimit: "original-plan-unreachable" | undefined;
+  const captured = intent.scope as ChangeScope | undefined;
+  if (!proofDigest(captured?.subject_digest) || !Array.isArray(captured.records)) throw new Error("Check candidate inputs are stale or unqualified");
+  const readAvailability = () => readCheckPayloadAvailability(directory, result);
+  const requirePayload = (availability: CheckPayloadAvailability | undefined) => {
+    if (availability) throw new Error(`Original check payload is ${availability.state}. Run the required checks again for current proof.`);
+  };
+  if (!options.historical) requirePayload(readAvailability());
+  if (!options.historical && !sameCandidate(subject.root, directory, captured, scope, plan)) throw new Error("Check candidate inputs are stale or unqualified");
+  let historicalLimit: "original-plan-unreachable" | `payload-${CheckPayloadAvailability["state"]}` | undefined;
   if (options.historical) {
-    const captured = intent.scope as ChangeScope, index = captured.records.findIndex(record => record.path === plan.path);
+    const index = captured.records.findIndex(record => record.path === plan.path);
     // A sibling checkout may lack the original Git objects. Portable references bind declarations
     // separately; inspect a retained plan snapshot whenever one exists, without reading sibling files.
     if (index >= 0 || intent.root === subject.root) {
       let bytes: Buffer | undefined;
-      try { bytes = index >= 0 ? readFileSync(join(directory, "packet", `${index}-after.source`)) : new ValidationSubject(subject.root, captured).read(plan.path); }
+      try {
+        if (index < 0) bytes = new ValidationSubject(subject.root, captured).read(plan.path);
+        else {
+          const packet = join(directory, "packet"), snapshot = join(packet, `${index}-after.source`);
+          if (!lstatSync(packet).isDirectory() || !lstatSync(snapshot).isFile()) throw new Error("Original plan snapshot is unsafe");
+          bytes = readFileSync(snapshot);
+        }
+      }
       catch (error) {
+        const availability = index >= 0 && (error as NodeJS.ErrnoException).code === "ENOENT" ? readAvailability() : undefined;
         // Missing local Git history differs from a conflicting retained snapshot or unreadable store.
         let missingBase = false;
         if (index < 0 && captured.base_ref && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u.test(captured.base_ref)) {
@@ -82,8 +98,9 @@ export function qualifyPlanCheck(options: { plan: ParsedImplementationPlan; item
             stdio: ["pipe", "pipe", "pipe"], env: { ...process.env, GIT_OPTIONAL_LOCKS: "0", GIT_NO_REPLACE_OBJECTS: "1" },
           }) === `${captured.base_ref} missing\n`; } catch { /* Unqualified Git failures remain blocking. */ }
         }
-        if (!missingBase) throw error;
-        historicalLimit = "original-plan-unreachable";
+        if (availability && availability.state !== "unknown") historicalLimit = `payload-${availability.state}`;
+        else if (missingBase) historicalLimit = "original-plan-unreachable";
+        else throw error;
       }
       if (bytes) {
         const original = parseImplementationPlan(plan.path, decodePlanBytes(bytes));
@@ -93,7 +110,8 @@ export function qualifyPlanCheck(options: { plan: ParsedImplementationPlan; item
     }
   }
   const execution = intent.plan as { stage: string; status: string; execution_order: string[] };
-  if (execution.stage !== item.check.stage || execution.status !== "ready" || !Array.isArray(result.results) || !result.blocked || Object.keys(result.blocked).length) throw new Error("Check stage or completion mismatch");
+  if (execution.stage !== item.check.stage || execution.status !== "ready" || !Array.isArray(execution.execution_order) ||
+      !Array.isArray(result.results) || !result.blocked || Object.keys(result.blocked).length) throw new Error("Check stage or completion mismatch");
   const current = options.historical ? { taskId: null, revision: null } : taskBindingReceipt(resolveTaskContext(subject.root));
   const binding = dispatch?.taskBinding as Record<string, unknown> | undefined;
   if (!options.historical && binding?.status === "bound" && !current.taskId && !item.check.task_id) throw new Error("Current task binding is unavailable for task-bound proof");
@@ -127,7 +145,10 @@ export function qualifyPlanCheck(options: { plan: ParsedImplementationPlan; item
     }
     if (!applicable) throw new Error("Required verification pack is not applicable or checked zero lint files");
   }
-  return { kind: "native-check", run_id: runId, result_digest: digest(result), subject_digest: intent.scope && (intent.scope as ChangeScope).subject_digest, stage: item.check.stage, packs: item.check.packs,
+  const availability = readAvailability();
+  if (!options.historical || (availability?.state === "unknown" && availability.reason === "invalid")) requirePayload(availability);
+  if (availability) historicalLimit = `payload-${availability.state}`;
+  return { kind: "native-check", run_id: runId, result_digest: digest(result), subject_digest: captured.subject_digest, stage: item.check.stage, packs: item.check.packs,
     declaration_digest: planCheckDeclarationDigest(plan, item), task_id: taskId ?? null, task_revision: taskRevision ?? null,
     ...(historicalLimit ? { historical_limit: historicalLimit } : {}),
     limits: "Executed declared checks; built-in claims use the original check-run result. Product acceptance and current candidate freshness remain separate." };
@@ -159,7 +180,7 @@ export function historicalPlanProofFindings(options: { plan: ParsedImplementatio
     const result = readCheckRecord(join(directory, "result.json"));
     if (!intent || !result || digest(result) !== retained.result_digest) return failure("Retained native check originals are incomplete or conflict with the recorded result digest.");
     const proof = qualifyPlanCheck({ ...options, runId: retained.run_id, historical: true });
-    for (const field of ["run_id", "result_digest", "subject_digest", "declaration_digest", "stage", "packs", "task_id", "task_revision"])
+    for (const field of referenceFields)
       if (digest(retained[field]) !== digest(proof[field as keyof typeof proof])) return failure("Retained native check originals conflict with the recorded historical reference.");
     return proof.historical_limit ? unavailable(proof.historical_limit) : intent.root !== subject.root ? unavailable("different-workspace") : [];
   } catch { return failure("Retained native check originals are conflicting, incomplete or unqualified."); }

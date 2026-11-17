@@ -4,12 +4,12 @@ import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, mkdirSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { durableJson } from "../src/core.ts";
+import { digest, durableJson } from "../src/core.ts";
 import { processFingerprint } from "../src/process-owner.ts";
-import { inspectCheckRun } from "../src/check-status.ts";
+import { CHECK_PAYLOAD_AVAILABILITY, inspectCheckRun } from "../src/check-status.ts";
 
 test("check observation distinguishes live owner, incomplete run and matching terminal receipt", () => {
   const root = mkdtempSync(join(tmpdir(), "check-status-")), id = randomUUID(), directory = join(root, id);
@@ -26,6 +26,39 @@ test("check observation distinguishes live owner, incomplete run and matching te
     durableJson(join(directory, "result.json"), { run_id: randomUUID(), status: "passed" });
     assert.throws(() => inspectCheckRun(id, root));
     assert.throws(() => inspectCheckRun("../other", root));
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("a result-bound availability record keeps the original history and fails closed on malformed observations", () => {
+  const root = mkdtempSync(join(tmpdir(), "check-availability-")), id = randomUUID(), directory = join(root, id);
+  try {
+    mkdirSync(directory);
+    durableJson(join(directory, "run.json"), { version: 1, id, plan: { execution_order: [] } });
+    const result = { run_id: id, status: "passed", termination_reason: "completed" };
+    const resultPath = join(directory, "result.json"), sidecar = join(directory, CHECK_PAYLOAD_AVAILABILITY);
+    durableJson(resultPath, result);
+    const original = readFileSync(resultPath);
+    const inspect = () => { const value = inspectCheckRun(id, root); assert.equal(value.state, "terminal"); assert.deepEqual(value.result, result); return value; };
+    assert.equal(inspect().payload_availability, undefined);
+    const binding = { version: 1, run_id: id, result_digest: digest(result) };
+    for (const state of ["retirement-pending", "expired", "offline", "missing"]) {
+      durableJson(sidecar, { ...binding, state });
+      assert.deepEqual(inspect().payload_availability, { state });
+    }
+    for (const record of [{ ...binding, state: "local" }, { ...binding, version: 2, state: "expired" }]) {
+      durableJson(sidecar, record);
+      assert.deepEqual(inspect().payload_availability, { state: "unknown", reason: "unsupported" });
+    }
+    for (const record of [{ ...binding, state: "expired", result_digest: digest({}) }, { ...binding, state: "offline", run_id: randomUUID() }]) {
+      durableJson(sidecar, record);
+      assert.deepEqual(inspect().payload_availability, { state: "unknown", reason: "invalid" });
+    }
+    writeFileSync(sidecar, "{" + " ".repeat(4096));
+    assert.deepEqual(inspect().payload_availability, { state: "unknown", reason: "invalid" });
+    rmSync(sidecar);
+    symlinkSync(resultPath, sidecar);
+    assert.deepEqual(inspect().payload_availability, { state: "unknown", reason: "invalid" });
+    assert.deepEqual(readFileSync(resultPath), original);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 

@@ -19,11 +19,11 @@ function boundedMessage(selected: Record<string, unknown>) {
 }
 
 /** Keep gate identity and actionable findings without copying commands, logs or source inventories. */
-export function checkSummary(value: unknown): Record<string, unknown> {
-  try { return compactCheckSummary(value); }
+export function checkSummary(value: unknown, includePayloadReferences = true): Record<string, unknown> {
+  try { return compactCheckSummary(value, includePayloadReferences); }
   catch { return isRecord(value) ? { ...pick(value, ["run_id", "status", "termination_reason"]), summary_unavailable: true } : { summary_unavailable: true }; }
 }
-function compactCheckSummary(value: unknown): Record<string, unknown> {
+function compactCheckSummary(value: unknown, includePayloadReferences: boolean): Record<string, unknown> {
   const result = object(value);
   if (!Array.isArray(result.results)) {
     return { ...pick(result, ["status", "stage", "mode", "selected_packs", "execution_order"]),
@@ -43,7 +43,8 @@ function compactCheckSummary(value: unknown): Record<string, unknown> {
           (receipt && receipt.cleanup !== "confirmed")) {
         commandIssues.push({ pack_id: pack.pack_id,
           ...pick(command, ["request_digest", "status", "termination_reason", "failure_kind", "integrity_failure", "process_failure", "exit_code"]),
-          ...(receipt ? { command_receipt: pick(receipt, ["state", "exitCode", "signal", "reason", "cleanup", "log", "stdout", "stderr", "requestDigest"]) } : {}) });
+          ...(receipt ? { command_receipt: pick(receipt, ["state", "exitCode", "signal", "reason", "cleanup", "requestDigest",
+            ...(includePayloadReferences ? ["log", "stdout", "stderr"] : [])]) } : {}) });
       }
     }
     const evidence = pack.evidence_manifest ? object(pack.evidence_manifest) : null;

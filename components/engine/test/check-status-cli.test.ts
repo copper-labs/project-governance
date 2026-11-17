@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { digest, durableJson } from "../src/core.ts";
+import { CHECK_PAYLOAD_AVAILABILITY } from "../src/check-status.ts";
 
 const cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
 
@@ -37,6 +38,16 @@ test("normal status delivery is compact, full retrieval is explicit, and native 
     assert.deepEqual(JSON.parse(full.stdout).result, result);
     assert.ok(Buffer.byteLength(compact.stdout) < Buffer.byteLength(full.stdout) / 10);
     assert.deepEqual(readFileSync(path), before);
+    const sidecar = join(directory, CHECK_PAYLOAD_AVAILABILITY);
+    durableJson(sidecar, { version: 1, run_id: id, result_digest: digest(result), state: "expired" });
+    const historical = invoke(); assert.equal(historical.status, 1, historical.stderr);
+    assert.deepEqual(JSON.parse(historical.stdout).payload_availability, { state: "expired" });
+    assert.equal(JSON.parse(historical.stdout).result.command_issues[0].command_receipt.log, undefined);
+    assert.equal(JSON.parse(historical.stdout).result.evidence.digest, digest(result));
+    const fullExpired = JSON.parse(invoke(["--full"]).stdout);
+    assert.deepEqual(fullExpired.result, result);
+    assert.deepEqual(fullExpired.payload_availability, { state: "expired" });
+    rmSync(sidecar);
     durableJson(path, { ...result, status: "passed", results: [] });
     assert.equal(invoke().status, 0);
     assert.equal(invoke(["--full"]).status, 0);

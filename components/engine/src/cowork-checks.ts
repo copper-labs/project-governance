@@ -33,5 +33,5 @@ export async function coworkCheckObserve(workspace: string, input: CoworkBinding
     requestCheckCancellation(directory, input.run_id, input.session);
     return { run_id: input.run_id, status: "cancellation-requested" };
   }
-  return observed.state === "terminal" ? { ...observed, result: checkSummary(observed.result) } : observed;
+  return observed.state === "terminal" ? { ...observed, result: checkSummary(observed.result, !observed.payload_availability) } : observed;
 }
