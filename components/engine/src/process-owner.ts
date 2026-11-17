@@ -17,7 +17,7 @@ import type { ProviderAssignment } from "./provider-assignment.ts";
 import { providerRuntime } from "./provider-runtime.ts";
 import { retainRuntimeReader, releaseRuntimeReader, type RuntimeReader } from "./runtime-reader.ts";
 import { spawn, execFileSync } from "node:child_process";
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, statSync, writeSync } from "node:fs";
+import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, statSync, writeSync, type BigIntStats } from "node:fs";
 import { join, resolve } from "node:path";
 import { hostname } from "node:os";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -53,11 +53,17 @@ export interface CommandReceipt {
   version: 1; requestDigest: string; state: "succeeded" | "failed" | "cancelled" | "unknown";
   exitCode: number | null; signal: string | null; reason: string; cleanup: "confirmed" | "unknown";
   startedAt: string; endedAt: string; durationMs: number; log: string; logBytes: number; stdout?: string; stderr?: string; providerResult?: string; providerResultDigest?: string; providerEvents?: string;
+  checkLogIdentities?: string[];
 }
 export interface CommandObservation { state: "pending" | "unknown" | "terminal"; receipt: CommandReceipt | null }
 const OWNER = fileURLToPath(import.meta.url);
 export function processOwnerDigest(): string { return fileDigest(OWNER); }
 const ENVIRONMENT = ["PATH", "HOME", "USER", "LOGNAME", "XDG_STATE_HOME", "TMPDIR", "TMP", "TEMP", "LANG", "LC_ALL", "SHELL", "DEVELOPER_DIR", "JAVA_HOME", "ANDROID_HOME", "ANDROID_SDK_ROOT", "CI"];
+
+/** Match the owner's open descriptor to a later observation of its path. */
+export function checkPayloadFileIdentity(info: BigIntStats) {
+  return digest([info.dev, info.ino, info.birthtimeNs, info.size, info.mtimeNs, info.ctimeNs, info.nlink].map(String));
+}
 
 /** Local development inherits tool locations, not ambient model/publisher credentials. CI adds isolation externally. */
 export function commandEnvironment(extra: Record<string, string>): Record<string, string> {
@@ -381,6 +387,7 @@ async function execute(directory: string, expectedDigest: string): Promise<void>
     catch { /* Invalid cancellation data grants no authority. */ }
   }, 100);
   let exitCode: number | null = null, exitSignal: string | null = null;
+  let checkLogIdentities: string[] | undefined;
   try {
     await new Promise<void>(resolve => {
       child.once("error", () => { reason = "spawn-failed"; resolve(); });
@@ -391,6 +398,10 @@ async function execute(directory: string, expectedDigest: string): Promise<void>
     if (groupAlive()) { signal("SIGKILL"); await new Promise(resolve => setTimeout(resolve, 100)); }
   } finally {
     closed = true; clearTimeout(deadline); clearInterval(idle); clearInterval(cancel); if (killTimer) clearTimeout(killTimer); if (protocolTimer) clearTimeout(protocolTimer);
+    if (request.operation.env?.PROJECT_GOVERNANCE_RUN_ID && !request.provider) {
+      try { checkLogIdentities = [fd, stdoutFd, stderrFd].map(stream => checkPayloadFileIdentity(fstatSync(stream, { bigint: true }))); }
+      catch { /* An unidentified log remains protected from retirement. */ }
+    }
     process.off("SIGTERM", onSignal); process.off("SIGINT", onSignal); closeSync(fd); closeSync(stdoutFd); closeSync(stderrFd); if (eventsFd !== null) closeSync(eventsFd);
   }
   let providerResult: string | undefined;
@@ -420,7 +431,8 @@ async function execute(directory: string, expectedDigest: string): Promise<void>
   const success = reason === "provider-completed" || (reason === "exit" && exitCode !== null && request.operation.expectedExitCodes.includes(exitCode));
   const receipt: CommandReceipt = { version: 1, ...request.executionIdentity, requestDigest: expectedDigest,
     state: cleanup === "unknown" ? "unknown" : reason === "cancelled" ? "cancelled" : success ? "succeeded" : "failed",
-    exitCode, signal: exitSignal, reason, cleanup, startedAt, endedAt: new Date().toISOString(), durationMs: Date.now() - started, log, logBytes: bytes, stdout, stderr, ...(providerEvents ? { providerEvents } : {}), ...(providerResult ? { providerResult, providerResultDigest: fileDigest(providerResult) } : {}) };
+    exitCode, signal: exitSignal, reason, cleanup, startedAt, endedAt: new Date().toISOString(), durationMs: Date.now() - started, log, logBytes: bytes, stdout, stderr,
+    ...(checkLogIdentities ? { checkLogIdentities } : {}), ...(providerEvents ? { providerEvents } : {}), ...(providerResult ? { providerResult, providerResultDigest: fileDigest(providerResult) } : {}) };
   if (request.commitBinding) {
     try {
       if (receipt.cleanup !== "confirmed" || !["succeeded", "failed"].includes(receipt.state)) throw new Error("commit outcome unresolved");

@@ -140,6 +140,16 @@ The retirement owner must establish reader exclusion and persist `retirement-pen
 removing payloads. Keep run, result, dispatch and native command control receipts for the history
 and recovery readers. This read path confers no retirement authority.
 
+The check runner records `verification-payload.json` for a completed run when it can bind exact
+owner-created files to the result and confirm native command cleanup. The inventory covers
+captured packet files and the three native streams per recorded command. Packet identities come
+from capture before execution. Log identities come from the native owner's open descriptors.
+The inventory leaves checker-owned
+artifacts and control receipts with their original owners. It records file identities and apparent
+bytes for inspection. A missing inventory, changed identity or uncertain result leaves the payload
+unqualified for retirement. A missing recorded workspace is reported as unavailable. Observation
+gives no consent to reclaim files.
+
 Compiled public-export proof uses a real temporary project: required local context, an unstaged
 valid/fault/corrected checker sequence, stale candidate rejection, cross-task run rejection and
 cancellation of a running checker. The checker reads the captured packet and emits its real protocol.

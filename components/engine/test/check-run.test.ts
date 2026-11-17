@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, writeFileSync, readFileSync, rmSync } from "node:fs";
+import { appendFileSync, linkSync, mkdtempSync, realpathSync, renameSync, writeFileSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
@@ -12,6 +12,9 @@ import { buildPlan } from "../src/planning.ts";
 import { resolveChangeScope, ValidationSubject } from "../src/change-subject.ts";
 import { PackagedCheckerAssets } from "../src/checker-assets.ts";
 import { inspectEvidenceManifest } from "../src/evidence-manifest.ts";
+import { CHECK_PAYLOAD_MANIFEST, inspectCheckPayload } from "../src/check-payload.ts";
+import { CHECK_PAYLOAD_AVAILABILITY } from "../src/check-status.ts";
+import { digest, durableJson } from "../src/core.ts";
 const defaults = fileURLToPath(new URL("../../../src/project_governance_runtime/defaults/", import.meta.url));
 
 test("custom pack receives captured packet bytes and durable terminal evidence", async () => {
@@ -40,6 +43,52 @@ test("custom pack receives captured packet bytes and durable terminal evidence",
     assert.equal(result.results[0]?.evidence_manifest?.status, "valid");
     assert.equal(JSON.parse(readFileSync(join(result.run_directory, "result.json"), "utf8")).run_id, result.run_id);
     assert.equal(result.results[0]?.commands[0]?.["stderr"], "diagnostic\n");
+
+    const inspect = () => inspectCheckPayload(runs, result.run_id, root);
+    const observed = inspect();
+    assert.equal(observed.state, "observed");
+    const firstPack = digest("fixture").slice(7);
+    const logs = [0, 1].flatMap(index => ["output", "stdout", "stderr"].map(name => `${firstPack}/command-${index}/${name}.log`));
+    const expected = ["packet/change-packet.json", "packet/0-after.source", ...logs];
+    assert.deepEqual(observed.manifest.files.map(file => file.path), expected);
+    assert.deepEqual(observed.manifest.files.map(file => file.kind), ["captured-input", "captured-input", ...logs.map(() => "command-output")]);
+    assert.equal(observed.manifest.bytes, expected.reduce((bytes, path) => bytes + readFileSync(join(result.run_directory, path)).length, 0));
+    assert.equal(observed.manifest.result_digest, digest(result));
+    assert.throws(() => inspectCheckPayload(runs, result.run_id, runs), /workspace binding/);
+
+    const file = join(result.run_directory, CHECK_PAYLOAD_MANIFEST), originalInventory = readFileSync(file);
+    durableJson(file, { ...observed.manifest, files: [...observed.manifest.files, { path: "result.json" }] });
+    assert.throws(inspect, /files changed/);
+    rmSync(file);
+    assert.deepEqual(inspect(), { state: "unrecorded", runId: result.run_id });
+    writeFileSync(file, originalInventory);
+
+    const availability = join(result.run_directory, CHECK_PAYLOAD_AVAILABILITY);
+    durableJson(availability, { version: 1, run_id: result.run_id, result_digest: digest(result), state: "retirement-pending" });
+    assert.deepEqual(inspect(), { state: "unavailable", runId: result.run_id, availability: { state: "retirement-pending" } });
+    rmSync(availability);
+    const firstLog = join(result.run_directory, logs[0]!);
+    appendFileSync(firstLog, "changed");
+    assert.throws(inspect, /file changed/);
+    linkSync(firstLog, join(runs, "other-owner.log"));
+    assert.throws(inspect, /uniquely owned regular file/);
+
+    const mutations = [
+      "const p=JSON.parse(fs.readFileSync(process.env.PROJECT_GOVERNANCE_CHANGE_PACKET));const input=p.records[0].after_path;fs.chmodSync(input,0o600);fs.writeFileSync(input,'replaced');",
+      "const path=require('path');const log=path.join(path.dirname(process.env.PROJECT_GOVERNANCE_EVIDENCE_ROOT),'command-0/output.log');fs.writeFileSync(log+'.other','replacement');fs.renameSync(log+'.other',log);",
+    ];
+    for (const mutate of mutations) {
+      const script = `const fs=require('fs');${mutate}console.log(JSON.stringify({status:'passed',findings:[]}));`;
+      const changed = mergePacks([{ source: "fixture", origin: "target", value: { id: "fixture", enforcement: "blocking", stages: ["pre-commit"], commands: [{ run: [process.execPath, "-e", script] }] } }]);
+      const altered = await runChecks(changed, buildPlan(changed, { stage: "pre-commit", mode: "all", changedPaths: [] }),
+        { scope, subject: new ValidationSubject(root, scope), assets: new PackagedCheckerAssets(defaults), packIds: new Set(["fixture"]), stage: "pre-commit", asOf: "2026-09-20T12:00:00Z" }, { root: runs });
+      assert.equal(altered.status, "passed");
+      assert.deepEqual(inspectCheckPayload(runs, altered.run_id, root), { state: "unrecorded", runId: altered.run_id });
+    }
+    const canonicalRoot = realpathSync(root), moved = join(runs, "moved-workspace");
+    renameSync(root, moved);
+    try { assert.deepEqual(inspectCheckPayload(runs, result.run_id, canonicalRoot), { state: "workspace-unavailable", runId: result.run_id }); }
+    finally { renameSync(moved, root); }
   } finally { rmSync(root, { recursive: true, force: true }); rmSync(runs, { recursive: true, force: true }); }
 });
 test("manifest summaries reject duplicate keys and source identity mismatches", () => {
@@ -68,6 +117,7 @@ test("sequential commands share one check deadline", async () => {
     const result = await runChecks(packs, plan, { scope, subject: new ValidationSubject(root, scope), assets: new PackagedCheckerAssets(defaults), packIds: new Set(["budget"]), stage: "pre-commit", asOf: new Date().toISOString() }, { root: runs, deadlineMs: 4000 });
     assert.equal(result.status, "failed");
     assert.equal(result.termination_reason, "deadline");
+    assert.deepEqual(inspectCheckPayload(runs, result.run_id, root), { state: "unrecorded", runId: result.run_id });
     assert.equal(result.results[0]?.commands.length, 2);
     assert.ok(Date.now() - started < 7000, "one budget plus process cleanup grace");
   } finally { rmSync(root, { recursive: true, force: true }); rmSync(runs, { recursive: true, force: true }); }
