@@ -27,6 +27,7 @@ import { Store } from "../../harness/src/store/store.ts";
 import { planDesktopIntegration, type DesktopIntegrationTip } from "./desktop-integration.ts";
 import { isDesktopInstructionOperation, parseProjectInstructionChange, projectInstructionOperations,
   ProjectInstructionRefusal, type ProjectInstructionSet } from "../../harness/src/model/project-instructions.ts";
+import { desktopCheckRetentionOperation, desktopRetentionOperations, isDesktopRetentionOperation } from "./desktop-check-retention.ts";
 
 export { applyProjectInstructionChange, parseProjectInstructionSet, projectInstructionSetDigest, ProjectInstructionRefusal } from "../../harness/src/model/project-instructions.ts";
 export type { ProjectInstruction, ProjectInstructionChange, ProjectInstructionEntry, ProjectInstructionReference,
@@ -38,7 +39,7 @@ export const DESKTOP_PROTOCOL_VERSION = 1;
 // Advertise only implemented operations. The complete G1 list is qualified incrementally.
 export const DESKTOP_CAPABILITIES = ["project.bind", "task.start", "task.resume", "task.show", "task.checkpoint",
   "context.read", "check.start", "check.status", "check.output", "check.cancel", "commit.start", "commit.status",
-  ...projectInstructionOperations] as const;
+  ...projectInstructionOperations, ...desktopRetentionOperations] as const;
 
 export interface DesktopEnrollment {
   projectId: string;
@@ -140,6 +141,9 @@ export async function desktopOperation(binding: DesktopEnrollment, raw: unknown)
   }
   const requestId = text(input.requestId, "request ID", 160), operation = text(input.operation, "operation", 160);
   const context = assertEnrollment(binding);
+  if (isDesktopRetentionOperation(operation))
+    return { protocol: 1 as const, requestId, projectId: binding.projectId, worktreeId: binding.worktreeId,
+      ...desktopCheckRetentionOperation(binding, input, operation) };
   const profile = desktopRuntimeCheckSandbox();
   const isolatedGit = profile !== undefined && ["context.read", "check.start", "commit.start"].includes(operation);
   const startsCheck = operation === "commit.start" || operation === "check.start";

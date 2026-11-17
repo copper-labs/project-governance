@@ -15,6 +15,8 @@ import { inspectDesktopHooks } from "./desktop-hooks.ts";
 import { digest, durableJson, object, text } from "./core.ts";
 import { DESKTOP_CHECK_POLICY_REQUIRED, desktopCheckSandboxFromEnvironment, desktopCheckTools, requireDesktopCheckPolicy, validateDesktopCheckPolicyDigest } from "./desktop-check-sandbox.ts";
 import { desktopGitEnvironment, DESKTOP_GIT_REFUSALS, isDesktopGitOverride } from "./desktop-git-configuration.ts";
+import { desktopRetentionRefusals, isDesktopRetentionOperation } from "./desktop-check-retention.ts";
+import { localMachineIdentity } from "./machine-identity.ts";
 
 /** One JSON request per line. The bound is enforced before buffering or JSON parsing. */
 export async function* desktopFrames(stream: AsyncIterable<Buffer | string>) {
@@ -42,7 +44,7 @@ export async function dispatchDesktopRequest(binding: ReturnType<typeof enrollDe
     throw new Error("desktop-request-binding-mismatch");
   }
   // Project writes have revision checks. Bound reads must revalidate the live set on replay.
-  if (isDesktopInstructionOperation(input.operation) || (input.operation === "context.read" &&
+  if (input.operation === "check.retention.preview" || isDesktopInstructionOperation(input.operation) || (input.operation === "context.read" &&
       input.params && typeof input.params === "object" && Object.hasOwn(input.params, "project_instructions"))) {
     return desktopOperation(binding, input);
   }
@@ -61,7 +63,8 @@ export async function dispatchDesktopRequest(binding: ReturnType<typeof enrollDe
       if (previous.state === "completed") {
         const response = object(previous.response);
         const code = response.status === "failed" ? String(object(response.error).code) : "";
-        const refused = code === DESKTOP_CHECK_POLICY_REQUIRED || DESKTOP_GIT_REFUSALS.includes(code);
+        const refused = code === DESKTOP_CHECK_POLICY_REQUIRED || DESKTOP_GIT_REFUSALS.includes(code) ||
+          (isDesktopRetentionOperation(input.operation) && desktopRetentionRefusals.some(value => value === code));
         if (response.protocol !== 1 || response.requestId !== requestId || response.projectId !== binding.projectId ||
             response.worktreeId !== binding.worktreeId || (response.status !== "succeeded" && !refused)) throw new Error("desktop-receipt-invalid");
         return response;
@@ -81,6 +84,23 @@ export async function dispatchDesktopRequest(binding: ReturnType<typeof enrollDe
   } catch { throw new Error("desktop-dispatch-unknown"); }
 }
 
+/** A replacement can release only exact local controller readers whose process is gone. */
+function acquireControllerReader(registry: RuntimeGenerations, projectId: string) {
+  const machine = process.platform === "darwin" ? localMachineIdentity() : null;
+  if (!machine) return registry.acquire(`desktop:${projectId}:${randomUUID()}`);
+  const controller = /^desktop-controller:(machine:sha256:[a-f0-9]{64}):([1-9][0-9]*):[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u;
+  for (const row of registry.state().readers) {
+    const match = controller.exec(String(row.owner)), pid = Number(match?.[2]);
+    if (match?.[1] !== machine || !Number.isSafeInteger(pid) || pid < 2 || pid > 2 ** 31 - 1 ||
+        typeof row.token !== "string" || typeof row.owner !== "string" || !Number.isSafeInteger(row.revision)) continue;
+    try { process.kill(pid, 0); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ESRCH") registry.releaseConfirmed(row.token, row.owner, Number(row.revision));
+    }
+  }
+  return registry.acquire(`desktop-controller:${machine}:${process.pid}:${randomUUID()}`);
+}
+
 /** Only a verified immutable package generation can become the executable desktop component. */
 export async function desktopStdio(args: string[], toolEnvironment = process.env) {
   if (args.length !== 4 && args.length !== 5) throw new Error("desktop-generation-workspace-project-required");
@@ -92,8 +112,10 @@ export async function desktopStdio(args: string[], toolEnvironment = process.env
   const expected = join(installed.directory, "node_modules/@organta/project-governance/dist/engine/src/desktop-stdio.js");
   if (realpathSync(fileURLToPath(import.meta.url)) !== expected) throw new Error("desktop-executing-package-mismatch");
   const registry = new RuntimeGenerations(registryPath);
-  const reader = registry.acquire(`desktop:${projectId}:${randomUUID()}`);
+  let reader: ReturnType<typeof acquireControllerReader> | undefined;
   try {
+    if (registry.state().directory !== installed.directory) throw new Error("desktop-generation-registry-mismatch");
+    reader = acquireControllerReader(registry, projectId);
     if (reader.directory !== installed.directory) throw new Error("desktop-generation-registry-mismatch");
     return await withDesktopRuntime(workspace, { kind: "desktop", registry: realpathSync(registryPath), ...reader }, async () => {
   const binding = enrollDesktopProject(projectId, workspace);
@@ -102,7 +124,8 @@ export async function desktopStdio(args: string[], toolEnvironment = process.env
     throw new Error("desktop-check-policy-registration-changed");
   process.stdout.write(JSON.stringify({ event: "hello", protocol: 1, package: "@organta/project-governance",
     version: installed.runtimeVersion, artifactDigest: installed.archiveDigest,
-    capabilities: DESKTOP_CAPABILITIES, projectId, worktreeId: binding.worktreeId, repositoryIdentity: binding.commonFilesystemIdentity,
+    capabilities: requiredPolicy === undefined ? DESKTOP_CAPABILITIES.filter(operation => !isDesktopRetentionOperation(operation)) : DESKTOP_CAPABILITIES,
+    projectId, worktreeId: binding.worktreeId, repositoryIdentity: binding.commonFilesystemIdentity,
     ...(requiredPolicy === undefined ? {} : { checkPolicyDigest: requiredPolicy }) }) + "\n");
   for await (const raw of desktopFrames(process.stdin)) {
     try { process.stdout.write(JSON.stringify(await dispatchDesktopRequest(binding, raw)) + "\n"); }
@@ -115,7 +138,7 @@ export async function desktopStdio(args: string[], toolEnvironment = process.env
   }
     }, checkSandbox, toolEnvironment);
   } finally {
-    try { registry.release(reader.token, reader.owner); } finally { registry.close(); }
+    try { if (reader) registry.release(reader.token, reader.owner); } finally { registry.close(); }
   }
 }
 

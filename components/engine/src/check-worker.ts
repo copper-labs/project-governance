@@ -55,7 +55,7 @@ export function dispatchChecks(packs: Packs, plan: ValidationPlan, request: Omit
   const runsRoot = realpathSync(root), id = randomUUID(), directory = join(runsRoot, id); mkdirSync(directory, { mode: 0o700 });
   const generation = retainRuntimeReader(`check:${id}`, { workspace: request.subject.root, stage: request.stage });
   let retention: CheckWork["retention"];
-  if (generation?.kind === "desktop" && options.retention) {
+  if (generation?.kind === "desktop" && checkSandbox !== undefined && options.retention) {
     try {
       retention = { owner: options.retention, registryIdentity: checkRetentionRegistryIdentity(generation.registry),
         worktreeLocator: desktopWorktreeIdentity(request.subject.root).locator };

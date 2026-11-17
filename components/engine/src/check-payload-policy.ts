@@ -6,16 +6,20 @@ import { bindCheckPayloadInventory, checkPayloadDirectory, checkPayloadId, check
 import { inspectCheckPayloadRetirement, retireCheckPayload } from "./check-payload-retirement.ts";
 import { CHECK_PAYLOAD_AVAILABILITY, readCheckPayloadAvailability, readCheckRecord } from "./check-status.ts";
 import { desktopWorktreeIdentity } from "./desktop-runtime.ts";
+import { desktopCheckPolicyDigest } from "./desktop-check-sandbox.ts";
 import { commandProcesses } from "./command-owner-recovery.ts";
 
 export const desktopCheckRetention = Object.freeze({ ageDays: 30, pressureMinDays: 1, maxRuns: 50, maxBytes: 512 * 1024 ** 2, batchRuns: 16 });
 const dayMs = 86_400_000;
 interface Scope { root: string; workspace: string; registry: string }
+export class CheckRetentionPreviewChanged extends Error {
+  constructor() { super("Check retention preview changed"); }
+}
 interface Payload { runId: string; inventory: string; endedAt: number; bytes: number }
 type Reason = "age" | "count" | "bytes" | "resume";
 type Protection = "newest-pass" | "hold" | "unavailable" | "future-clock";
-interface Candidate extends Payload { operationId: string; reason: Reason }
-interface PolicyRow extends Omit<Candidate, "reason"> { protection?: Protection; resume: boolean; passed: boolean }
+export interface CheckRetentionCandidate extends Payload { operationId: string; reason: Reason }
+interface PolicyRow extends Omit<CheckRetentionCandidate, "reason"> { protection?: Protection; resume: boolean; passed: boolean }
 
 function operationId(runId: string, inventory: string) {
   const key = digest({ owner: "desktop-check-retention-v1", runId, inventory }).slice(7);
@@ -31,7 +35,7 @@ function presentPath(path: string) {
 function classify(scope: Scope & { registryIdentity: string | null; worktreeLocator: string | null },
   work: Record<string, unknown>, runId: string, now: number): PolicyRow | undefined {
   const directory = join(scope.root, runId);
-  if (work.retention === undefined || work.stage !== "pre-commit") return;
+  if (work.retention === undefined || work.stage !== "pre-commit" || typeof work.checkSandbox !== "string") return;
   const retention = object(work.retention);
   if (retention.owner !== "desktop-check") return;
   if (typeof retention.worktreeLocator !== "string") throw new Error("Managed check enrollment unavailable");
@@ -44,6 +48,7 @@ function classify(scope: Scope & { registryIdentity: string | null; worktreeLoca
     return;
   }
   if (digest(work) !== digest(observed.dispatch) || work.id !== runId || work.runsRoot !== scope.root ||
+      observed.result.check_policy_digest !== desktopCheckPolicyDigest(work.checkSandbox) ||
       object(observed.intent.plan).stage !== "pre-commit")
     throw new Error("Retention scope changed");
   const availability = readCheckPayloadAvailability(directory, observed.result);
@@ -123,7 +128,7 @@ export function selectCheckPayloadRetention(rows: readonly PolicyRow[], now: num
   const apparentBytes = rows.reduce((sum, row) => sum + row.bytes, 0);
   if (!Number.isSafeInteger(apparentBytes)) throw new Error("Unverified retention byte count");
   let remainingRuns = rows.length, remainingBytes = apparentBytes, dueRuns = 0;
-  const candidates: Candidate[] = [];
+  const candidates: CheckRetentionCandidate[] = [];
   const protectedRuns = { "newest-pass": 0, hold: 0, unavailable: 0, "future-clock": 0 };
   const record = (row: (typeof rows)[number], reason: Reason) => {
     if (!eligible(row)) { protectedRuns.unavailable++; return; }
@@ -153,11 +158,11 @@ export function selectCheckPayloadRetention(rows: readonly PolicyRow[], now: num
 /** Trusted host entry. Files only move after the current policy still agrees with the exact preview. */
 export function applyCheckPayloadRetention(input: Scope & { preview: string }, now = Date.now()) {
   const current = previewCheckPayloadRetention(input, now);
-  if (current.identity !== input.preview) throw new Error("Check retention preview changed");
+  if (current.identity !== input.preview) throw new CheckRetentionPreviewChanged();
   const preserve = current.candidates.some(candidate => candidate.reason !== "resume") ? current.newestPass : null;
   using retained = preserve ? claimCheckPayload(join(realpathSync(input.root), preserve), "reader") : undefined;
   if (preserve && (!retained || inspectCheckPayload(input.root, preserve, input.workspace).state !== "observed"))
-    throw new Error("Check retention newest passing payload changed");
+    throw new CheckRetentionPreviewChanged();
   const results = current.candidates.map(candidate => {
     try { return retireCheckPayload({ ...input, ...candidate }); }
     catch (error) {

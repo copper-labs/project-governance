@@ -188,7 +188,7 @@ physical space reclaimed are separate observations. Retirement remains internal 
 connects its policy and qualifies the installed reader and writer together.
 
 The desktop check owner enrolls standalone `check.start` runs launched with a managed desktop
-generation. The dispatch binds the worktree's Git directory and the runtime registry's file
+generation and its registered isolated check policy. The dispatch binds the worktree's Git directory and the runtime registry's file
 identity. Recreating a worktree at the same path leaves the former worktree's payloads out of scope.
 Replacing the registry cannot prove its original reservations were released. Earlier runs, Git
 hooks, release checks and standalone CLI checks remain outside this policy.
@@ -203,7 +203,27 @@ Protected payloads can keep the worktree over budget. The preview reports that o
 counts invalid inventories and unconfirmed run scopes separately. The bounds cover inventoried
 originals. Compact history and files owned by checkers or other producers have their own lifecycles.
 
-Only a trusted caller can apply a current preview. The owner recalculates the selection and then
+The trusted desktop controller advertises two optional G1 operations. Both use its enclosed
+project and worktree, selected runtime registry and private check store. The request carries
+neither a task binding nor an alternate path, run ID, clock or policy.
+
+| Operation | Parameters | Result |
+| --- | --- | --- |
+| `check.retention.preview` | Empty object | `empty` before the store is initialized, or a live `preview` with identity, candidates and protected totals. Repeating the request reads current conditions. |
+| `check.retention.apply` | The `preview` digest | `applied` with each candidate's outcome and the apparent bytes confirmed removed by this batch. The durable dispatch records completion for identical request replay. |
+
+An unavailable controller or evidence root that fails scope validation refuses admission.
+A changed preview asks the caller to refresh. Other failures can leave the delivery unknown.
+After a lost reply, the caller can recover a
+completed receipt with the original request or refresh to observe the owner journal. Only an
+authorized request can resume a pending removal. The app keeps these operations out of tool
+calls made by models and uses a dedicated retention connection so cleanup cannot delay chat.
+On macOS reconnect, the component can release its exact local controller reservation after the OS
+confirms the process is gone. Detached checks retain their own runtime reservations.
+Older runtimes can continue to serve ordinary chat and check operations.
+Run-level history remains on `check.status` and `check.output`.
+
+The owner recalculates the selection and then
 checks each candidate under the same exclusion and identity rules as single-run retirement. A
 reader protects the newest passing original during a fresh batch. Changes discovered while
 revalidating the preview require a fresh selection. A late change under writer admission defers
