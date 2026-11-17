@@ -233,6 +233,9 @@ or registry. The host uses the canonical paths recorded at enrollment for recove
 Ply's host authorization, scheduling and product proof remain separate from this runtime policy.
 Acceptance and release consumers that still need an original must record their named hold before
 the host can schedule reclamation of that producer's files.
+The [structured plan updater](engine-4-verification-feedback.md#2a-update-plan-progress-deterministically)
+owns acceptance holds for items that explicitly require an original. The release consumer owns
+any separate release hold.
 
 Compiled public-export proof uses a real temporary project: required local context, an unstaged
 valid/fault/corrected checker sequence, stale candidate rejection, cross-task run rejection and

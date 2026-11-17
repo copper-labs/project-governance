@@ -11,7 +11,7 @@ import { normalizedDeliveryNotes } from "./delivery-notes.ts";
 export interface PlanItem {
   id: string; kind: "implementation" | "verification" | "closeout"; requires: string[];
   criteria?: Array<{ path: string; id: string }>;
-  check?: { stage: string; packs: string[]; task_id?: string; task_revision?: string };
+  check?: { stage: string; packs: string[]; task_id?: string; task_revision?: string; retain_original?: true };
 }
 export interface PlanDeclaration {
   version: 1; specifications: Array<{ path: string; digest: string; criteria: string[] }>;
@@ -95,11 +95,15 @@ export function parseImplementationPlan(path: string, content: string): ParsedIm
         return { path: safeSubjectPath(text(criterion.path, "specification path")), id: identifier(criterion.id) };
       });
       if (kind === "verification") {
-        const check = object(raw.check); keys(check, ["stage", "packs", "task_id", "task_revision"]);
+        const check = object(raw.check); keys(check, ["stage", "packs", "task_id", "task_revision", "retain_original"]);
         item.check = { stage: text(check.stage, "check stage", 100), packs: unique(list(check.packs, "check packs").map(identifier)) };
         if (!item.check.packs.length) throw new Error("Verification requires packs");
         if ((check.task_id === undefined) !== (check.task_revision === undefined)) throw new Error("Task identity requires its revision");
         if (check.task_id !== undefined) { item.check.task_id = text(check.task_id, "task identity", 200); item.check.task_revision = text(check.task_revision, "task revision", 100); }
+        if (check.retain_original !== undefined) {
+          if (check.retain_original !== true) throw new Error("Original proof retention must be explicitly enabled");
+          item.check.retain_original = true;
+        }
       } else if (raw.check !== undefined) throw new Error("Only verification items declare checks");
       return item;
     });

@@ -305,8 +305,10 @@ export function setCheckPayloadHold(options: { root: string; runId: string; work
   if (!checkPayloadId.test(runId) || typeof retain !== "boolean") throw new Error("Invalid check payload hold change");
   const hold = validateHold(options.hold), directory = join(realpathSync(root), runId);
   using protection = claimCheckPayload(directory, "hold");
-  const observed = inspectCheckPayload(root, runId, workspace);
-  if (observed.state !== "observed" || observed.identity !== inventory) throw new Error("Check payload inventory changed");
+  const observed = retain ? inspectCheckPayload(root, runId, workspace) : bindCheckPayloadInventory(root, runId, workspace);
+  if (observed.state === "unavailable") throw new Error(`Original check payload is ${observed.availability.state}. Run verification again for a new original.`);
+  if ((observed.state !== "observed" && observed.state !== "bound") || observed.identity !== inventory)
+    throw new Error("Check payload inventory changed");
   const match = (value: CheckPayloadHold) => value.kind === hold.kind && value.id === hold.id;
   if (observed.holds.some(match) === retain) return observed.holds;
   const holds = retain ? [...observed.holds, hold] : observed.holds.filter(value => !match(value));

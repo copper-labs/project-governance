@@ -131,6 +131,27 @@ the original local store; report that historical proof as unavailable advice rat
 unrelated work. Malformed metadata, changed declarations and contradictions in available originals
 still block. An unavailable historical reference can never establish a new completion.
 
+A verification item that requires its original recorded files can declare
+`check.retain_original: true`. Before publishing completion, the plan updater records a named
+acceptance hold against the exact native inventory, result and checkout. The hold keeps the
+original available while the item is active, including during replacement. Durably replacing or
+invalidating the item releases its former hold. Completing every item, including the declared
+closeout, releases the plan's acceptance holds. Operator and release holds have independent
+lifecycles.
+
+Reopening that plan reestablishes the requested holds on completed items. If the originals have
+expired or belong to another checkout, invalidate the affected verification and run it again. A
+plan without a closeout can end the requirement by explicitly invalidating or replacing that
+verification.
+
+The updater records the changed holds under the plan's Git worktree identity before acquiring new
+holds. It keeps holds required by the next plan through publication. After confirming that the plan
+is durable, it releases only journaled holds the published plan no longer requires. Unrelated
+prose edits leave the verification references usable. A replacement checkout uses a separate
+journal and preserves earlier checkout holds. A blocked release reports the hold and original
+result identities in `pending_hold_releases` and carries the hold into later updates. Retrying the
+same progress request can settle the release without rewriting the plan.
+
 Do not use an LLM or JEV to parse the plan, flip boxes or decide whether a receipt passed. Do not
 run checks, stage files or commit as an updater side effect. Compact inspection lets an agent request
 one batch without rereading the whole document. Narrative changes and acceptance judgment retain

@@ -6,6 +6,7 @@ import { worktreeBytes, ValidationSubject, resolveChangeScope, type ChangeScope 
 import type { Packs } from "./pack-configuration.ts";
 import { decodePlanBytes, implementationPlanFindings, normalizedPlanContent, parseImplementationPlan, type ParsedImplementationPlan } from "./implementation-plan.ts";
 import { qualifyPlanCheck } from "./plan-proof.ts";
+import { preparePlanOriginalHolds } from "./plan-original-holds.ts";
 
 export function inspectImplementationBatch(plan: ParsedImplementationPlan, batchId: string) {
   const batch = plan.declaration.batches.find(batch => batch.id === batchId);
@@ -14,6 +15,29 @@ export function inspectImplementationBatch(plan: ParsedImplementationPlan, batch
     items: batch.items.map(item => ({ ...item, completed: plan.slots.get(item.id)!.completed, evidence: plan.slots.get(item.id)!.evidence })), acceptance: "caller-declared; verification proves only its named checks" };
 }
 export interface PlanProgressRequest { version: 1; expected_digest: string; batch: string; updates: Array<{ id: string; completed: boolean; run_id?: string; reason?: string }> }
+
+function publishProgress(workspace: string, initial: Buffer, plan: ParsedImplementationPlan, updated: ParsedImplementationPlan, runsRoot?: string) {
+  const absolute = join(workspace, plan.path), claim = `${absolute}.progress.lock`, temporary = `${absolute}.${randomUUID()}.tmp`;
+  mkdirSync(claim, { mode: 0o700 });
+  try {
+    const original = lstatSync(absolute);
+    if (!original.isFile() || original.isSymbolicLink() || !worktreeBytes(workspace, plan.path).bytes.equals(initial)) throw new Error("Concurrent plan edit refused");
+    const finishHolds = preparePlanOriginalHolds(workspace, plan, updated, runsRoot);
+    if (updated.digest !== plan.digest) {
+      const fd = openSync(temporary, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, original.mode & 0o777);
+      try { writeFileSync(fd, updated.content, "utf8"); fchmodSync(fd, original.mode & 0o777); fsyncSync(fd); } finally { closeSync(fd); }
+      if (!readFileSync(absolute).equals(initial)) throw new Error("Concurrent plan edit refused");
+      renameSync(temporary, absolute);
+      const directory = openSync(dirname(absolute), "r"); try { fsyncSync(directory); } finally { closeSync(directory); }
+    }
+    const pending = finishHolds?.();
+    return pending?.length ? { pending_hold_releases: pending } : {};
+  } finally {
+    try { unlinkSync(temporary); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+    finally { rmdirSync(claim); }
+  }
+}
 
 /** Participating writers serialize one compare-and-swap. A crashed claim is a visible refusal, never silently stolen. */
 export function updateImplementationProgress(options: { subject: ValidationSubject; scope: ChangeScope; packs: Packs; path: string; request: PlanProgressRequest; runsRoot?: string }) {
@@ -38,7 +62,8 @@ export function updateImplementationProgress(options: { subject: ValidationSubje
     const slot = plan.slots.get(update.id)!;
     return slot.completed === update.completed && slot.evidence.some(entry => entry && typeof entry === "object" && (entry as Record<string, unknown>).request && canonical((entry as Record<string, unknown>).request) === canonical({ expected_digest: request.expected_digest, ...update }));
   });
-  if (repeated) return { status: "unchanged", ...inspectImplementationBatch(plan, batch.id) };
+  if (repeated) return { status: "unchanged", ...inspectImplementationBatch(plan, batch.id),
+    ...publishProgress(subject.root, initial.bytes, plan, plan, options.runsRoot) };
   if (plan.digest !== request.expected_digest) throw new Error("Plan changed; inspect the selected batch before retrying");
   const future = new Map([...plan.slots].map(([id, slot]) => [id, slot.completed]));
   request.updates.forEach(update => future.set(update.id, update.completed));
@@ -59,19 +84,7 @@ export function updateImplementationProgress(options: { subject: ValidationSubje
     item.requires.some(id => !future.get(id)) || batch.depends_on.some(id => plan.declaration.batches.find(batch => batch.id === id)!.items.some(item => !future.get(item.id))) ||
     item.kind === "closeout" && batch.items.some(other => other.kind !== "closeout" && !future.get(other.id)))) throw new Error("Dependent item must be invalidated with its prerequisite");
   const next = patches.sort((a, b) => b.start - a.start).reduce((text, patch) => text.slice(0, patch.start) + patch.text + text.slice(patch.end), plan.content);
-  const absolute = join(subject.root, path), claim = `${absolute}.progress.lock`, temporary = `${absolute}.${randomUUID()}.tmp`;
-  mkdirSync(claim, { mode: 0o700 });
-  try {
-    const original = lstatSync(absolute);
-    if (!original.isFile() || original.isSymbolicLink() || !worktreeBytes(subject.root, path).bytes.equals(initial.bytes)) throw new Error("Concurrent plan edit refused");
-    const fd = openSync(temporary, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, original.mode & 0o777);
-    try { writeFileSync(fd, next, "utf8"); fchmodSync(fd, original.mode & 0o777); fsyncSync(fd); } finally { closeSync(fd); }
-    if (!readFileSync(absolute).equals(initial.bytes)) throw new Error("Concurrent plan edit refused");
-    renameSync(temporary, absolute);
-    const directory = openSync(dirname(absolute), "r"); try { fsyncSync(directory); } finally { closeSync(directory); }
-  } finally {
-    try { unlinkSync(temporary); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
-    rmdirSync(claim);
-  }
-  return { status: "updated", ...inspectImplementationBatch(parseImplementationPlan(path, next), batch.id) };
+  const updated = parseImplementationPlan(path, next);
+  return { status: "updated", ...inspectImplementationBatch(updated, batch.id),
+    ...publishProgress(subject.root, initial.bytes, plan, updated, options.runsRoot) };
 }
