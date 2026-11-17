@@ -187,10 +187,39 @@ The receipt counts the apparent bytes unlinked in that attempt. Files already ab
 physical space reclaimed are separate observations. Retirement remains internal until the host
 connects its policy and qualifies the installed reader and writer together.
 
+The desktop check owner enrolls standalone `check.start` runs launched with a managed desktop
+generation. The dispatch binds the worktree's Git directory and the runtime registry's file
+identity. Recreating a worktree at the same path leaves the former worktree's payloads out of scope.
+Replacing the registry cannot prove its original reservations were released. Earlier runs, Git
+hooks, release checks and standalone CLI checks remain outside this policy.
+
+Per worktree, the owner proposes retirement at 30 days, or earlier to keep up to 50 managed run
+payloads and 512 MiB of apparent bytes. Count and byte pressure leave the first 24 hours available
+for diagnostics. The owner fills each batch with up to 16 runs, oldest first,
+after offering to resume any pending operations from this policy. It keeps the newest available
+passing original, named holds and payloads with uncertain availability. Read-only checks of
+claims and original or quarantined file identities keep unavailable runs from filling the batch.
+Protected payloads can keep the worktree over budget. The preview reports that overage and
+counts invalid inventories and unconfirmed run scopes separately. The bounds cover inventoried
+originals. Compact history and files owned by checkers or other producers have their own lifecycles.
+
+Only a trusted caller can apply a current preview. The owner recalculates the selection and then
+checks each candidate under the same exclusion and identity rules as single-run retirement. A
+reader protects the newest passing original during a fresh batch. Changes discovered while
+revalidating the preview require a fresh selection. A late change under writer admission defers
+that candidate. A later sweep resumes only this policy's exact journaled operations.
+An operation already in progress can resume after removal or replacement of its original worktree
+or registry. The host uses the canonical paths recorded at enrollment for recovery.
+Ply's host authorization, scheduling and product proof remain separate from this runtime policy.
+Acceptance and release consumers that still need an original must record their named hold before
+the host can schedule reclamation of that producer's files.
+
 Compiled public-export proof uses a real temporary project: required local context, an unstaged
 valid/fault/corrected checker sequence, stale candidate rejection, cross-task run rejection and
 cancellation of a running checker. The checker reads the captured packet and emits its real protocol.
 The fixture waits for detached workers to finish before reclaiming its generated files.
+The installed desktop proof also launches real check runs against a disposable project. It checks
+the policy with a controlled clock and tests recovery after an interrupted retirement.
 
 ## Central execution and local Git hooks
 

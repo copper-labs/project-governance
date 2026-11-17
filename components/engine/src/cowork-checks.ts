@@ -17,7 +17,7 @@ export function coworkCheckStart(workspace: string, input: CoworkBinding & { can
       "--decision-task", input.task_id, "--decision-revision", String(input.expected_version),
       ...input.candidate.flatMap(item => ["--changed-path", item.path])], workspace,
       fileURLToPath(new URL("../assets/packs/", import.meta.url)), "check", { session: input.session, candidate: input.candidate });
-    return { status: "submitted", ...dispatchPreparedChecks(prepared) };
+    return { status: "submitted", ...dispatchPreparedChecks(prepared, "desktop-check") };
   });
 }
 export async function coworkCheckObserve(workspace: string, input: CoworkBinding & { run_id: string }, operation: string) {

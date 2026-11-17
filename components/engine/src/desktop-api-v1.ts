@@ -17,7 +17,7 @@ import { schemaErrors } from "./schema-validation.ts";
 import { digest, object, text, fileDigest } from "./core.ts";
 import { inspectRuntimeGeneration } from "./runtime-inspection.ts";
 import { RuntimeGenerations } from "./runtime-generations.ts";
-import { activeDesktopRuntime, withDesktopRuntime, desktopRuntimeFromReader, desktopRuntimeCheckSandbox } from "./desktop-runtime.ts";
+import { activeDesktopRuntime, withDesktopRuntime, desktopRuntimeFromReader, desktopRuntimeCheckSandbox, desktopWorktreeIdentity } from "./desktop-runtime.ts";
 import { assertDesktopGitConfiguration, assertDesktopGitEnvironment, assertDesktopGitIdentity, desktopGitEnvironment, DESKTOP_GIT_EXECUTABLE, DESKTOP_GIT_HOOKS_REFUSED, DESKTOP_GIT_REFUSALS } from "./desktop-git-configuration.ts";
 import { DESKTOP_CHECK_POLICY_REQUIRED, requireDesktopCheckPolicy } from "./desktop-check-sandbox.ts";
 import { inspectDesktopHooks, installDesktopHooks, registeredDesktopCheckPolicy } from "./desktop-hooks.ts";
@@ -72,13 +72,12 @@ export function enrollDesktopProject(projectId: string, root: string): DesktopEn
   root = realpathSync(root);
   if (realpathSync(git(root, ["rev-parse", "--show-toplevel"])) !== root) throw new Error("desktop-project-root-required");
   const commonDirectory = realpathSync(git(root, ["rev-parse", "--path-format=absolute", "--git-common-dir"]));
-  const admin = realpathSync(git(root, ["rev-parse", "--absolute-git-dir"])), s = statSync(admin);
+  const { gitDirectory: admin, locator } = desktopWorktreeIdentity(root);
   const branch = spawnSync("/usr/bin/git", ["-C", root, "symbolic-ref", "--short", "--quiet", "HEAD"], {
     encoding: "utf8", timeout: 5000, env: { PATH: "/usr/bin:/bin", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" },
   });
   if (branch.error || ![0, 1].includes(branch.status ?? -1)) throw new Error("desktop-branch-unavailable");
-  const context: WorkContext = { worktree: root, branch: branch.status === 0 ? branch.stdout.trim() : null,
-    locator: `fs:${s.dev}:${s.ino}:${s.birthtimeMs}` };
+  const context: WorkContext = { worktree: root, branch: branch.status === 0 ? branch.stdout.trim() : null, locator };
   const storeDirectory = join(commonDirectory, "harness"), database = join(storeDirectory, "harness.db");
   verifyStorePath(storeDirectory, true);
   verifyStorePath(join(storeDirectory, "desktop-requests"), true);

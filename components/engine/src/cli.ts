@@ -169,12 +169,13 @@ export function prepareCommand(args: string[], root: string, builtinDirectory: s
   return { plan, progress, scope, subject, registry, narrative, workId, decisionOptions, deadlineMs, ...observation, jsonOutput: typeof jsonOutput === "string" ? jsonOutput : null, summary: values.summary === true, detach: values["detach"] === true };
 }
 
-export function dispatchPreparedChecks(prepared: ReturnType<typeof prepareCommand>) {
+export function dispatchPreparedChecks(prepared: ReturnType<typeof prepareCommand>, retention?: "desktop-check") {
   return dispatchChecks(prepared.registry, prepared.plan, {
       subject: prepared.subject, scope: prepared.scope, assets: new PackagedCheckerAssets(), packIds: new Set(Object.keys(prepared.registry)),
       stage: prepared.plan.stage ?? "", asOf: new Date().toISOString(), workId: prepared.workId, ...prepared.narrative,
     }, { deadlineMs: prepared.deadlineMs, ...(prepared.decisionOptions.context ? { decisionContext: prepared.decisionOptions.context } : {}),
       ...(prepared.decisionOptions.binding ? { taskBinding: prepared.decisionOptions.binding } : {}),
+      ...(retention ? { retention } : {}),
       ...checkObservationContext(prepared.trigger, prepared.expectedStatus) });
 }
 

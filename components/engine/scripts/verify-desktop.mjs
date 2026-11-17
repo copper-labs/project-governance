@@ -15,6 +15,9 @@ import { verifyDesktopHookRelocation } from './verify-desktop-relocation.mjs';
 // Installed boundary proof is explicit and consumes one already-built, bundled local archive.
 const archive = resolve(process.argv[2] ?? '');
 if (!process.argv[2] || !existsSync(archive)) throw new Error('Pass the built bundled archive');
+execFileSync(process.execPath, ['--test', 'components/engine/test/check-payload-policy-installed.test.ts'], {
+  env: { ...process.env, GOVERNANCE_TEST_DESKTOP_RETENTION_ARCHIVE: archive }, stdio: 'inherit', timeout: 100000,
+});
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'desktop-installed-')));
 const previousState = process.env.XDG_STATE_HOME;
 process.env.XDG_STATE_HOME = join(root, 'state');
@@ -397,7 +400,7 @@ try {
   while (registry.state().readers.length > 1 && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 100));
   assert.equal(registry.state().readers.length, 1, JSON.stringify(registry.state()));
   writeFileSync(join(root, 'RESULT.json'), JSON.stringify({ status: 'passed', generation: staged.directory,
-    cases: ['hook-rejection', 'selected-commit', 'unrelated-staging', 'no-project-runtime', 'verified-stdio', 'retained-reader-drain', 'authored-hook-preserved', 'hook-tampering-refused', 'active-generation-refused', 'linked-selected-commit', 'foreign-hook-refused', 'stdio-task-replay', 'desktop-hook-relocation',
+    cases: ['verification-retention', 'hook-rejection', 'selected-commit', 'unrelated-staging', 'no-project-runtime', 'verified-stdio', 'retained-reader-drain', 'authored-hook-preserved', 'hook-tampering-refused', 'active-generation-refused', 'linked-selected-commit', 'foreign-hook-refused', 'stdio-task-replay', 'desktop-hook-relocation',
       ...(splitCheck ? ['linked-standalone-and-hook-check-sandbox', 'stdio-check-sandbox', 'managed-git-config-and-path-refusal', 'required-linked-check-policy', 'worktree-integration-preview', 'worktree-integration-candidate'] : [])] }, null, 2));
   const packageRoot = join(staged.directory, 'node_modules/@organta/project-governance');
   const entry = join(packageRoot, JSON.parse(readFileSync(join(packageRoot, 'package.json'), 'utf8')).bin['project-governance-desktop']);

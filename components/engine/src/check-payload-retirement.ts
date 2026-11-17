@@ -3,9 +3,10 @@ import { closeSync, constants, fsyncSync, lstatSync, mkdirSync, openSync, readdi
 import { dirname, isAbsolute, join } from "node:path";
 import { digest, durableJson, object } from "./core.ts";
 import { CHECK_PAYLOAD_AVAILABILITY, readCheckRecord } from "./check-status.ts";
-import { bindCheckPayloadInventory, checkPayloadDirectory, checkPayloadId, claimCheckPayload,
+import { assertCheckPayloadIdle, bindCheckPayloadInventory, checkPayloadDirectory, checkPayloadId, checkRetentionRegistryIdentity, claimCheckPayload,
   matchesOriginalCheckPayloadFile, observedCheckPayloadProcesses, observeCheckPayloadFile, type CheckPayloadDirectory, type CheckPayloadFile } from "./check-payload.ts";
 import { RuntimeGenerations } from "./runtime-generations.ts";
+import { desktopWorktreeIdentity } from "./desktop-runtime.ts";
 
 interface RetirementRequest { root: string; workspace: string; runId: string; inventory: string; operationId: string }
 type Inventory = Extract<ReturnType<typeof bindCheckPayloadInventory>, { state: "bound" }>;
@@ -29,7 +30,16 @@ function verifyDetachedReaderReleased(inventory: Inventory) {
   if (reader.owner !== `check:${inventory.runId}` || typeof reader.token !== "string" || !checkPayloadId.test(reader.token) ||
       typeof registry !== "string" || !isAbsolute(registry) || !lstatSync(registry).isFile() || realpathSync(registry) !== registry)
     throw new Error("Detached check reservation binding differs");
-  if (RuntimeGenerations.observeReaders(registry).some(row => row.token === reader.token || row.owner === reader.owner))
+  const verifyRegistry = () => {
+    if (work.retention !== undefined && checkRetentionRegistryIdentity(registry) !== object(work.retention).registryIdentity)
+      throw new Error("Detached check registry identity changed");
+  };
+  if (work.retention !== undefined && (typeof work.root !== "string" || desktopWorktreeIdentity(work.root).locator !== object(work.retention).worktreeLocator))
+    throw new Error("Detached check worktree identity changed");
+  verifyRegistry();
+  const readers = RuntimeGenerations.observeReaders(registry);
+  verifyRegistry();
+  if (readers.some(row => row.token === reader.token || row.owner === reader.owner))
     throw new Error("Detached check still holds its runtime reservation");
 }
 
@@ -69,6 +79,66 @@ function discardEmptyQuarantine(path: string, expected: unknown) {
   } catch { /* Preserve anything in an unknown or nonempty directory after retirement. */ }
 }
 
+function retirementJournal(inventory: Inventory, options: RetirementRequest) {
+  const { operationId, runId } = options;
+  if (!checkPayloadId.test(operationId)) throw new Error("Invalid check payload retirement operation ID");
+  const { directory } = inventory;
+  const marker = join(directory, CHECK_PAYLOAD_AVAILABILITY), quarantine = join(directory, `.payload-retirement-${operationId}`);
+  const previous = readCheckRecord(marker, 4096);
+  const record = { kind: "project-governance-check-retirement", version: 1, run_id: runId, result_digest: inventory.resultDigest,
+    inventory_digest: inventory.identity, operation_id: operationId };
+  if (previous && (Object.entries(record).some(([field, value]) => previous[field] !== value) ||
+      (previous.state !== "retirement-pending" && previous.state !== "expired"))) throw new Error("Existing payload retirement binding differs");
+  return { marker, quarantine, previous, record };
+}
+
+function verifyFreshRetirement(inventory: Inventory, quarantine: string, observeProcesses: () => ReadonlySet<number>) {
+  if (!inventory.workspaceAvailable) throw new Error("Check payload workspace is unavailable");
+  const owner = object(inventory.intent.owner, "check runner owner");
+  if (typeof owner.fingerprint !== "string" || !owner.fingerprint || typeof owner.pid !== "number" || !Number.isSafeInteger(owner.pid) || owner.pid < 2)
+    throw new Error("Check runner ownership is unconfirmed");
+  if (observeProcesses().has(owner.pid)) throw new Error("Original check runner PID remains present");
+  verifyDetachedReaderReleased(inventory);
+  if (lstatSync(quarantine, { throwIfNoEntry: false })) throw new Error("Unexpected payload quarantine");
+  for (const file of inventory.files) {
+    const observed = observeCheckPayloadFile(join(inventory.directory, file.path), inventory.allocation);
+    if (!matchesOriginalCheckPayloadFile(observed, file))
+      throw new Error("Check payload changed after preview");
+  }
+}
+
+function verifyQuarantine(inventory: Inventory, quarantine: string, quarantineIdentity: unknown) {
+  const quarantineDirectory = checkPayloadDirectory(quarantine);
+  const quarantineDigest = digest(quarantineIdentity);
+  if (quarantineDirectory.device !== inventory.allocation.device || digest(quarantineDirectory) !== quarantineDigest)
+    throw new Error("Payload quarantine identity changed");
+  if (readdirSync(quarantine).some(name => !/^(0|[1-9][0-9]*)$/u.test(name) || Number(name) >= inventory.files.length))
+    throw new Error("Payload quarantine contains unrecognized files");
+  return quarantineDigest;
+}
+
+/** Read-only preflight. A blocked run must not fill the next batch indefinitely. */
+export function inspectCheckPayloadRetirement(options: RetirementRequest, processes: ReadonlySet<number>) {
+  const inventory = requireInventory(options);
+  assertCheckPayloadIdle(inventory.directory, processes);
+  const { quarantine, previous } = retirementJournal(inventory, options);
+  if (!previous) return verifyFreshRetirement(inventory, quarantine, () => processes);
+  if (previous.state === "expired") throw new Error("Check payload already retired");
+  if (previous.quarantine === undefined) {
+    if (lstatSync(quarantine, { throwIfNoEntry: false }) &&
+        (checkPayloadDirectory(quarantine).device !== inventory.allocation.device || readdirSync(quarantine).length))
+      throw new Error("Unbound payload quarantine");
+    // An unbound quarantine can only be empty. Still prove original parents and any remaining files.
+    for (const file of inventory.files) {
+      const source = observe(join(inventory.directory, file.path), inventory.allocation, file.parentIdentity);
+      if (source && !matchesOriginalCheckPayloadFile(source, file)) throw new Error("Check payload file identity changed");
+    }
+    return;
+  }
+  const identity = verifyQuarantine(inventory, quarantine, previous.quarantine);
+  for (const [index, file] of inventory.files.entries()) observeEntry(inventory, quarantine, identity, file, index);
+}
+
 /** Internal entry for an authorized exact preview. Replaying the same ID resumes a pending removal. */
 export function retireCheckPayload(options: RetirementRequest) {
   const { operationId, runId } = options;
@@ -77,31 +147,14 @@ export function retireCheckPayload(options: RetirementRequest) {
   using writer = claimCheckPayload(initial.directory, "writer");
   const inventory = requireInventory(options), { directory, allocation, files } = inventory;
   if (directory !== initial.directory || digest(inventory.intent) !== digest(initial.intent)) throw new Error("Check runner binding changed");
-  const marker = join(directory, CHECK_PAYLOAD_AVAILABILITY), quarantine = join(directory, `.payload-retirement-${operationId}`);
-  const previous = readCheckRecord(marker, 4096);
-  const record = { kind: "project-governance-check-retirement", version: 1, run_id: runId, result_digest: inventory.resultDigest,
-    inventory_digest: inventory.identity, operation_id: operationId };
-  if (previous && (Object.entries(record).some(([field, value]) => previous[field] !== value) ||
-      (previous.state !== "retirement-pending" && previous.state !== "expired"))) throw new Error("Existing payload retirement binding differs");
+  const { marker, quarantine, previous, record } = retirementJournal(inventory, options);
   if (previous?.state === "expired") {
     discardEmptyQuarantine(quarantine, previous.quarantine);
     return { state: "expired" as const, runId, operationId, replayed: true, removedBytes: 0 };
   }
 
   if (!previous) {
-    if (!inventory.workspaceAvailable) throw new Error("Check payload workspace is unavailable");
-    const owner = object(inventory.intent.owner, "check runner owner");
-    if (typeof owner.fingerprint !== "string" || !owner.fingerprint || typeof owner.pid !== "number" || !Number.isSafeInteger(owner.pid) || owner.pid < 2)
-      throw new Error("Check runner ownership is unconfirmed");
-    if (observedCheckPayloadProcesses(directory).has(owner.pid)) throw new Error("Original check runner PID remains present");
-    verifyDetachedReaderReleased(inventory);
-    if (lstatSync(quarantine, { throwIfNoEntry: false })) throw new Error("Unexpected payload quarantine");
-    // All files must match the authorized preview before publishing the removal intent.
-    for (const file of files) {
-      const observed = observeCheckPayloadFile(join(directory, file.path), allocation);
-      if (!matchesOriginalCheckPayloadFile(observed, file))
-        throw new Error("Check payload changed after preview");
-    }
+    verifyFreshRetirement(inventory, quarantine, () => observedCheckPayloadProcesses(directory));
     durableJson(marker, { ...record, state: "retirement-pending" });
   }
   let quarantineIdentity = previous?.quarantine;
@@ -112,11 +165,7 @@ export function retireCheckPayload(options: RetirementRequest) {
     durableJson(marker, { ...record, state: "retirement-pending", quarantine: observed });
     quarantineIdentity = observed;
   }
-  const quarantineDirectory = checkPayloadDirectory(quarantine);
-  const quarantineDigest = digest(quarantineIdentity);
-  if (quarantineDirectory.device !== allocation.device || digest(quarantineDirectory) !== quarantineDigest) throw new Error("Payload quarantine identity changed");
-  if (readdirSync(quarantine).some(name => !/^(0|[1-9][0-9]*)$/u.test(name) || Number(name) >= files.length))
-    throw new Error("Payload quarantine contains unrecognized files");
+  const quarantineDigest = verifyQuarantine(inventory, quarantine, quarantineIdentity);
 
   const parents = new Map<string, string>([[quarantine, quarantineDigest]]);
   for (const [index, file] of files.entries()) {

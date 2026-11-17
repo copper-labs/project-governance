@@ -17,8 +17,9 @@ import type { BuiltinCheckRequest } from "./builtin-checks.ts";
 import { retainRuntimeReader, releaseRuntimeReader, type RuntimeReader } from "./runtime-reader.ts";
 import type { DecisionTaskContext } from "./decision-task-context.ts";
 import type { TaskBindingReceipt } from "./decision-task-binding.ts";
-import { desktopRuntimeCheckSandbox, desktopRuntimeCheckTools } from "./desktop-runtime.ts";
+import { desktopRuntimeCheckSandbox, desktopRuntimeCheckTools, desktopWorktreeIdentity } from "./desktop-runtime.ts";
 import { desktopGitEnvironment } from "./desktop-git-configuration.ts";
+import { checkRetentionRegistryIdentity } from "./check-payload.ts";
 const WORKER = fileURLToPath(import.meta.url);
 interface CheckWork extends CheckObservationContext {
   version: 1; trigger?: "manual" | "hook" | "test"; id: string; root: string; runsRoot: string; assetsRoot: string; workerDigest: string;
@@ -29,6 +30,7 @@ interface CheckWork extends CheckObservationContext {
   checkTools?: Record<string, string>;
   decisionContext?: DecisionTaskContext;
   taskBinding?: TaskBindingReceipt;
+  retention?: { owner: "desktop-check"; registryIdentity: string | null; worktreeLocator: string | null };
 }
 function selectedCredentialEnvironment(packs: Packs, plan: ValidationPlan): Record<string, string> {
   const names = new Set<string>();
@@ -45,15 +47,23 @@ function selectedCredentialEnvironment(packs: Packs, plan: ValidationPlan): Reco
   return environment;
 }
 /** Reserve a single detached owner before launching. Reconnection only observes the returned run ID. */
-export function dispatchChecks(packs: Packs, plan: ValidationPlan, request: Omit<BuiltinCheckRequest, "id" | "assets"> & { assets: PackagedCheckerAssets }, options: { root?: string; deadlineMs?: number; decisionContext?: DecisionTaskContext; taskBinding?: TaskBindingReceipt } & CheckObservationContext = {}) {
+export function dispatchChecks(packs: Packs, plan: ValidationPlan, request: Omit<BuiltinCheckRequest, "id" | "assets"> & { assets: PackagedCheckerAssets }, options: { root?: string; deadlineMs?: number; decisionContext?: DecisionTaskContext; taskBinding?: TaskBindingReceipt; retention?: "desktop-check" } & CheckObservationContext = {}) {
   const observation = checkObservationContext(options.trigger, options.expectedStatus);
   const checkSandbox = desktopRuntimeCheckSandbox();
   const environment = { ...commandEnvironment({}), ...selectedCredentialEnvironment(packs, plan) };
   const root = options.root ?? checkRunRoot(); mkdirSync(root, { recursive: true, mode: 0o700 });
   const runsRoot = realpathSync(root), id = randomUUID(), directory = join(runsRoot, id); mkdirSync(directory, { mode: 0o700 });
   const generation = retainRuntimeReader(`check:${id}`, { workspace: request.subject.root, stage: request.stage });
+  let retention: CheckWork["retention"];
+  if (generation?.kind === "desktop" && options.retention) {
+    try {
+      retention = { owner: options.retention, registryIdentity: checkRetentionRegistryIdentity(generation.registry),
+        worktreeLocator: desktopWorktreeIdentity(request.subject.root).locator };
+    } catch { retention = { owner: options.retention, registryIdentity: null, worktreeLocator: null }; }
+  }
   const work: CheckWork = { version: 1, ...observation, id, root: request.subject.root, runsRoot, assetsRoot: request.assets.root, workerDigest: fileDigest(WORKER),
     generation: generation && { ...generation, registry: realpathSync(generation.registry) },
+    ...(retention ? { retention } : {}),
     ...(checkSandbox === undefined ? {} : { checkSandbox, checkTools: desktopRuntimeCheckTools() }),
     ...(options.decisionContext ? { decisionContext: options.decisionContext } : {}),
     ...(options.taskBinding ? { taskBinding: options.taskBinding } : {}),

@@ -46,6 +46,14 @@ export function checkPayloadDirectory(directory: string): CheckPayloadDirectory 
   return { device: String(info.dev), inode: String(info.ino), birth: String(info.birthtimeNs) };
 }
 
+/** Registry pages can change as readers come and go. Bind its durable file identity only. */
+export function checkRetentionRegistryIdentity(path: string) {
+  const info = lstatSync(path, { bigint: true });
+  if (!info.isFile() || info.nlink !== 1n || info.uid !== BigInt(process.getuid?.() ?? -1) || realpathSync(path) !== path)
+    throw new Error("Check retirement registry identity is unavailable");
+  return digest({ device: String(info.dev), inode: String(info.ino), birth: String(info.birthtimeNs) });
+}
+
 /** Publish before checking for contenders. At least one side of any reader/writer race sees the other. */
 export function claimCheckPayload(directory: string, access: keyof typeof prefixes): Disposable | undefined {
   const manifest = lstatSync(join(directory, CHECK_PAYLOAD_MANIFEST), { throwIfNoEntry: false });
@@ -96,6 +104,22 @@ export function observedCheckPayloadProcesses(directory: string) {
     } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
   }
   return processes;
+}
+
+/** A preview leaves claims in place. The writer can clear an exact empty local claim later. */
+export function assertCheckPayloadIdle(directory: string, processes: ReadonlySet<number>) {
+  const machine = requireMachineIdentity().split(":").at(-1)!;
+  for (const name of readdirSync(directory)) {
+    if (!conflicts.writer.some(prefix => name.startsWith(prefix))) continue;
+    const parsed = claimIdentity.exec(name), pid = Number(parsed?.[2]);
+    if (parsed?.[1] !== machine || !Number.isSafeInteger(pid) || pid < 2 || processes.has(pid))
+      throw new CheckPayloadBusy("Original check payload is in use");
+    const path = join(directory, name);
+    try {
+      checkPayloadDirectory(path);
+      if (readdirSync(path).length) throw new CheckPayloadBusy("Original check payload is in use");
+    } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+  }
 }
 
 export function observeCheckPayloadFile(absolute: string, allocation: CheckPayloadDirectory) {

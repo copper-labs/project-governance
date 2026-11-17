@@ -1,7 +1,8 @@
 /** Desktop invocation binds the existing immutable-generation registry without a project launcher.
  * Detached children retain that same owner; legacy CLI/provider selection keeps its original path. */
 import { AsyncLocalStorage } from "node:async_hooks";
-import { realpathSync } from "node:fs";
+import { realpathSync, statSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { join, relative, isAbsolute } from "node:path";
 import { fileURLToPath } from "node:url";
 import { RuntimeGenerations } from "./runtime-generations.ts";
@@ -17,6 +18,16 @@ export interface DesktopRuntime {
   registry: string;
   revision: number;
   directory: string;
+}
+
+/** Enrollment and retention must resolve the same Git directory without inherited overrides. */
+export function desktopWorktreeIdentity(workspace: string) {
+  const gitDirectory = realpathSync(execFileSync("/usr/bin/git", ["-C", workspace, "rev-parse", "--absolute-git-dir"], {
+    encoding: "utf8", timeout: 5000, stdio: ["ignore", "pipe", "pipe"],
+    env: { PATH: "/usr/bin:/bin", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" },
+  }).trim());
+  const info = statSync(gitDirectory);
+  return { gitDirectory, locator: `fs:${info.dev}:${info.ino}:${info.birthtimeMs}` };
 }
 
 /** Verify a serialized child obligation before running any project command from its package. */
