@@ -16,8 +16,19 @@ type IntegrationDisposition = { disposition: "already-integrated" | "fast-forwar
 
 const oid = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u;
 const environment = { ...desktopGitEnvironment({}), GIT_OPTIONAL_LOCKS: "0" };
+type IntegrationSide = "target" | "source" | "candidate";
 
-export function cleanIntegrationTip(tip: DesktopIntegrationTip, side: "target" | "source" | "candidate") {
+/** Can be reused while the integration owns HEAD.lock. This query never refreshes the index. */
+export function assertCleanIntegrationFiles(git: (...args: string[]) => Buffer, side: IntegrationSide) {
+  const tracked = git("ls-files", "-v", "-z").toString("utf8").split("\0");
+  const index = git("ls-files", "--stage", "-z").toString("utf8").split("\0");
+  if (index.some(entry => entry.startsWith("160000 "))) throw new Error("desktop-integration-submodules-unavailable");
+  if (tracked.some(entry => /^[Sa-z] /u.test(entry)) ||
+      git("status", "--porcelain=v1", "--untracked-files=all", "--ignore-submodules=all").length)
+    throw new Error(`desktop-integration-${side}-dirty`);
+}
+
+export function cleanIntegrationTip(tip: DesktopIntegrationTip, side: IntegrationSide) {
   assertDesktopGitConfiguration(tip.root);
   const git = gitOperationAdmission(tip.root, environment, DESKTOP_GIT_EXECUTABLE);
   if (git.root !== tip.root || git.branch !== tip.ref || git.head !== tip.commit)
@@ -27,13 +38,7 @@ export function cleanIntegrationTip(tip: DesktopIntegrationTip, side: "target" |
   if (owners.length !== 1 || !owners[0]?.startsWith(`worktree ${tip.root}\0`) ||
       owners[0].split("\0").some(field => /^(?:locked|prunable)(?: |$)/u.test(field)))
     throw new Error(`desktop-integration-${side}-unavailable`);
-  // An ignored build output is fine. Hidden tracked changes and incomplete indexes are not.
-  const tracked = git.git("ls-files", "-v", "-z").toString("utf8").split("\0");
-  const index = git.git("ls-files", "--stage", "-z").toString("utf8").split("\0");
-  if (index.some(entry => entry.startsWith("160000 "))) throw new Error("desktop-integration-submodules-unavailable");
-  if (tracked.some(entry => /^[Sa-z] /u.test(entry)) ||
-      git.git("status", "--porcelain=v1", "--untracked-files=all", "--ignore-submodules=all").length)
-    throw new Error(`desktop-integration-${side}-dirty`);
+  assertCleanIntegrationFiles(git.git, side);
   return git;
 }
 

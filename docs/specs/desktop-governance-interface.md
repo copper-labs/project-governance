@@ -206,6 +206,20 @@ readers, verified stdio startup and durable task response replay. The consuming 
 private client separately proves check and native commit through its actual macOS write envelope,
 including denial of attempted app-state writes by project code.
 
+### Apply a checked worktree integration
+
+The trusted host confirms the source and destination tips, checks their combined tree in an isolated
+candidate worktree, and persists both checkout writer reservations before dispatching the update.
+Git checks the destination and source refs under a native ref transaction. The runtime checks for
+changes to the index and local files before writing the checked tree. Results bind to the original
+command and candidate receipts. A refused request ends that candidate's apply attempt.
+
+Keep the reservations while the effect or process cleanup remains unknown. Read-only observation
+can use a relocated runtime. Recovery uses the recorded checkout identity, mutation intent, current
+tip and retained native reflog. Observe promptly after restart because Git can expire reflog entries.
+The host reservations cover managed writers. Editors and build tools outside the host can still race
+the update.
+
 ## Read-only macOS process observation
 
 macOS refuses the setuid `/bin/ps` executable inside the local execution envelope. The package

@@ -1,11 +1,13 @@
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { desktopGitEnvironment } from "../src/desktop-git-configuration.ts";
 import { planDesktopIntegration } from "../src/desktop-integration.ts";
+import { applyDesktopIntegration } from "../src/desktop-integration-apply.ts";
 
 function fixture(t: TestContext) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "desktop-integration-")));
@@ -90,4 +92,72 @@ test("refuses a foreign repository and a locked or duplicate worktree", t => {
   f.git(f.target, "worktree", "unlock", f.source);
   f.git(f.target, "worktree", "add", "--force", join(f.target, "..", "duplicate"), "task");
   assert.throws(() => planDesktopIntegration(f.base, source), /desktop-integration-source-unavailable/u);
+});
+
+test("applies the exact checked tree while Git locks HEAD and the source ref", async t => {
+  const f = fixture(t), bytes = Buffer.from([0, 255, 31, 88, 0]);
+  writeFileSync(join(f.source, "binary"), bytes);
+  f.git(f.source, "add", "binary");
+  f.git(f.source, "mv", "shared.txt", "renamed.txt");
+  f.git(f.source, "commit", "-qm", "Move a file and add binary data");
+  const source = f.tip(f.source), operation = randomUUID(), tree = f.git(f.source, "rev-parse", "HEAD^{tree}");
+  const applied = await applyDesktopIntegration({ operation, source, target: f.base, commit: source.commit, tree }, () => {
+    assert.throws(() => f.git(f.target, "symbolic-ref", "HEAD", "refs/heads/task"), /cannot lock ref/u);
+    assert.throws(() => f.git(f.source, "update-ref", source.ref, f.base.commit, source.commit), /cannot lock ref/u);
+  });
+  assert.deepEqual(applied, { commit: source.commit, tree });
+  assert.deepEqual(f.tip(f.target), { ...f.base, commit: source.commit });
+  assert.deepEqual(f.tip(f.source), source);
+  assert.equal(f.git(f.target, "status", "--short"), "");
+  assert.equal(existsSync(join(f.target, "shared.txt")), false);
+  assert.equal(readFileSync(join(f.target, "renamed.txt"), "utf8"), "base\n");
+  assert.deepEqual(readFileSync(join(f.target, "binary")), bytes);
+  assert.match(f.git(f.target, "reflog", "-1", "--format=%gs"), new RegExp(operation, "u"));
+});
+
+test("an ignored destination collision preserves the file, original tip, and Git lock availability", async t => {
+  const f = fixture(t), path = join(f.target, "scratch"), operation = randomUUID();
+  writeFileSync(join(f.source, "scratch"), "candidate bytes\n");
+  f.git(f.source, "add", "-f", "scratch");
+  f.git(f.source, "commit", "-qm", "Track the scratch path");
+  const source = f.tip(f.source), tree = f.git(f.source, "rev-parse", "HEAD^{tree}");
+  writeFileSync(path, "unique ignored data\n");
+  const update = { operation, source, target: f.base, commit: source.commit, tree };
+  await assert.rejects(applyDesktopIntegration(update, () => assert.fail("No mutation allowed")), /local-file-collision/u);
+  assert.equal(readFileSync(path, "utf8"), "unique ignored data\n");
+  assert.deepEqual(f.tip(f.target), f.base);
+  assert.equal(f.git(f.target, "status", "--short"), "");
+  assert.equal(existsSync(join(f.target, ".git", "HEAD.lock")), false);
+  rmSync(path);
+  assert.deepEqual(await applyDesktopIntegration(update, () => {}), { commit: source.commit, tree });
+});
+
+test("a file replacing a tracked directory cannot disturb its ignored contents or tracked children", async t => {
+  const f = fixture(t);
+  mkdirSync(join(f.target, "output"));
+  f.commit(f.target, "output/tracked", "original\n");
+  const target = f.commit(f.target, ".gitignore", "*.o\n");
+  f.git(f.source, "merge", "--ff-only", target.commit);
+  f.git(f.source, "rm", "output/tracked");
+  const source = f.commit(f.source, "output", "replacement\n");
+  const update = { operation: randomUUID(), source, target, commit: source.commit, tree: f.git(f.source, "rev-parse", "HEAD^{tree}") };
+  writeFileSync(join(f.target, "output", "keep.o"), "unique ignored data\n");
+  await assert.rejects(applyDesktopIntegration(update, () => assert.fail("No mutation allowed")), /local-file-collision/u);
+  assert.deepEqual(f.tip(f.target), target);
+  assert.equal(f.git(f.target, "status", "--short"), "");
+  assert.equal(readFileSync(join(f.target, "output", "keep.o"), "utf8"), "unique ignored data\n");
+  assert.equal(readFileSync(join(f.target, "output", "tracked"), "utf8"), "original\n");
+});
+
+test("refuses moved tips and dirty target changes before entering the write phase", async t => {
+  const f = fixture(t), source = f.commit(f.source, "task.txt", "task\n");
+  const update = { operation: randomUUID(), source, target: f.base, commit: source.commit, tree: f.git(f.source, "rev-parse", "HEAD^{tree}") };
+  const refused = () => assert.fail("Refused integration must never reach the write phase");
+  writeFileSync(join(f.target, "shared.txt"), "unfinished target edit\n");
+  await assert.rejects(applyDesktopIntegration(update, refused), /target-dirty/u);
+  assert.equal(readFileSync(join(f.target, "shared.txt"), "utf8"), "unfinished target edit\n");
+  f.git(f.target, "restore", "--", "shared.txt");
+  const advanced = f.commit(f.target, "later.txt", "later\n");
+  await assert.rejects(applyDesktopIntegration(update, refused), /target-changed/u);
+  assert.deepEqual(f.tip(f.target), advanced);
 });

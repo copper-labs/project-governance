@@ -6,8 +6,9 @@ import { basename, isAbsolute, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { commandEnvironment, submitCommand, type CommandRequest } from "./process-owner.ts";
+import { hasConfirmedCommandCleanup } from "./command-owner-recovery.ts";
 import { observeCoworkCommit, coworkLogTail } from "./cowork-commit-observation.ts";
-import { canonical, digest } from "./core.ts";
+import { canonical, digest, durableJson } from "./core.ts";
 import { narrativeFile } from "./narrative-inputs.ts";
 import { createDesktopWorktree, enrollDesktopProject, initializeDesktopRuntime, prepareDesktopProject, previewDesktopIntegration } from "./desktop-api-v1.ts";
 import { desktopRuntimeFromReader, withDesktopRuntime } from "./desktop-runtime.ts";
@@ -15,6 +16,7 @@ import { RuntimeGenerations } from "./runtime-generations.ts";
 import { DESKTOP_GIT_EXECUTABLE, assertDesktopGitConfiguration, assertDesktopGitIdentity, desktopGitEnvironment } from "./desktop-git-configuration.ts";
 import { desktopCheckHookEnvironment, desktopCheckTools, requireDesktopCheckPolicy, validateDesktopCheckSandbox } from "./desktop-check-sandbox.ts";
 import { cleanIntegrationTip, type DesktopIntegrationTip } from "./desktop-integration.ts";
+import { applyDesktopIntegration, assertNoLocalCollision, hasIntegrationReflogEntry, verifyDesktopIntegrationApplied } from "./desktop-integration-apply.ts";
 
 export interface DesktopIntegrationCandidateRequest {
   operation: string;
@@ -29,8 +31,11 @@ export interface DesktopIntegrationCandidateRequest {
 
 type CandidateDispatch = DesktopIntegrationCandidateRequest & { projectId: string; registry: string; generation: string };
 type Candidate = { commit: string; tree: string; checkoutIdentity: string; worktreeId: string };
+type ApplyIntent = { operation: string; candidateRequest: string; commit: string; tree: string; targetIdentity: string; targetWorktreeId: string };
+export interface DesktopIntegrationReference { projectId: string; allocation: string; requestDigest: string }
+type IntegrationDisposition = "--candidate" | "--apply";
 const entry = fileURLToPath(import.meta.url);
-const argv = [realpathSync(process.execPath), entry, "--candidate"];
+const argv = (mode: IntegrationDisposition) => [realpathSync(process.execPath), entry, mode];
 const git = promisify(execFile);
 const commitOID = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u;
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/u;
@@ -146,18 +151,44 @@ async function buildCandidate(input: CandidateDispatch): Promise<Candidate> {
   return candidate;
 }
 
-function readDispatch(directory: string) {
+function readCommand(directory: string, mode: IntegrationDisposition) {
   if (realpathSync(directory) !== directory || !lstatSync(directory).isDirectory())
     throw new Error("desktop-integration-allocation-invalid");
   const path = join(directory, "request.json");
   if (!lstatSync(path, { throwIfNoEntry: false })) throw new Error("desktop-integration-submission-unresolved");
   const request = JSON.parse(narrativeFile(directory, path)) as CommandRequest;
-  if (!request.stdin) throw new Error("desktop-integration-request-mismatch");
-  const input = JSON.parse(request.stdin) as CandidateDispatch;
-  if (digest(request.operation.argv) !== digest(argv)) throw new Error("desktop-integration-runtime-changed");
+  const recorded = request.operation?.argv;
+  // Observation and replay read the recorded command. New submissions use the selected runtime's argv.
+  if (request.version !== 1 || typeof request.stdin !== "string" || !request.stdin || !Array.isArray(recorded) ||
+      recorded.length !== 3 || recorded[2] !== mode || !recorded.slice(0, 2).every(value => typeof value === "string" && isAbsolute(value) && !value.includes("\0")) ||
+      !/^desktop-integration-candidate\.[jt]s$/u.test(basename(recorded[1] ?? "")))
+    throw new Error("desktop-integration-request-mismatch");
+  return { request, requestDigest: digest(request) };
+}
+
+function readDispatch(directory: string) {
+  const { request, requestDigest } = readCommand(directory, "--candidate");
+  const input = JSON.parse(request.stdin!) as CandidateDispatch;
   if (request.id !== input.operation || request.operation.cwd !== input.target.root)
     throw new Error("desktop-integration-request-mismatch");
-  return { input, requestDigest: digest(request) };
+  return { input, requestDigest };
+}
+
+function submitIntegration(input: CandidateDispatch, directory: string, mode: IntegrationDisposition, payload: unknown, deadlineMs: number) {
+  const owner = new RuntimeGenerations(input.registry);
+  try {
+    const reader = { kind: "desktop" as const, registry: input.registry, ...owner.acquire(`desktop-integration:${input.projectId}`) };
+    try {
+      if (reader.directory !== input.generation) throw new Error("desktop-integration-runtime-changed");
+      const runtime = desktopRuntimeFromReader(input.target.root, reader);
+      const { requestDigest } = withDesktopRuntime(input.target.root, reader, () => submitCommand(directory, {
+        id: input.operation, operation: { argv: argv(mode), cwd: input.target.root,
+          env: commandEnvironment({ XDG_STATE_HOME: input.evidenceRoot }), expectedExitCodes: [0], effect: "local" },
+        deadlineMs, outputLimit: 1024 * 1024, stdin: canonical(payload), runtime,
+      }));
+      return { requestDigest };
+    } finally { owner.release(reader.token, reader.owner); }
+  } finally { owner.close(); }
 }
 
 /** Only the trusted host can request this write to its private allocation. No model tool exposes it. */
@@ -173,42 +204,132 @@ export function startDesktopIntegrationCandidate(generation: string, registry: s
   const { commonDirectory } = enrollDesktopProject(projectId, request.target.root);
   if (contains(commonDirectory, request.allocation) || contains(commonDirectory, request.evidenceRoot))
     throw new Error("desktop-integration-allocation-invalid");
-  const owner = new RuntimeGenerations(selected.registry);
-  try {
-    const reader = { kind: "desktop" as const, registry: selected.registry, ...owner.acquire(`desktop-integration:${projectId}`) };
-    try {
-      const runtime = desktopRuntimeFromReader(request.target.root, reader);
-      const submitted = withDesktopRuntime(request.target.root, reader, () => submitCommand(directory, {
-        id: request.operation, operation: { argv, cwd: request.target.root,
-          env: commandEnvironment({ XDG_STATE_HOME: request.evidenceRoot }), expectedExitCodes: [0], effect: "local" },
-        deadlineMs: 660_000, outputLimit: 1024 * 1024, stdin: canonical(input), runtime,
-      }));
-      return { requestDigest: submitted.requestDigest };
-    } finally { owner.release(reader.token, reader.owner); }
-  } finally { owner.close(); }
+  return submitIntegration(input, directory, "--candidate", input, 660_000);
 }
 
-/** A candidate qualifies only with its original successful command receipt and current Git readback. */
-export async function observeDesktopIntegrationCandidate(projectId: string, allocation: string, requestDigest: string) {
+function candidateInput({ projectId, allocation, requestDigest }: DesktopIntegrationReference) {
   const directory = join(allocation, "command");
   const previous = readDispatch(directory), { input } = previous;
   if (previous.requestDigest !== requestDigest || input.projectId !== projectId || input.allocation !== allocation)
     throw new Error("desktop-integration-request-mismatch");
   assertAllocation(input);
+  return { directory, input };
+}
+
+function observedCandidate(input: CandidateDispatch, directory: string, requestDigest: string) {
   const observed = observeCoworkCommit(directory, requestDigest);
   if (!observed.receipt || observed.receipt.cleanup !== "confirmed")
     return { state: observed.state === "pending" ? "pending" as const : "unknown" as const };
   if (observed.receipt.state !== "succeeded")
     return { state: "failed" as const, output: coworkLogTail(join(directory, "stderr.log")), reason: observed.receipt.reason };
-  const candidate = JSON.parse(narrativeFile(directory, "stdout.log")) as Candidate;
+  const candidate = readCandidateResult(input, directory);
   verifyCandidate(input, candidate);
-  return { state: "verified" as const, commit: candidate.commit, tree: candidate.tree };
+  return { state: "verified" as const, candidate };
 }
 
-async function runCandidate() {
+function readCandidateResult(input: CandidateDispatch, directory: string) {
+  const candidate = JSON.parse(narrativeFile(directory, "stdout.log", 16_384)) as Candidate;
+  if (!commitOID.test(candidate.commit) || candidate.tree !== input.tree ||
+      (input.disposition === "fast-forward" && candidate.commit !== input.source.commit))
+    throw new Error("desktop-integration-result-mismatch");
+  return candidate;
+}
+
+/** A candidate qualifies only with its original successful command receipt and current Git readback. */
+export async function observeDesktopIntegrationCandidate(projectId: string, allocation: string, requestDigest: string) {
+  const { input, directory } = candidateInput({ projectId, allocation, requestDigest });
+  const result = observedCandidate(input, directory, requestDigest);
+  return result.state === "verified" ? { state: result.state, commit: result.candidate.commit, tree: result.candidate.tree } : result;
+}
+
+function readApplyRequest(reference: DesktopIntegrationReference, input: CandidateDispatch) {
+  const bound = { projectId: reference.projectId, allocation: reference.allocation, requestDigest: reference.requestDigest };
+  const directory = join(reference.allocation, "apply"), { request, requestDigest } = readCommand(directory, "--apply");
+  if (request.id !== input.operation || request.operation.cwd !== input.target.root || request.stdin !== canonical(bound))
+    throw new Error("desktop-integration-request-mismatch");
+  return { directory, requestDigest };
+}
+
+/** The host persists both writer fences before handoff and retains them through restart until a known result. */
+export function startDesktopIntegrationApply(reference: DesktopIntegrationReference) {
+  const { input, directory } = candidateInput(reference), applyDirectory = join(reference.allocation, "apply");
+  if (lstatSync(applyDirectory, { throwIfNoEntry: false })) {
+    const { requestDigest } = readApplyRequest(reference, input);
+    return { requestDigest };
+  }
+  if (observedCandidate(input, directory, reference.requestDigest).state !== "verified")
+    throw new Error("desktop-integration-candidate-unverified");
+  const { projectId, allocation, requestDigest } = reference;
+  return submitIntegration(input, applyDirectory, "--apply", { projectId, allocation, requestDigest }, 180_000);
+}
+
+/** Read the known effect. A partially updated index or missing owner outcome stays unresolved. */
+export async function observeDesktopIntegrationApply(reference: DesktopIntegrationReference, applyDigest: string) {
+  const { input, directory: candidateDirectory } = candidateInput(reference);
+  const { directory, requestDigest } = readApplyRequest(reference, input);
+  if (requestDigest !== applyDigest) throw new Error("desktop-integration-request-mismatch");
+  const observed = observeCoworkCommit(directory, requestDigest);
+  if (!observed.receipt || !hasConfirmedCommandCleanup(directory, observed.receipt))
+    return { state: observed.state === "pending" ? "pending" as const : "unknown" as const };
+  const expected = readCandidateResult(input, candidateDirectory);
+  if (observed.receipt.state === "succeeded") {
+    // The worker read the final branch and tree before publishing this outcome. Keep it as history.
+    const { commit, tree } = JSON.parse(narrativeFile(directory, "stdout.log")) as { commit: string; tree: string };
+    if (commit !== expected.commit || tree !== expected.tree)
+      throw new Error("desktop-integration-result-mismatch");
+    return { state: "applied" as const, commit, tree };
+  }
+  if (lstatSync(join(directory, "mutation.json"), { throwIfNoEntry: false })) {
+    const effect = recoverMutation(input, reference, directory, expected);
+    if (effect === "applied")
+      return { state: "applied" as const, commit: expected.commit, tree: expected.tree };
+    if (effect === "unknown") return { state: "unknown" as const };
+  }
+  return { state: "refused" as const, output: coworkLogTail(join(directory, "stderr.log")) };
+}
+
+function recoverMutation(input: CandidateDispatch, reference: DesktopIntegrationReference, directory: string, expected: Candidate) {
+  const { target, source, operation } = input, { commit, tree } = expected;
   try {
-    const input = JSON.parse(readFileSync(0, "utf8")) as CandidateDispatch;
-    console.log(JSON.stringify(await buildCandidate(input)));
+    const intent = JSON.parse(narrativeFile(directory, "mutation.json", 16_384)) as ApplyIntent;
+    if (intent.operation !== operation || intent.candidateRequest !== reference.requestDigest || intent.commit !== commit || intent.tree !== tree)
+      return "unknown";
+    assertCandidateCheckout(input.projectId, target.root, { checkoutIdentity: intent.targetIdentity, worktreeId: intent.targetWorktreeId });
+  } catch { return "unknown"; }
+  try { verifyDesktopIntegrationApplied({ operation, source, target, commit, tree }); return "applied"; }
+  catch { /* Inspect the original checkout before declaring that no change landed. */ }
+  try {
+    cleanIntegrationTip(target, "target");
+    if (hasIntegrationReflogEntry({ target, operation })) return "unknown";
+    assertNoLocalCollision({ target, commit });
+    return "refused";
+  }
+  catch { return "unknown"; }
+}
+
+async function applyCandidate(reference: DesktopIntegrationReference) {
+  const { input, directory } = candidateInput(reference);
+  const verified = observedCandidate(input, directory, reference.requestDigest);
+  if (verified.state !== "verified") throw new Error("desktop-integration-candidate-unverified");
+  const { generation, registry, projectId, target, source, policy, disposition, operation, tree } = input;
+  const comparison = previewDesktopIntegration(generation, registry, projectId, target, source, policy.digest);
+  if (comparison.disposition !== disposition || comparison.tree !== tree) throw new Error("desktop-integration-plan-changed");
+  const checkout = enrollDesktopProject(projectId, join(input.allocation, "checkout"));
+  const destination = enrollDesktopProject(projectId, target.root), commit = verified.candidate.commit;
+  if (destination.commonFilesystemIdentity !== checkout.commonFilesystemIdentity)
+    throw new Error("desktop-integration-repository-mismatch");
+  return applyDesktopIntegration({ operation, target, source, commit, tree }, () => {
+    assertCandidateCheckout(projectId, target.root, { checkoutIdentity: destination.filesystemIdentity, worktreeId: destination.worktreeId });
+    const intent: ApplyIntent = { operation, candidateRequest: reference.requestDigest, commit, tree,
+      targetIdentity: destination.filesystemIdentity, targetWorktreeId: destination.worktreeId };
+    durableJson(join(input.allocation, "apply", "mutation.json"), intent);
+  });
+}
+
+async function runIntegration(mode: IntegrationDisposition) {
+  try {
+    const input = JSON.parse(readFileSync(0, "utf8"));
+    console.log(JSON.stringify(mode === "--candidate" ? await buildCandidate(input) : await applyCandidate(input)));
   } catch (error) {
     const failure = error as Error & { stdout?: string; stderr?: string };
     process.stderr.write((failure.stdout ?? "") + (failure.stderr ?? "") + (failure.message ?? "Unknown candidate failure") + "\n");
@@ -216,4 +337,5 @@ async function runCandidate() {
   }
 }
 
-if (process.argv[2] === "--candidate" && process.argv[1] && realpathSync(process.argv[1]) === entry) void runCandidate();
+const mode = process.argv[2];
+if ((mode === "--candidate" || mode === "--apply") && process.argv[1] && realpathSync(process.argv[1]) === entry) void runIntegration(mode);
