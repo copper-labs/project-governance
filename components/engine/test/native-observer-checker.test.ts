@@ -1,11 +1,13 @@
 /** Native source validation must compile captured bytes and detect a real compiler failure. */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, renameSync, symlinkSync, writeFileSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createHash } from "node:crypto";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { observeFilesystemObject } from "../src/filesystem-object.ts";
 
 test("native observer pack accepts valid captured code, rejects a compiler fault and rejects drift", { skip: process.platform !== "darwin" }, t => {
   const directory = mkdtempSync(join(tmpdir(), "native-check-fixture-"));
@@ -30,4 +32,28 @@ test("native observer pack accepts valid captured code, rejects a compiler fault
   assert.equal(faulty.code, 1); assert.equal(faulty.result.findings[0].rule_id, "native.observer-compile");
   assert.equal(run(good).result.status, "passed");
   assert.equal(run(good, true).result.status, "failed");
+});
+
+test("native volume observation preserves an object's identity through a rename and binds replacements separately", {
+  skip: process.platform !== "darwin",
+}, t => {
+  const directory = realpathSync(mkdtempSync(join(tmpdir(), "native-volume-fixture-")));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const observer = join(directory, "observer");
+  execFileSync("/usr/bin/xcrun", ["clang", "-O2", "-Wall", "-Wextra", "-Werror",
+    fileURLToPath(new URL("../native/process-observer.c", import.meta.url)), "-o", observer], { timeout: 30_000 });
+  const path = join(directory, "checkout"), moved = join(directory, "previous-checkout");
+  mkdirSync(path);
+  const original = observeFilesystemObject(path, observer);
+  assert.ok(original);
+  assert.match(original.volume, /^[a-f0-9-]{36}$/u);
+  renameSync(path, moved);
+  assert.deepEqual(observeFilesystemObject(moved, observer), original);
+  symlinkSync(moved, path);
+  assert.throws(() => observeFilesystemObject(path, observer), /not canonical/u);
+  rmSync(path);
+  mkdirSync(path);
+  const replacement = observeFilesystemObject(path, observer);
+  assert.equal(replacement?.volume, original.volume);
+  assert.notDeepEqual(replacement, original);
 });

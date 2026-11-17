@@ -145,8 +145,10 @@ plan without a closeout can end the requirement by explicitly invalidating or re
 verification.
 
 The updater records the changed holds under the plan's Git worktree identity before acquiring new
-holds. It keeps holds required by the next plan through publication. After confirming that the plan
-is durable, it releases only journaled holds the published plan no longer requires. Unrelated
+holds. When macOS supplies a volume UUID, the journal also records it with the Git directory's
+inode and creation time. The updater checks that observation again before resuming the journal.
+It keeps holds required by the next plan through publication. After confirming that the plan is
+durable, it releases only journaled holds the published plan no longer requires. Unrelated
 prose edits leave the verification references usable. A replacement checkout uses a separate
 journal and preserves earlier checkout holds. A blocked release reports the hold and original
 result identities in `pending_hold_releases` and carries the hold into later updates. Retrying the

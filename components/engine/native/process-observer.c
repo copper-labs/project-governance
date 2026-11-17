@@ -1,14 +1,18 @@
-/* Read-only process observation for macOS execution envelopes that refuse setuid /bin/ps.
- * Output preserves the existing process owner's start-time and process-table formats. */
+/* Read-only process and volume observation for the packaged macOS runtime.
+ * Process output preserves the existing ps-compatible start-time and process-table formats. */
 #include <sys/types.h>
 #include <sys/sysctl.h>
 #include <sys/proc.h>
+#include <sys/attr.h>
+#include <sys/stat.h>
 #include <errno.h>
 #include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
+#include <uuid/uuid.h>
 
 static char state(int value) {
     switch (value) {
@@ -21,7 +25,22 @@ static char state(int value) {
     }
 }
 
+/* Use an inherited open object so a path replacement cannot substitute the observed volume. */
+static int volume_identity(void) {
+    struct stat status;
+    struct attrlist request = { .bitmapcount = ATTR_BIT_MAP_COUNT, .volattr = ATTR_VOL_INFO | ATTR_VOL_UUID };
+    struct { uint32_t length; uuid_t volume; } reply = {0};
+    if (fstat(3, &status) || (!S_ISREG(status.st_mode) && !S_ISDIR(status.st_mode)) ||
+        fgetattrlist(3, &request, &reply, sizeof(reply), 0) || reply.length != sizeof(reply) ||
+        uuid_is_null(reply.volume)) return 2;
+    char volume[37];
+    uuid_unparse_lower(reply.volume, volume);
+    printf("%s\n", volume);
+    return 0;
+}
+
 int main(int argc, char **argv) {
+    if (argc == 2 && strcmp(argv[1], "volume") == 0) return volume_identity();
     int selected = -1;
     if (argc == 3 && strcmp(argv[1], "snapshot") == 0) {
         char *end = NULL;

@@ -6,6 +6,7 @@ import { checkRunRoot } from "./check-run.ts";
 import { readCheckRecord } from "./check-status.ts";
 import { digest, durableJson, object } from "./core.ts";
 import { desktopWorktreeIdentity } from "./desktop-runtime.ts";
+import { observeFilesystemObject, type FilesystemObjectIdentity } from "./filesystem-object.ts";
 import { planBytesDigest, type ParsedImplementationPlan } from "./implementation-plan.ts";
 import { worktreeBytes } from "./change-subject.ts";
 import { planCheckDeclarationDigest } from "./plan-proof.ts";
@@ -56,11 +57,13 @@ function originalBinding(root: string, workspace: string, original: Original) {
   if (inventory.state === "bound" && inventory.resultDigest === original.resultDigest) return inventory;
 }
 
-function readTransition(path: string, scope: string): Original[] | null {
+function readTransition(path: string, scope: string, gitDirectory?: FilesystemObjectIdentity): Original[] | null {
   const record = readCheckRecord(path);
   if (!record) return null;
   if (record.version !== 1 || record.scope !== scope || !Array.isArray(record.holds))
     throw new Error("Original verification hold journal is invalid");
+  if (record.gitDirectory !== undefined && (!gitDirectory || digest(record.gitDirectory) !== digest(gitDirectory)))
+    throw new Error("Original verification hold journal's Git directory could not be confirmed");
   return record.holds.map(parseOriginal);
 }
 
@@ -78,12 +81,15 @@ export function preparePlanOriginalHolds(workspace: string, prior: ParsedImpleme
   const directory = join(root, "plan-original-holds");
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   checkPayloadDirectory(directory);
-  const scope = digest({ workspace, path: prior.path, worktree: desktopWorktreeIdentity(workspace).locator });
+  const worktree = desktopWorktreeIdentity(workspace);
+  const stableGitDirectory = observeFilesystemObject(worktree.gitDirectory);
+  const scope = digest({ workspace, path: prior.path, worktree: worktree.locator });
   const journal = join(directory, `${scope.slice(7)}.json`);
-  const previous = readTransition(journal, scope) ?? [];
+  const previous = readTransition(journal, scope, stableGitDirectory) ?? [];
   const holdFor = (original: Original) => ({ kind: "acceptance" as const,
     id: `plan:${digest({ scope, declaration: original.declaration })}` });
-  const save = (rows: Original[]) => durableJson(journal, { version: 1, scope, holds: rows });
+  const save = (rows: Original[]) => durableJson(journal, { version: 1, scope, holds: rows,
+    ...(stableGitDirectory && { gitDirectory: stableGitDirectory }) });
   const assertPublishedPlan = () => {
     const live = worktreeBytes(workspace, prior.path);
     if (live.type !== "regular" || planBytesDigest(live.bytes) !== next.digest)

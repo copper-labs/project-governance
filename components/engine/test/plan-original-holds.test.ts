@@ -114,6 +114,29 @@ test("closeout reports a deferred hold release after publishing the plan", async
   assert.deepEqual(observe().holds, []);
 });
 
+test("retry keeps the existing scope and checks any recorded volume identity", async t => {
+  const { f, root, runId, observe, accept, change } = await completedRun(t);
+  f.update(accept);
+  const closeout = change([{ id: "B1.C", completed: true }]);
+  {
+    using competingHold = claimCheckPayload(join(root, runId), "hold");
+    assert.equal(f.update(closeout).pending_hold_releases?.length, 1);
+  }
+  const directory = join(root, "plan-original-holds");
+  const journals = readdirSync(directory);
+  assert.equal(journals.length, 1);
+  const journal = join(directory, journals[0]!);
+  const { gitDirectory, ...legacy } = JSON.parse(readFileSync(journal, "utf8"));
+  if (gitDirectory) {
+    durableJson(journal, { ...legacy, gitDirectory: { ...gitDirectory, volume: randomUUID() } });
+    assert.throws(() => f.update(closeout), /Git directory could not be confirmed/);
+    assert.equal(observe().holds.length, 1);
+  }
+  durableJson(journal, legacy);
+  assert.equal(f.update(closeout).pending_hold_releases, undefined);
+  assert.deepEqual(observe().holds, []);
+});
+
 test("reopening while closeout release is pending keeps the same hold continuously", async t => {
   const { f, root, runId, observe, accept, change } = await completedRun(t);
   f.update(accept);
