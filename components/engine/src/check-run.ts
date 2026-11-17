@@ -20,6 +20,7 @@ import type { ValidationPlan } from "./planning.ts";
 import { prepareLintInputs } from "./lint-inputs.ts";
 import { runtimeExecutionIdentity } from "./runtime-execution-identity.ts";
 import { assertDesktopGitConfiguration } from "./desktop-git-configuration.ts";
+import { desktopCheckPolicyDigest } from "./desktop-check-sandbox.ts";
 
 /** The owning runner persists its diagnostic before the worker handles this fixed failure. */
 export class CheckRunFailure extends Error {
@@ -46,10 +47,11 @@ export async function runChecks(packs: Packs, plan: ValidationPlan, request: Omi
   if (!options.reservedRunId) mkdirSync(directory, { mode: 0o700 });
   const startedAt = new Date().toISOString(), deadlineMs = options.deadlineMs ?? 300_000;
   const executionIdentity = runtimeExecutionIdentity();
+  const checkPolicy = options.checkSandbox === undefined ? {} : { check_policy_digest: desktopCheckPolicyDigest(options.checkSandbox) };
   if (!Number.isSafeInteger(deadlineMs) || deadlineMs <= 0 || deadlineMs > 86_400_000) throw new Error("Invalid check timeout");
   const deadline = options.deadlineAt ?? Date.now() + deadlineMs;
   if (!Number.isSafeInteger(deadline) || deadline <= 0) throw new Error("Invalid check deadline");
-  durableJson(join(directory, "run.json"), { version: 1, id, ...executionIdentity, root: request.subject.root, started_at: startedAt, ...(options.trigger ? { trigger: options.trigger } : {}), ...(options.expectedStatus ? { expected_status: options.expectedStatus } : {}), state: "running", owner: { pid: process.pid, fingerprint: processFingerprint(process.pid) }, plan, scope: request.scope, packs_digest: digest(JSON.parse(JSON.stringify(packs))) });
+  durableJson(join(directory, "run.json"), { version: 1, id, ...executionIdentity, ...checkPolicy, root: request.subject.root, started_at: startedAt, ...(options.trigger ? { trigger: options.trigger } : {}), ...(options.expectedStatus ? { expected_status: options.expectedStatus } : {}), state: "running", owner: { pid: process.pid, fingerprint: processFingerprint(process.pid) }, plan, scope: request.scope, packs_digest: digest(JSON.parse(JSON.stringify(packs))) });
   let prepared = false;
   try {
     if (options.checkSandbox !== undefined) assertDesktopGitConfiguration(request.subject.root);
@@ -71,7 +73,7 @@ export async function runChecks(packs: Packs, plan: ValidationPlan, request: Omi
       if (raw.input_manifest?.status !== "complete" || digest(raw.input_manifest.files) !== digest(files)) throw new Error("Lint result does not cover its captured inputs");
       return { ...result, input_manifest: raw.input_manifest, lint_evidence: raw.lint_evidence };
     }, packId => inspectEvidenceManifest(join(directory, digest(packId).slice(7), "evidence"), request.scope.subject_digest, request.assets.schema("evidence-manifest")), cancelled, () => Date.now() >= deadline);
-    const receipt = { version: 1, kind: "project-governance-check-run", ...executionIdentity, ...result, duration_ms: Date.now() - Date.parse(startedAt), run_id: id, run_directory: directory, started_at: startedAt, ended_at: new Date().toISOString() };
+    const receipt = { version: 1, kind: "project-governance-check-run", ...executionIdentity, ...result, ...checkPolicy, duration_ms: Date.now() - Date.parse(startedAt), run_id: id, run_directory: directory, started_at: startedAt, ended_at: new Date().toISOString() };
     durableJson(join(directory, "result.json"), receipt);
     try { const metric: RunMetric = { version: 1, ...(options.trigger ? { trigger: options.trigger } : {}), ...(options.expectedStatus ? { expected_status: options.expectedStatus } : {}), run_id: id, workspace: request.subject.root, stage: plan.stage, runtime_version: RELEASE_VERSION,
       archive_digest: executionIdentity.archiveDigest,

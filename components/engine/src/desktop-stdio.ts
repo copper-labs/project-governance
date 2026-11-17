@@ -10,9 +10,10 @@ import { inspectRuntimeGeneration } from "./runtime-inspection.ts";
 import { narrativeFile } from "./narrative-inputs.ts";
 import { randomUUID } from "node:crypto";
 import { RuntimeGenerations } from "./runtime-generations.ts";
-import { withDesktopRuntime } from "./desktop-runtime.ts";
+import { activeDesktopRuntime, withDesktopRuntime } from "./desktop-runtime.ts";
+import { inspectDesktopHooks } from "./desktop-hooks.ts";
 import { digest, durableJson, object, text } from "./core.ts";
-import { desktopCheckSandboxFromEnvironment, desktopCheckTools } from "./desktop-check-sandbox.ts";
+import { DESKTOP_CHECK_POLICY_REQUIRED, desktopCheckSandboxFromEnvironment, desktopCheckTools, requireDesktopCheckPolicy, validateDesktopCheckPolicyDigest } from "./desktop-check-sandbox.ts";
 import { desktopGitEnvironment, DESKTOP_GIT_REFUSALS, isDesktopGitOverride } from "./desktop-git-configuration.ts";
 
 /** One JSON request per line. The bound is enforced before buffering or JSON parsing. */
@@ -59,7 +60,8 @@ export async function dispatchDesktopRequest(binding: ReturnType<typeof enrollDe
       if (previous.requestDigest !== requestDigest) throw new Error("desktop-request-id-conflict");
       if (previous.state === "completed") {
         const response = object(previous.response);
-        const refused = response.status === "failed" && DESKTOP_GIT_REFUSALS.includes(String(object(response.error).code));
+        const code = response.status === "failed" ? String(object(response.error).code) : "";
+        const refused = code === DESKTOP_CHECK_POLICY_REQUIRED || DESKTOP_GIT_REFUSALS.includes(code);
         if (response.protocol !== 1 || response.requestId !== requestId || response.projectId !== binding.projectId ||
             response.worktreeId !== binding.worktreeId || (response.status !== "succeeded" && !refused)) throw new Error("desktop-receipt-invalid");
         return response;
@@ -81,8 +83,10 @@ export async function dispatchDesktopRequest(binding: ReturnType<typeof enrollDe
 
 /** Only a verified immutable package generation can become the executable desktop component. */
 export async function desktopStdio(args: string[], toolEnvironment = process.env) {
-  if (args.length !== 4) throw new Error("desktop-generation-workspace-project-required");
+  if (args.length !== 4 && args.length !== 5) throw new Error("desktop-generation-workspace-project-required");
   const checkSandbox = desktopCheckSandboxFromEnvironment();
+  const requiredPolicy = validateDesktopCheckPolicyDigest(args[4]);
+  requireDesktopCheckPolicy(requiredPolicy, checkSandbox);
   const [generation, workspace, projectId, registryPath] = args as [string, string, string, string];
   const installed = inspectRuntimeGeneration(generation);
   const expected = join(installed.directory, "node_modules/@organta/project-governance/dist/engine/src/desktop-stdio.js");
@@ -93,9 +97,13 @@ export async function desktopStdio(args: string[], toolEnvironment = process.env
     if (reader.directory !== installed.directory) throw new Error("desktop-generation-registry-mismatch");
     return await withDesktopRuntime(workspace, { kind: "desktop", registry: realpathSync(registryPath), ...reader }, async () => {
   const binding = enrollDesktopProject(projectId, workspace);
+  if (requiredPolicy !== undefined &&
+      inspectDesktopHooks(binding.context.worktree, activeDesktopRuntime(binding.context.worktree)!, true).checkPolicyDigest !== requiredPolicy)
+    throw new Error("desktop-check-policy-registration-changed");
   process.stdout.write(JSON.stringify({ event: "hello", protocol: 1, package: "@organta/project-governance",
     version: installed.runtimeVersion, artifactDigest: installed.archiveDigest,
-    capabilities: DESKTOP_CAPABILITIES, projectId, worktreeId: binding.worktreeId, repositoryIdentity: binding.commonFilesystemIdentity }) + "\n");
+    capabilities: DESKTOP_CAPABILITIES, projectId, worktreeId: binding.worktreeId, repositoryIdentity: binding.commonFilesystemIdentity,
+    ...(requiredPolicy === undefined ? {} : { checkPolicyDigest: requiredPolicy }) }) + "\n");
   for await (const raw of desktopFrames(process.stdin)) {
     try { process.stdout.write(JSON.stringify(await dispatchDesktopRequest(binding, raw)) + "\n"); }
     catch (error) {

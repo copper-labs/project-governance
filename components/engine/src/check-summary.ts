@@ -61,7 +61,7 @@ function compactCheckSummary(value: unknown): Record<string, unknown> {
       }
     }
   }
-  return { ...pick(result, ["run_id", "status", "termination_reason", "duration_ms", "subject_digest"]),
+  return { ...pick(result, ["run_id", "status", "termination_reason", "duration_ms", "subject_digest", "check_policy_digest"]),
     plan: isRecord(result.plan) ? checkSummary(result.plan) : { unavailable: true }, blocked_packs: result.blocked ?? {}, nonpassing_packs: nonpassing, findings,
     command_issues: commandIssues, cleanup: { observed_commands: observedCleanup, confirmed: confirmedCleanup },
     ...(typeof result.run_directory === "string" && isAbsolute(result.run_directory) ? {

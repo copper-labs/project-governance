@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 const CHECK_SANDBOX = "PROJECT_GOVERNANCE_CHECK_SANDBOX";
 const CHECK_TOOLS = "PROJECT_GOVERNANCE_CHECK_TOOLS";
 const toolKeys = ["PATH", "DEVELOPER_DIR", "SDKROOT", "TOOLCHAINS"];
@@ -30,8 +32,26 @@ export function validateDesktopCheckSandbox(profile: string | undefined): string
   return profile;
 }
 
-export function desktopCheckSandboxFromEnvironment(): string | undefined {
-  return validateDesktopCheckSandbox(process.env[CHECK_SANDBOX]);
+export function desktopCheckSandboxFromEnvironment(environment: NodeJS.ProcessEnv = process.env): string | undefined {
+  return validateDesktopCheckSandbox(environment[CHECK_SANDBOX]);
+}
+
+export const DESKTOP_CHECK_POLICY_REQUIRED = "desktop-check-policy-required";
+
+export function desktopCheckPolicyDigest(profile: string): string {
+  return "sha256:" + createHash("sha256").update(profile).digest("hex");
+}
+
+export function validateDesktopCheckPolicyDigest(value: unknown): string | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== "string" || !/^sha256:[a-f0-9]{64}$/u.test(value))
+    throw new Error("desktop-check-policy-invalid");
+  return value;
+}
+
+export function requireDesktopCheckPolicy(required: string | undefined, profile: string | undefined): void {
+  if (required !== undefined && (profile === undefined || desktopCheckPolicyDigest(profile) !== required))
+    throw new Error(DESKTOP_CHECK_POLICY_REQUIRED);
 }
 
 /** Only the registered Git hook chain inherits the desktop launch input. */

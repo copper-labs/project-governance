@@ -18,7 +18,8 @@ import { inspectRuntimeGeneration } from "./runtime-inspection.ts";
 import { RuntimeGenerations } from "./runtime-generations.ts";
 import { activeDesktopRuntime, withDesktopRuntime, desktopRuntimeFromReader, desktopRuntimeCheckSandbox } from "./desktop-runtime.ts";
 import { assertDesktopGitConfiguration, assertDesktopGitEnvironment, assertDesktopGitIdentity, DESKTOP_GIT_HOOKS_REFUSED, DESKTOP_GIT_REFUSALS } from "./desktop-git-configuration.ts";
-import { inspectDesktopHooks, installDesktopHooks } from "./desktop-hooks.ts";
+import { DESKTOP_CHECK_POLICY_REQUIRED, requireDesktopCheckPolicy } from "./desktop-check-sandbox.ts";
+import { inspectDesktopHooks, installDesktopHooks, registeredDesktopCheckPolicy } from "./desktop-hooks.ts";
 import { fileURLToPath } from "node:url";
 import { upgradeDesktopGeneration, type DesktopUpgrade } from "./desktop-upgrade.ts";
 import { Store } from "../../harness/src/store/store.ts";
@@ -136,19 +137,28 @@ export async function desktopOperation(binding: DesktopEnrollment, raw: unknown)
   }
   const requestId = text(input.requestId, "request ID", 160), operation = text(input.operation, "operation", 160);
   const context = assertEnrollment(binding);
-  if (desktopRuntimeCheckSandbox() !== undefined && ["context.read", "check.start", "commit.start"].includes(operation)) {
+  const profile = desktopRuntimeCheckSandbox();
+  const isolatedGit = profile !== undefined && ["context.read", "check.start", "commit.start"].includes(operation);
+  const startsCheck = operation === "commit.start" || operation === "check.start";
+  const checkRuntime = startsCheck ? activeDesktopRuntime(context.worktree) : null;
+  if (isolatedGit || startsCheck) {
     let checkingHooks = false;
     try {
-      assertDesktopGitEnvironment();
-      assertDesktopGitConfiguration(context.worktree);
-      if (operation === "commit.start") {
-        assertDesktopGitIdentity(context.worktree);
-        checkingHooks = true;
-        inspectDesktopHooks(context.worktree, activeDesktopRuntime(context.worktree) ?? undefined, true);
+      if (isolatedGit) {
+        assertDesktopGitEnvironment();
+        assertDesktopGitConfiguration(context.worktree);
+        if (operation === "commit.start") assertDesktopGitIdentity(context.worktree);
       }
+      if (checkRuntime) {
+        checkingHooks = isolatedGit;
+        const registration = inspectDesktopHooks(context.worktree, checkRuntime, isolatedGit);
+        checkingHooks = false;
+        requireDesktopCheckPolicy(registration.checkPolicyDigest, profile);
+      } else if (startsCheck) requireDesktopCheckPolicy(registeredDesktopCheckPolicy(binding), undefined);
     } catch (error) {
-      const code = checkingHooks ? DESKTOP_GIT_HOOKS_REFUSED : error instanceof Error ? error.message : "";
-      if (!DESKTOP_GIT_REFUSALS.includes(code)) throw error;
+      const message = error instanceof Error ? error.message : "";
+      const code = checkingHooks && message !== DESKTOP_CHECK_POLICY_REQUIRED ? DESKTOP_GIT_HOOKS_REFUSED : message;
+      if (code !== DESKTOP_CHECK_POLICY_REQUIRED && !DESKTOP_GIT_REFUSALS.includes(code)) throw error;
       return { protocol: 1 as const, requestId, projectId: binding.projectId, worktreeId: binding.worktreeId,
         status: "failed" as const, error: { code } };
     }
@@ -252,7 +262,8 @@ export async function upgradeDesktopRuntime(generation: string, registryPath: st
 }
 
 /** New enrollments only. Existing project-local owners require a deliberate consuming-host cutover. */
-export async function prepareDesktopProject(generation: string, registryPath: string, projectId: string, workspace: string, hooksDirectory: string) {
+export async function prepareDesktopProject(generation: string, registryPath: string, projectId: string, workspace: string, hooksDirectory: string,
+  checkPolicyDigest?: string) {
   workspace = realpathSync(workspace);
   if (existsSync(join(workspace, ".governance")) || existsSync(join(workspace, "config/governance/runtime.lock.yaml"))) {
     throw new Error("desktop-project-cutover-required");
@@ -262,8 +273,9 @@ export async function prepareDesktopProject(generation: string, registryPath: st
   try {
     return await withDesktopRuntime(workspace, { kind: "desktop", registry: runtime.registry, ...reader }, async () => {
       const binding = enrollDesktopProject(projectId, workspace);
-      const installedHooks = installDesktopHooks(binding, desktopRuntimeFromReader(workspace, { kind: "desktop", registry: runtime.registry, ...reader }), hooksDirectory);
+      const installedHooks = installDesktopHooks(binding, desktopRuntimeFromReader(workspace, { kind: "desktop", registry: runtime.registry, ...reader }), hooksDirectory, checkPolicyDigest);
       return { ...runtime, projectId, workspace, worktreeId: binding.worktreeId, hooksDirectory: installedHooks.directory,
+        ...(installedHooks.checkPolicyDigest === undefined ? {} : { checkPolicyDigest: installedHooks.checkPolicyDigest }),
         repository: { commonDirectory: binding.commonDirectory, filesystemIdentity: binding.commonFilesystemIdentity,
           storeDirectory: dirname(binding.database) } };
     });

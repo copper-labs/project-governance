@@ -26,6 +26,7 @@ import { processHasExited } from "./process-state.ts";
 import type { CommandOperation } from "./workflow-types.ts";
 import { runtimeExecutionIdentity, type RuntimeExecutionIdentity } from "./runtime-execution-identity.ts";
 import { assertDesktopGitConfiguration, assertDesktopGitIdentity, DESKTOP_GIT_HOOKS_REFUSED, DESKTOP_GIT_EXECUTABLE, DESKTOP_GIT_REFUSALS } from "./desktop-git-configuration.ts";
+import { DESKTOP_CHECK_POLICY_REQUIRED, desktopCheckSandboxFromEnvironment, requireDesktopCheckPolicy } from "./desktop-check-sandbox.ts";
 
 export interface CommandRequest {
   version: 1; id: string; operation: CommandOperation; deadlineMs: number; outputLimit: number;
@@ -263,7 +264,8 @@ async function execute(directory: string, expectedDigest: string): Promise<void>
         assertDesktopGitConfiguration(request.operation.cwd);
         assertDesktopGitIdentity(request.operation.cwd);
         refusalReason = DESKTOP_GIT_HOOKS_REFUSED;
-        inspectDesktopHooks(request.operation.cwd, runtime, true);
+        const registration = inspectDesktopHooks(request.operation.cwd, runtime, true);
+        requireDesktopCheckPolicy(registration.checkPolicyDigest, desktopCheckSandboxFromEnvironment(request.operation.env));
       }
       refusalReason = "guarded-admission-changed";
       if (request.provider?.guard || request.decisionBinding?.admission) (await import("./provider-dispatch-guard.ts")).validateGuardedDispatch(request, directory);
@@ -271,7 +273,8 @@ async function execute(directory: string, expectedDigest: string): Promise<void>
       if (request.decisionBinding) (await import("./provider-context.ts")).validateProviderContext(request.operation.cwd, request.decisionBinding.context, request.assignment?.context ?? "");
     }
     catch (error) {
-      if (error instanceof Error && DESKTOP_GIT_REFUSALS.includes(error.message)) refusalReason = error.message;
+      if (error instanceof Error && (error.message === DESKTOP_CHECK_POLICY_REQUIRED || DESKTOP_GIT_REFUSALS.includes(error.message)))
+        refusalReason = error.message;
       durableJson(join(directory, "result.json"), { version: 1, ...request.executionIdentity, requestDigest: expectedDigest, state: "failed",
         exitCode: null, signal: null, reason: refusalReason, cleanup: "confirmed",
         ...(request.commitBinding?.isolatedChecks ? { commitResult: { status: "not-committed",

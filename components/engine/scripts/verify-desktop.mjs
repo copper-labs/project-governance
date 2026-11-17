@@ -8,6 +8,7 @@ import { once } from 'node:events';
 import assert from 'node:assert/strict';
 import { stageRuntimeArchive } from '../src/runtime-staging.ts';
 import { RuntimeGenerations } from '../src/runtime-generations.ts';
+import { verifyRequiredPolicy } from './verify-desktop-policy.mjs';
 
 // Installed boundary proof is explicit and consumes one already-built, bundled local archive.
 const archive = resolve(process.argv[2] ?? '');
@@ -105,6 +106,15 @@ const request = (operation, params, extra = {}) => ({ protocol: 1, requestId: ra
   worktreeId: enrollment.worktreeId, operation, params, ...extra });
 const candidateFor = content => [{ path: 'selected.proof', expected: `sha256:${createHash('sha256').update(content).digest('hex')}` }];
 const wroteEvidence = directory => readdirSync(directory, { recursive: true }).some(path => path.endsWith('/checker-wrote-evidence'));
+async function waitForCommit(call, task, request_id) {
+  const end = Date.now() + 45000;
+  do {
+    const observed = (await call('commit.status', { session: task.session, request_id }, { taskId: task.task.taskId })).result;
+    if (observed.state === 'terminal') return observed;
+    await new Promise(resolve => setTimeout(resolve, 100));
+  } while (Date.now() < end);
+  throw new Error('Commit did not produce terminal evidence');
+}
 async function waitForCheck(call, task, run_id) {
   const end = Date.now() + 45000;
   do {
@@ -247,13 +257,7 @@ try {
         candidate,
         message: 'Commit from the linked worktree\n\nThe shared registration verifies changes in the checkout that submits the commit.\n',
       }, taskRevision);
-      const until = Date.now() + 45000;
-      let observed;
-      do {
-        observed = (await call('commit.status', { session: task.session, request_id: started.request_id }, { taskId: task.task.taskId })).result;
-        if (observed.state === 'terminal') break;
-        await new Promise(resolve => setTimeout(resolve, 100));
-      } while (Date.now() < until);
+      const observed = await waitForCommit(call, task, started.request_id);
       assert.equal(observed.state, 'terminal', JSON.stringify(observed));
       assert.equal(observed.result?.status, 'committed', JSON.stringify(observed));
       assert.equal(readFileSync(join(project, 'selected.proof'), 'utf8'), 'valid change\n');
@@ -272,6 +276,10 @@ try {
         } finally { git('config', '--local', '--unset', 'core.fsmonitor'); }
       }
       console.log('Linked worktree reused the verified shared hook and committed in its own checkout');
+    });
+    if (splitCheck) await verifyRequiredPolicy({
+      root, project, splitProfile, generation: staged.directory, registryPath, consumer, api, parent,
+      desktopGitEnvironment, withIsolatedChecks, candidateFor, waitForCheck, waitForCommit,
     });
     const packageRoot = join(staged.directory, 'node_modules/@organta/project-governance');
     const entry = JSON.parse(readFileSync(join(packageRoot, 'package.json'), 'utf8')).bin['project-governance-desktop'];
@@ -386,7 +394,7 @@ try {
   assert.equal(registry.state().readers.length, 1, JSON.stringify(registry.state()));
   writeFileSync(join(root, 'RESULT.json'), JSON.stringify({ status: 'passed', generation: staged.directory,
     cases: ['hook-rejection', 'selected-commit', 'unrelated-staging', 'no-project-runtime', 'verified-stdio', 'retained-reader-drain', 'authored-hook-preserved', 'hook-tampering-refused', 'active-generation-refused', 'linked-selected-commit', 'foreign-hook-refused', 'stdio-task-replay',
-      ...(splitCheck ? ['linked-standalone-and-hook-check-sandbox', 'stdio-check-sandbox', 'managed-git-config-and-path-refusal'] : [])] }, null, 2));
+      ...(splitCheck ? ['linked-standalone-and-hook-check-sandbox', 'stdio-check-sandbox', 'managed-git-config-and-path-refusal', 'required-linked-check-policy'] : [])] }, null, 2));
   const packageRoot = join(staged.directory, 'node_modules/@organta/project-governance');
   const entry = join(packageRoot, JSON.parse(readFileSync(join(packageRoot, 'package.json'), 'utf8')).bin['project-governance-desktop']);
   const sha = path => `sha256:${createHash('sha256').update(readFileSync(path)).digest('hex')}`;

@@ -17,7 +17,7 @@ import { unrelatedCommitState, originalCoworkCommit, verifyCoworkCommitTree, typ
 import { checkRunRoot } from "./check-run.ts";
 import { commandExecutable } from "./native-check-command.ts";
 import { digest } from "./core.ts";
-import { desktopCheckHookEnvironment } from "./desktop-check-sandbox.ts";
+import { desktopCheckHookEnvironment, requireDesktopCheckPolicy } from "./desktop-check-sandbox.ts";
 import { desktopRuntimeCheckSandbox, desktopRuntimeCheckTools } from "./desktop-runtime.ts";
 import { assertDesktopGitConfiguration, desktopGitEnvironment, DESKTOP_GIT_EXECUTABLE } from "./desktop-git-configuration.ts";
 
@@ -31,7 +31,7 @@ export function coworkCommit(workspace: string, input: CoworkBinding & { candida
     if (!runtime) throw new Error("cowork-commit-installed-runtime-required");
     const desktop = "kind" in runtime && runtime.kind === "desktop";
     const checkSandbox = desktopRuntimeCheckSandbox(), isolatedChecks = desktop && checkSandbox !== undefined;
-    if (desktop) inspectDesktopHooks(workspace, runtime, isolatedChecks);
+    if (desktop) requireDesktopCheckPolicy(inspectDesktopHooks(workspace, runtime, isolatedChecks).checkPolicyDigest, checkSandbox);
     else {
       const launcher = join(workspace, ".governance/runtime/bin/project-governance");
       const executable = join(runtime.directory, "node_modules/@organta/project-governance/dist/engine/src/cli.js");

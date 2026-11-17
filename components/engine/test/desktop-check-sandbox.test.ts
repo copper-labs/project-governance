@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { desktopCheckHookEnvironment, desktopCheckTools, validateDesktopCheckSandbox } from "../src/desktop-check-sandbox.ts";
+import { desktopCheckHookEnvironment, desktopCheckPolicyDigest, desktopCheckTools, requireDesktopCheckPolicy,
+  validateDesktopCheckPolicyDigest, validateDesktopCheckSandbox } from "../src/desktop-check-sandbox.ts";
 
 test("desktop check sandbox refuses malformed or unsupported launch values", () => {
   const profile = "(version 1) (deny default)";
@@ -18,4 +19,17 @@ test("desktop check sandbox refuses malformed or unsupported launch values", () 
     assert.throws(() => validateDesktopCheckSandbox(profile), /desktop-check-sandbox-invalid/u);
   }
   assert.deepEqual(desktopCheckHookEnvironment(undefined), {});
+});
+
+test("a registered check policy binds exact profile bytes and cannot be omitted", () => {
+  const profile = "(version 1)\n(deny default)\n";
+  const digest = desktopCheckPolicyDigest(profile);
+  assert.equal(validateDesktopCheckPolicyDigest(digest), digest);
+  assert.equal(validateDesktopCheckPolicyDigest(undefined), undefined);
+  assert.throws(() => validateDesktopCheckPolicyDigest(null), /desktop-check-policy-invalid/u);
+  assert.throws(() => validateDesktopCheckPolicyDigest(digest.toUpperCase()), /desktop-check-policy-invalid/u);
+  requireDesktopCheckPolicy(digest, profile);
+  requireDesktopCheckPolicy(undefined, undefined);
+  assert.throws(() => requireDesktopCheckPolicy(digest, undefined), /desktop-check-policy-required/u);
+  assert.throws(() => requireDesktopCheckPolicy(digest, profile.trimEnd()), /desktop-check-policy-required/u);
 });

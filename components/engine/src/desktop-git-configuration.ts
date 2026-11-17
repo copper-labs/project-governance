@@ -2,7 +2,7 @@
  * Read the actual checkout configuration without following includes or using inherited Git settings. */
 import { execFileSync } from "node:child_process";
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 
 const MAX_CONFIGURATION_BYTES = 256 * 1024;
 const GIT = "/usr/bin/git";
@@ -130,6 +130,32 @@ export function assertDesktopGitEnvironment(environment: NodeJS.ProcessEnv = pro
       Object.entries(expected).some(([name, value]) => environment[name] !== value) ||
       Object.keys(environment).some(name => isDesktopGitOverride(name) && !Object.hasOwn(expected, name)))
     throw new Error(DESKTOP_GIT_ENVIRONMENT_REFUSED);
+}
+
+/** Git adds its own temporary index for selected commits. Keep that candidate bound to the checkout. */
+export function assertDesktopGitHookEnvironment(workspace: string): void {
+  const { admin } = inspectCheckout(workspace);
+  const environment = { ...process.env };
+  if (environment.GIT_DIR !== undefined && resolve(workspace, environment.GIT_DIR) !== admin)
+    throw new Error(DESKTOP_GIT_ENVIRONMENT_REFUSED);
+  const index = environment.GIT_INDEX_FILE;
+  if (index !== undefined) {
+    const path = index && resolve(workspace, index);
+    const file = path ? lstatSync(path, { throwIfNoEntry: false }) : undefined;
+    if (!path || dirname(path) !== admin || !/^(?:index(?:\.lock)?|next-index-[0-9]+\.lock)$/u.test(basename(path)) || !file?.isFile() || file.nlink !== 1)
+      throw new Error(DESKTOP_GIT_ENVIRONMENT_REFUSED);
+  }
+  // Git prepends its helper directory to PATH before invoking a hook.
+  const helperPrefix = environment.GIT_EXEC_PATH ? environment.GIT_EXEC_PATH + ":" : undefined;
+  if (helperPrefix && environment.PATH?.startsWith(helperPrefix)) environment.PATH = environment.PATH.slice(helperPrefix.length);
+  for (const name of ["GIT_DIR", "GIT_INDEX_FILE", "GIT_EXEC_PATH", "GIT_AUTHOR_DATE", "GIT_AUTHOR_EMAIL", "GIT_AUTHOR_NAME", "GIT_EDITOR", "GIT_PREFIX", "GIT_REFLOG_ACTION", "SDKROOT"])
+    delete environment[name];
+  assertDesktopGitEnvironment(environment);
+  // A hook uses the fixed system Git again.
+  process.env.PATH = environment.PATH!;
+  delete process.env.GIT_EXEC_PATH;
+  delete process.env.GIT_REFLOG_ACTION;
+  delete process.env.SDKROOT;
 }
 
 export function assertDesktopGitIdentity(workspace: string): void {

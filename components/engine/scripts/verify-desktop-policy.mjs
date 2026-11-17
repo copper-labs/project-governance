@@ -1,0 +1,155 @@
+import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { createHash, randomUUID } from 'node:crypto';
+import { pathToFileURL } from 'node:url';
+import assert from 'node:assert/strict';
+
+async function enrollRequiredPolicy({
+  root, project, main, worktree, hooks, generation, registryPath, api, profileDigest, splitProfile, runGit, entryEnvironment,
+}) {
+  // Copy the synthetic repository before applying the no-transport policy to managed Git.
+  runGit(project, ['clone', '--quiet', '--no-local', '--', project, main], { ...entryEnvironment, GIT_ALLOW_PROTOCOL: 'file' });
+  runGit(main, ['config', 'user.name', 'Desktop Fixture']);
+  runGit(main, ['config', 'user.email', 'desktop@example.invalid']);
+  runGit(main, ['config', 'extensions.worktreeConfig', 'true']);
+  const legacy = await api.prepareDesktopProject(generation, registryPath, 'required-main', main, hooks);
+  runGit(main, ['worktree', 'add', '-qb', 'strict-linked', worktree]);
+  if (runGit(worktree, ['config', '--default', 'none', '--get', 'core.hooksPath']) === legacy.hooksDirectory)
+    runGit(worktree, ['config', '--worktree', '--unset', 'core.hooksPath']);
+  const legacyLinked = await api.prepareDesktopProject(generation, registryPath, 'required-linked', worktree, join(root, 'legacy-linked-hooks'));
+  assert.notEqual(legacyLinked.hooksDirectory, legacy.hooksDirectory);
+  const configured = await api.prepareDesktopProject(generation, registryPath, 'required-main', main, hooks, profileDigest);
+  assert.notEqual(configured.hooksDirectory, legacy.hooksDirectory);
+  assert.equal(configured.checkPolicyDigest, profileDigest);
+  // Simulate interruption after publishing the repository policy but before changing the pointer.
+  runGit(main, ['config', '--worktree', 'core.hooksPath', legacy.hooksDirectory]);
+  const mainBeforeRetry = runGit(main, ['rev-parse', 'HEAD']);
+  writeFileSync(join(main, 'selected.proof'), 'valid legacy main hook must now refuse\n');
+  assert.throws(() => runGit(main, ['commit', '--only', '-qm', 'Legacy main hook must refuse', '--', 'selected.proof']),
+    error => /requires a managed desktop commit/u.test(String(error.stderr)));
+  assert.equal(runGit(main, ['rev-parse', 'HEAD']), mainBeforeRetry);
+  const repaired = await api.prepareDesktopProject(generation, registryPath, 'required-main', main, hooks, profileDigest);
+  assert.equal(repaired.hooksDirectory, configured.hooksDirectory);
+  const inherited = await api.prepareDesktopProject(generation, registryPath, 'required-main', main, hooks);
+  assert.equal(inherited.checkPolicyDigest, profileDigest);
+  const treeBeforeAdoption = runGit(worktree, ['rev-parse', 'HEAD']);
+  writeFileSync(join(worktree, 'selected.proof'), 'valid old hook must now refuse\n');
+  assert.throws(() => runGit(worktree, ['commit', '--only', '-qm', 'Old hook must not bypass policy', '--', 'selected.proof']),
+    error => /requires a managed desktop commit/u.test(String(error.stderr)));
+  assert.equal(runGit(worktree, ['rev-parse', 'HEAD']), treeBeforeAdoption);
+  const prepared = await api.prepareDesktopProject(generation, registryPath, 'required-linked', worktree, join(root, 'unused-hooks'));
+  assert.equal(prepared.hooksDirectory, configured.hooksDirectory);
+  assert.equal(prepared.checkPolicyDigest, profileDigest);
+  const args = [prepared.entry, prepared.generation, worktree, prepared.projectId, prepared.registry, profileDigest];
+  assert.throws(() => execFileSync(prepared.executable, args, {
+    env: entryEnvironment, cwd: worktree, input: '', stdio: 'pipe', timeout: 15000,
+  }), error => error.status === 1 && error.stdout.length === 0);
+  const hello = execFileSync(prepared.executable, args, {
+    env: { ...entryEnvironment, PROJECT_GOVERNANCE_CHECK_SANDBOX: splitProfile },
+    cwd: worktree, input: '', encoding: 'utf8', stdio: 'pipe', timeout: 15000,
+  });
+  assert.equal(JSON.parse(hello.trim()).checkPolicyDigest, profileDigest);
+  await assert.rejects(api.prepareDesktopProject(generation, registryPath, 'required-linked', worktree, join(root, 'unused-hooks'),
+    `sha256:${'0'.repeat(64)}`), /check-policy-registration-changed/);
+  return { configured, prepared, legacyLinked, args };
+}
+
+async function verifyManagedExecution({
+  root, main, worktree, configured, prepared, legacyLinked, args, entryEnvironment, consumer, api, parent,
+  desktopGitEnvironment, splitProfile, profileDigest, runGit, candidateFor, withIsolatedChecks, waitForCheck, waitForCommit,
+}) {
+  const original = runGit(main, ['rev-parse', 'HEAD']);
+  const content = 'valid required split-check change\n';
+  writeFileSync(join(worktree, 'selected.proof'), content);
+  const commit = ['commit', '--only', '-qm', 'Policy proof', '--', 'selected.proof'];
+  for (const env of [desktopGitEnvironment({}), { ...desktopGitEnvironment({}), PROJECT_GOVERNANCE_CHECK_SANDBOX: splitProfile + '\n' }]) {
+    assert.throws(() => runGit(worktree, commit, env), error => /requires a managed desktop commit/u.test(String(error.stderr)));
+    assert.equal(runGit(worktree, ['rev-parse', 'HEAD']), original);
+  }
+  execFileSync(join(configured.hooksDirectory, 'pre-push'), ['origin', main], {
+    cwd: worktree, input: `refs/heads/strict-linked ${original} refs/heads/strict-linked ${original}\n`,
+    stdio: 'pipe', env: { ...desktopGitEnvironment({}), XDG_STATE_HOME: process.env.XDG_STATE_HOME }, timeout: 15000,
+  });
+  const bound = api.enrollDesktopProject(prepared.projectId, worktree);
+  const call = (operation, params, extra = {}) => api.desktopOperation(bound, {
+    protocol: 1, requestId: randomUUID(), projectId: bound.projectId, worktreeId: bound.worktreeId, operation, params, ...extra,
+  });
+  const { result: task } = await call('task.start', { outcome: 'Verify required policy', scope: ['selected.proof'], acceptance: [], constraints: [] });
+  const ref = { taskId: task.task.taskId, expectedRevision: task.task.version };
+  const params = { session: task.session, candidate: candidateFor(content) };
+  const commitParams = { ...params, message: 'Commit with the registered checker policy\n\nThe shared hook checks the selected linked worktree before Git advances.\n' };
+  runGit(worktree, ['config', '--worktree', 'core.hooksPath', legacyLinked.hooksDirectory]);
+  try {
+    const stale = await api.withDesktopRuntime(worktree, parent, () => call('check.start', params, ref));
+    assert.deepEqual(stale.error, { code: 'desktop-check-policy-required' });
+    const isolated = await withIsolatedChecks(worktree, () => call('check.start', params, ref));
+    assert.deepEqual(isolated.error, { code: 'desktop-check-policy-required' });
+    assert.throws(() => runGit(worktree, commit), error => /requires a managed desktop commit/u.test(String(error.stderr)));
+    assert.equal(runGit(worktree, ['rev-parse', 'HEAD']), original);
+  } finally { runGit(worktree, ['config', '--worktree', 'core.hooksPath', configured.hooksDirectory]); }
+  const refused = await api.withDesktopRuntime(worktree, parent, () => call('commit.start', commitParams, ref));
+  assert.deepEqual(refused.error, { code: 'desktop-check-policy-required' });
+  const checkRequest = { protocol: 1, requestId: randomUUID(), projectId: bound.projectId, worktreeId: bound.worktreeId,
+    operation: 'check.start', params, ...ref };
+  const direct = JSON.parse(execFileSync(prepared.executable, ['--input-type=module', '-e', `
+    import { desktopOperation } from ${JSON.stringify(pathToFileURL(consumer).href)};
+    console.log(JSON.stringify(await desktopOperation(${JSON.stringify(bound)}, ${JSON.stringify(checkRequest)})));
+  `], { cwd: worktree, env: entryEnvironment, encoding: 'utf8', stdio: 'pipe', timeout: 15000 }));
+  assert.deepEqual(direct.error, { code: 'desktop-check-policy-required' });
+  const blocked = execFileSync(prepared.executable, args.slice(0, -1), {
+    env: entryEnvironment, cwd: worktree, encoding: 'utf8', stdio: 'pipe', timeout: 15000,
+    input: JSON.stringify({ ...checkRequest, requestId: randomUUID() }) + '\n',
+  }).trim().split('\n').map(JSON.parse);
+  assert.deepEqual(blocked[1].error, { code: 'desktop-check-policy-required' });
+  await withIsolatedChecks(worktree, async () => {
+    const { result: check } = await call('check.start', params, ref);
+    const checked = await waitForCheck(call, task, check.run_id);
+    assert.equal(checked.status, 'passed');
+    assert.equal(checked.check_policy_digest, profileDigest);
+    const { result: started } = await call('commit.start', commitParams, ref);
+    const committed = await waitForCommit(call, task, started.request_id);
+    assert.equal(committed.result?.status, 'committed', JSON.stringify(committed));
+    assert.equal(runGit(main, ['rev-parse', 'HEAD']), original);
+    assert.notEqual(runGit(worktree, ['rev-parse', 'HEAD']), original);
+  });
+  const runsRoot = join(root, 'state/project-governance/check-runs');
+  const hookEvidence = readdirSync(runsRoot).some(run => {
+    const receipt = join(runsRoot, run, 'result.json');
+    if (!existsSync(receipt)) return false;
+    const result = JSON.parse(readFileSync(receipt, 'utf8'));
+    const original = JSON.parse(readFileSync(join(runsRoot, run, 'run.json'), 'utf8'));
+    return original.root === bound.context.worktree && original.trigger === 'hook' &&
+      result.plan?.stage === 'pre-commit' && result.check_policy_digest === profileDigest;
+  });
+  assert.ok(hookEvidence, 'Expected evidence bound to the registered policy');
+}
+
+// Exercise registered policy tightening and prepare both clients from the installed package.
+export async function verifyRequiredPolicy({
+  root, project, splitProfile, generation, registryPath, consumer, api, parent,
+  desktopGitEnvironment, withIsolatedChecks, candidateFor, waitForCheck, waitForCommit,
+}) {
+  const main = join(root, 'required-policy'), worktree = join(root, 'required-linked'), hooks = join(root, 'required-hooks');
+  const profileDigest = `sha256:${createHash('sha256').update(splitProfile).digest('hex')}`;
+  const runGit = (cwd, args, env = desktopGitEnvironment({})) => execFileSync('/usr/bin/git', ['-C', cwd, ...args], {
+    env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+  }).trim();
+  const entryEnvironment = { ...desktopGitEnvironment({}), XDG_STATE_HOME: process.env.XDG_STATE_HOME };
+  const { configured, prepared, legacyLinked, args } = await enrollRequiredPolicy({
+    root, project, main, worktree, hooks, generation, registryPath, api, profileDigest, splitProfile, runGit, entryEnvironment,
+  });
+  await verifyManagedExecution({
+    root, main, worktree, configured, prepared, legacyLinked, args, entryEnvironment, consumer, api, parent,
+    desktopGitEnvironment, splitProfile, profileDigest, runGit, candidateFor, withIsolatedChecks, waitForCheck, waitForCommit,
+  });
+  writeFileSync(join(root, 'POLICY-CLIENTS.json'), JSON.stringify([configured, prepared].map(selected => ({
+    executable: selected.executable, nodeDigest: selected.nodeDigest, entry: selected.entry, entryDigest: selected.entryDigest,
+    args: [selected.entry, selected.generation, selected.workspace, selected.projectId, selected.registry],
+    cwd: selected.workspace, projectId: selected.projectId, expectedWorktreeId: selected.worktreeId, artifactDigest: selected.artifactDigest,
+    repository: selected.repository, checkPolicy: { profile: splitProfile, digest: profileDigest },
+    writableRoots: [], protectedPaths: [join(root, 'app-state')],
+    environment: { PATH: '/usr/bin:/bin', XDG_STATE_HOME: join(root, 'state') },
+  })), null, 2));
+  console.log('Required check policy blocked missing and changed launches, then passed a linked governed commit');
+}

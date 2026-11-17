@@ -19,8 +19,9 @@ retain authority until an explicit consuming-host migration.
 ## Implemented foundation
 
 `./desktop/v1` exports protocol 1, explicit project enrollment and task operations. The executable
-`project-governance-desktop` takes exactly a verified generation directory, workspace root,
-host-owned project ID and central generation registry path. It refuses to execute outside that generation's installed package. The
+`project-governance-desktop` takes a verified generation directory, workspace root,
+host-owned project ID and central generation registry path. An isolated launch also supplies the
+expected checker policy digest. It refuses to execute outside that generation's installed package. The
 existing package inspector verifies the original archive, dependency graph and installed tree;
 its archive digest and exact runtime version identify the initial capability announcement.
 
@@ -164,6 +165,18 @@ error appears as a failed command with the native error output. This option alon
 a profile for an independently started Git commit. Before enabling broader controller access, the
 host must qualify the Git configuration and hook boundary, bind the required policy to managed
 operations, and launch the check owner where the child can apply its profile.
+
+Trusted enrollment can require one checker policy by passing the SHA-256 digest of the UTF-8
+profile. The canonical repository store records the requirement independently of the Git hook pointer.
+The protected hook registration and launcher must match it. A legacy registration can add the
+requirement by installing a complete new hook directory, publishing the requirement, then switching
+the Git pointer. Re-enrollment and component upgrades preserve the policy. Linked checkouts
+use the primary registration through the common config or their own worktree config.
+Managed checks, commits and the commit hooks refuse missing or different profiles. Native push
+and PR hooks keep their existing authority. The managed entry accepts the digest as a fifth
+argument and announces it only after verifying the profile and registration. The legacy hello omits
+the field. Check records include the applied profile digest. The scoped host uses the returned
+digest to select and verify this entry.
 
 The isolated desktop entry uses the system Git with global and system Git configuration disabled.
 It removes inherited overrides for Git metadata, helper executables, configuration and the macOS
