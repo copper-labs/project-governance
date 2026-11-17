@@ -9,6 +9,7 @@ import assert from 'node:assert/strict';
 import { stageRuntimeArchive } from '../src/runtime-staging.ts';
 import { RuntimeGenerations } from '../src/runtime-generations.ts';
 import { verifyRequiredPolicy } from './verify-desktop-policy.mjs';
+import { verifyIntegrationCandidates } from './verify-desktop-integration.mjs';
 
 // Installed boundary proof is explicit and consumes one already-built, bundled local archive.
 const archive = resolve(process.argv[2] ?? '');
@@ -281,6 +282,7 @@ try {
       root, project, splitProfile, generation: staged.directory, registryPath, consumer, api, parent,
       desktopGitEnvironment, withIsolatedChecks, candidateFor, waitForCheck, waitForCommit,
     });
+    if (splitCheck) await verifyIntegrationCandidates({ root, generation: staged.directory, registryPath, api, splitProfile, desktopGitEnvironment });
     const packageRoot = join(staged.directory, 'node_modules/@organta/project-governance');
     const entry = JSON.parse(readFileSync(join(packageRoot, 'package.json'), 'utf8')).bin['project-governance-desktop'];
     const probe = join(root, 'unexpected-git-helper'), monitor = join(root, 'fsmonitor'), globalConfig = join(root, 'git-global');
@@ -394,7 +396,7 @@ try {
   assert.equal(registry.state().readers.length, 1, JSON.stringify(registry.state()));
   writeFileSync(join(root, 'RESULT.json'), JSON.stringify({ status: 'passed', generation: staged.directory,
     cases: ['hook-rejection', 'selected-commit', 'unrelated-staging', 'no-project-runtime', 'verified-stdio', 'retained-reader-drain', 'authored-hook-preserved', 'hook-tampering-refused', 'active-generation-refused', 'linked-selected-commit', 'foreign-hook-refused', 'stdio-task-replay',
-      ...(splitCheck ? ['linked-standalone-and-hook-check-sandbox', 'stdio-check-sandbox', 'managed-git-config-and-path-refusal', 'required-linked-check-policy', 'worktree-integration-preview'] : [])] }, null, 2));
+      ...(splitCheck ? ['linked-standalone-and-hook-check-sandbox', 'stdio-check-sandbox', 'managed-git-config-and-path-refusal', 'required-linked-check-policy', 'worktree-integration-preview', 'worktree-integration-candidate'] : [])] }, null, 2));
   const packageRoot = join(staged.directory, 'node_modules/@organta/project-governance');
   const entry = join(packageRoot, JSON.parse(readFileSync(join(packageRoot, 'package.json'), 'utf8')).bin['project-governance-desktop']);
   const sha = path => `sha256:${createHash('sha256').update(readFileSync(path)).digest('hex')}`;

@@ -31,6 +31,8 @@ import { isDesktopInstructionOperation, parseProjectInstructionChange, projectIn
 export { applyProjectInstructionChange, parseProjectInstructionSet, projectInstructionSetDigest, ProjectInstructionRefusal } from "../../harness/src/model/project-instructions.ts";
 export type { ProjectInstruction, ProjectInstructionChange, ProjectInstructionEntry, ProjectInstructionReference,
   ProjectInstructionSet } from "../../harness/src/model/project-instructions.ts";
+export { startDesktopIntegrationCandidate, observeDesktopIntegrationCandidate } from "./desktop-integration-candidate.ts";
+export type { DesktopIntegrationCandidateRequest } from "./desktop-integration-candidate.ts";
 
 export const DESKTOP_PROTOCOL_VERSION = 1;
 // Advertise only implemented operations. The complete G1 list is qualified incrementally.

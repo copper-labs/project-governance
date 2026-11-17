@@ -1,5 +1,7 @@
 /** Compare exact branch tips for the trusted desktop preview without updating either checkout. */
 import { spawnSync } from "node:child_process";
+import { lstatSync } from "node:fs";
+import { join } from "node:path";
 import { assertDesktopGitConfiguration, DESKTOP_GIT_EXECUTABLE, desktopGitEnvironment } from "./desktop-git-configuration.ts";
 import { gitOperationAdmission } from "./git-operation-admission.ts";
 
@@ -15,7 +17,7 @@ type IntegrationDisposition = { disposition: "already-integrated" | "fast-forwar
 const oid = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u;
 const environment = { ...desktopGitEnvironment({}), GIT_OPTIONAL_LOCKS: "0" };
 
-function cleanTip(tip: DesktopIntegrationTip, side: "target" | "source") {
+export function cleanIntegrationTip(tip: DesktopIntegrationTip, side: "target" | "source" | "candidate") {
   assertDesktopGitConfiguration(tip.root);
   const git = gitOperationAdmission(tip.root, environment, DESKTOP_GIT_EXECUTABLE);
   if (git.root !== tip.root || git.branch !== tip.ref || git.head !== tip.commit)
@@ -43,7 +45,7 @@ function comparison(root: string, args: string[]) {
 }
 
 function compareTips(target: DesktopIntegrationTip, source: DesktopIntegrationTip,
-  git: ReturnType<typeof cleanTip>): IntegrationDisposition {
+  git: ReturnType<typeof cleanIntegrationTip>): IntegrationDisposition {
   const isAncestor = (ancestor: string, descendant: string) => comparison(target.root, ["merge-base", "--is-ancestor", ancestor, descendant]).status === 0;
   if (isAncestor(source.commit, target.commit))
     return { disposition: "already-integrated", tree: git.text("rev-parse", `${target.commit}^{tree}`) };
@@ -66,12 +68,14 @@ function compareTips(target: DesktopIntegrationTip, source: DesktopIntegrationTi
 export function planDesktopIntegration(target: DesktopIntegrationTip, source: DesktopIntegrationTip) {
   if (target.root === source.root || target.ref === source.ref || [target, source].some(tip =>
     !tip.ref.startsWith("refs/heads/") || !oid.test(tip.commit))) throw new Error("desktop-integration-input-invalid");
-  const targetGit = cleanTip(target, "target"), sourceGit = cleanTip(source, "source");
+  const targetGit = cleanIntegrationTip(target, "target"), sourceGit = cleanIntegrationTip(source, "source");
   const common = targetGit.text("rev-parse", "--path-format=absolute", "--git-common-dir");
   if (common !== sourceGit.text("rev-parse", "--path-format=absolute", "--git-common-dir"))
     throw new Error("desktop-integration-repository-mismatch");
+  if (lstatSync(join(common, "info", "grafts"), { throwIfNoEntry: false }))
+    throw new Error("desktop-integration-grafted-history-unavailable");
   const result = compareTips(target, source, targetGit);
-  cleanTip(target, "target");
-  cleanTip(source, "source");
+  cleanIntegrationTip(target, "target");
+  cleanIntegrationTip(source, "source");
   return { ...result, target, source };
 }
