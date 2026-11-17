@@ -267,8 +267,14 @@ These records live beside the selected runtime registry. They preserve the origi
 locator and common repository key so a device renumbering does not create a new task workspace
 or switch the check policy. Every use with that registry verifies the saved filesystem objects.
 A different object at the same path refuses entry. Setup can record an older registration while
-its original binding still verifies. A legacy registration that already lost that binding needs
-reconciliation before it can acquire the new identity records.
+its original binding still verifies. For a primary checkout that already lost that binding,
+`previewDesktopCheckoutRepair` checks the managed hook owner, selected or immediately previous sealed
+generation, and original filesystem objects. It returns the prior host identity and a digest of
+the exact proposed repair. The trusted host matches the identity to its saved project and asks the
+operator to confirm the original checkout. It then supplies the digest to `prepareDesktopProject`,
+which verifies it again, preserves the original keys and renews the generated hooks. Later setup
+uses the recorded volume identity. A different checkout, owner or changed preview requires
+reconciliation.
 If trusted creation is retrying a reserved branch at a missing destination, it can clear the
 old checkout identity after confirming the old Git administrative object is gone. The new checkout
 gets its own identity. Existing tasks, check results and holds retain their original keys.

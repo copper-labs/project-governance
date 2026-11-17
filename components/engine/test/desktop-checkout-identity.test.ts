@@ -20,14 +20,15 @@ test("trusted desktop enrollment preserves task and hook keys across an observed
   const root = realpathSync(mkdtempSync(join(tmpdir(), "desktop-checkout-identity-")));
   t.after(() => removeRuntimeFixture(root));
   const manifest = JSON.parse(readFileSync("package.json", "utf8"));
-  const staged = stageRuntimeArchive(resolve(archive!), { schema_version: 2, configuration_schema: 1,
+  const stage = (destination: string) => stageRuntimeArchive(resolve(archive!), { schema_version: 2, configuration_schema: 1,
     package: manifest.name, version: manifest.version, node: manifest.engines.node,
     source_commit: execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim(),
     artifact: { url: "https://example.invalid/identity-proof.tgz",
       integrity: `sha512-${createHash("sha512").update(readFileSync(archive!)).digest("base64")}` },
-  }, join(root, "runtime"));
-  const api = await import(pathToFileURL(join(staged.directory,
+  }, join(root, destination));
+  const load = async (directory: string) => await import(pathToFileURL(join(directory,
     "node_modules/@organta/project-governance/dist/engine/src/desktop-api-v1.js")).href) as typeof import("../src/desktop-api-v1.ts");
+  let staged = stage("runtime"), api = await load(staged.directory);
   const project = join(root, "project"), control = join(root, "control"), registry = join(control, "runtime.db");
   mkdirSync(project); mkdirSync(control);
   const git = (cwd: string, ...args: string[]) => execFileSync("/usr/bin/git", ["-C", cwd, ...args], { encoding: "utf8", stdio: "pipe" }).trim();
@@ -36,7 +37,8 @@ test("trusted desktop enrollment preserves task and hook keys across an observed
   git(project, "config", "extensions.worktreeConfig", "true");
   const initial = api.enrollDesktopProject("project", project);
   const hooks = join(control, "hooks");
-  await api.prepareDesktopProject(staged.directory, registry, initial.projectId, project, hooks);
+  const policy = `sha256:${"a".repeat(64)}`;
+  await api.prepareDesktopProject(staged.directory, registry, initial.projectId, project, hooks, policy);
   assert.equal(readdirSync(join(control, "checkout-identities")).length, 2);
   async function call(operation: string, params: Record<string, unknown>, taskId?: string) {
     const owner = new RuntimeGenerations(registry), reader = owner.acquire("checkout-fixture");
@@ -49,7 +51,11 @@ test("trusted desktop enrollment preserves task and hook keys across an observed
   const started = (await call("task.start", { outcome: "Preserve the original task", scope: ["."], acceptance: [], constraints: [] })).result as
     { session: string; task: { taskId: string } };
   const admin = join(project, ".git");
-  const baselineHook = git(project, "config", "--get", "core.hooksPath");
+  let baselineHook = git(project, "config", "--get", "core.hooksPath");
+  const registrationPath = join(baselineHook, "registration.json");
+  const originalRegistration = readFileSync(registrationPath, "utf8");
+  const policyPath = join(admin, "harness", "desktop-check-policy.json");
+  const originalPolicy = readFileSync(policyPath, "utf8");
   const original = Object.getOwnPropertyDescriptor(fs, "statSync")!;
   // Only the legacy device observations change. The packaged UUID reader still inspects the open objects.
   Object.defineProperty(fs, "statSync", { ...original, value: new Proxy(fs.statSync, { apply(target, receiver, args) {
@@ -64,10 +70,54 @@ test("trusted desktop enrollment preserves task and hook keys across an observed
     assert.notEqual(legacy.worktreeId, initial.worktreeId);
     const identities = join(control, "checkout-identities"), aside = join(control, "fixture-identities");
     renameSync(identities, aside);
-    try {
-      await assert.rejects(api.prepareDesktopProject(staged.directory, registry, initial.projectId, project, hooks), /desktop-hook-project-changed/u);
-      assert.equal(git(project, "config", "--get", "core.hooksPath"), baselineHook);
-    } finally { renameSync(aside, identities); }
+    const preview = (projectId = initial.projectId, hookPath = hooks) =>
+      api.previewDesktopCheckoutRepair(staged.directory, registry, projectId, project, hookPath);
+    const repair = (confirmation: string, hookPath = hooks, wantedPolicy?: string) =>
+      api.prepareDesktopProject(staged.directory, registry, initial.projectId, project, hookPath, wantedPolicy, confirmation);
+    await assert.rejects(api.prepareDesktopProject(staged.directory, registry, initial.projectId, project, hooks), /desktop-check-policy-registration-changed/u);
+    assert.throws(() => preview("different-project"), /desktop-checkout-repair-owner-changed/u);
+    assert.throws(() => preview(initial.projectId, join(root, "foreign-hooks")), /desktop-checkout-repair-owner-changed/u);
+    const proposal = preview();
+    const [rootDev, rootIno, , commonDev, commonIno] = initial.filesystemIdentity.split(":");
+    assert.equal(proposal.projectIdentity, `${rootDev}:${rootIno}:${commonDev}:${commonIno}`);
+    await assert.rejects(repair("unconfirmed"), /desktop-checkout-repair-confirmation-changed/u);
+    await assert.rejects(repair(proposal.confirmation, hooks + "/"), /desktop-hook-directory-invalid/u);
+    const unknownRegistry = join(control, "unknown.db");
+    await assert.rejects(api.prepareDesktopProject(staged.directory, unknownRegistry, initial.projectId, project, hooks, undefined,
+      proposal.confirmation), /desktop-checkout-repair-unavailable/u);
+    assert.equal(fs.existsSync(unknownRegistry), false);
+    await assert.rejects(repair(proposal.confirmation, join(control, "changed-hook-destination")), /desktop-checkout-repair-confirmation-changed/u);
+    await assert.rejects(repair(proposal.confirmation, hooks, `sha256:${"b".repeat(64)}`), /desktop-checkout-repair-confirmation-changed/u);
+    git(project, "branch", "-m", "after-preview");
+    await assert.rejects(repair(proposal.confirmation), /desktop-checkout-repair-confirmation-changed/u);
+    git(project, "branch", "-m", initial.context.branch!);
+    assert.equal(readFileSync(registrationPath, "utf8"), originalRegistration);
+    assert.equal(git(project, "config", "--get", "core.hooksPath"), baselineHook);
+    assert.equal(fs.existsSync(identities), false);
+    const beforeUpgrade = preview();
+    const successor = stage("successor");
+    const owner = new RuntimeGenerations(registry);
+    try { owner.activate(successor.directory, 1); } finally { owner.close(); }
+    staged = successor; api = await load(staged.directory);
+    await assert.rejects(repair(beforeUpgrade.confirmation), /desktop-checkout-repair-confirmation-changed/u);
+    // Resume after the repository record reached disk, but before the checkout record did.
+    mkdirSync(identities, { mode: 0o700 });
+    const repository = readdirSync(aside).find(name => name.startsWith("repository-"))!;
+    cpSync(join(aside, repository), join(identities, repository));
+    const confirmation = preview().confirmation;
+    const repaired = await repair(confirmation);
+    assert.equal(repaired.worktreeId, initial.worktreeId);
+    assert.equal(repaired.repository.filesystemIdentity, initial.commonFilesystemIdentity);
+    assert.notEqual(repaired.hooksDirectory, baselineHook);
+    assert.equal(repaired.checkPolicyDigest, policy);
+    assert.equal(readFileSync(policyPath, "utf8"), originalPolicy);
+    assert.equal(readFileSync(registrationPath, "utf8"), originalRegistration);
+    // Resume after both records reached disk and the prior managed hooks are still selected.
+    git(project, "config", "--worktree", "core.hooksPath", baselineHook);
+    assert.equal((await repair(confirmation)).hooksDirectory, repaired.hooksDirectory);
+    baselineHook = repaired.hooksDirectory;
+    assert.throws(preview, /desktop-checkout-repair-unavailable/u);
+    for (const file of readdirSync(aside)) assert.equal(readFileSync(join(identities, file), "utf8"), readFileSync(join(aside, file), "utf8"));
     const verified = api.enrollDesktopProject(initial.projectId, project, registry);
     assert.deepEqual(verified, initial);
     const prepared = await api.prepareDesktopProject(staged.directory, registry, initial.projectId, project, hooks);
@@ -96,4 +146,7 @@ test("trusted desktop enrollment preserves task and hook keys across an observed
   renameSync(admin, former); cpSync(former, admin, { recursive: true });
   assert.throws(() => api.enrollDesktopProject(initial.projectId, project, registry), /desktop-checkout-identity-changed/u);
   assert.equal(git(project, "config", "--get", "core.hooksPath"), baselineHook);
+  renameSync(join(control, "checkout-identities"), join(control, "restored-identities"));
+  assert.throws(() => api.previewDesktopCheckoutRepair(staged.directory, registry, initial.projectId, project, hooks),
+    /desktop-checkout-repair-object-changed/u);
 });

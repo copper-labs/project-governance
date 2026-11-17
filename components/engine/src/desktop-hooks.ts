@@ -2,11 +2,13 @@
  * Authored hooks remain untouched; canonical check handlers still enforce every supported stage. */
 import { execFileSync } from "node:child_process";
 import { closeSync, fsyncSync, linkSync, openSync, realpathSync, mkdirSync, mkdtempSync, lstatSync, readdirSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
-import { dirname, join, relative, isAbsolute } from "node:path";
+import { basename, dirname, join, relative, isAbsolute } from "node:path";
 import { randomUUID } from "node:crypto";
 import { enrollDesktopProject, type DesktopEnrollment } from "./desktop-api-v1.ts";
 import { type DesktopRuntime, desktopRuntimeFromReader, withDesktopRuntime, activeDesktopRuntime, desktopRuntimeReader, desktopWorktreeIdentity } from "./desktop-runtime.ts";
-import { publishDesktopCheckoutIdentity } from "./desktop-checkout-identity.ts";
+import { assertDesktopIdentityStorage, desktopCheckoutIdentityExists, publishDesktopCheckoutIdentity, readDesktopCheckoutAlias } from "./desktop-checkout-identity.ts";
+import { observeFilesystemObject } from "./filesystem-object.ts";
+import { inspectRuntimeGeneration } from "./runtime-inspection.ts";
 import { withEnrolledWorkContext } from "../../harness/src/store/location.ts";
 import { RuntimeGenerations } from "./runtime-generations.ts";
 import { GIT_HOOKS, gitHookLauncher, type GitHook } from "./git-hooks.ts";
@@ -38,6 +40,13 @@ function hookText(registration: DesktopHookRegistration, hook: GitHook) {
 function checkOutside(root: string, path: string) {
   const rel = relative(root, path);
   if (!(rel === ".." || rel.startsWith("../") || isAbsolute(rel))) throw new Error("desktop-hook-authority-inside-project");
+}
+
+function canonicalHookDirectory(path: string) {
+  const name = basename(path);
+  if (!isAbsolute(path) || !name || name === "." || name === ".." || path.endsWith("/") || /[\x00-\x1f\x7f]/u.test(path))
+    throw new Error("desktop-hook-directory-invalid");
+  return join(realpathSync(dirname(path)), name);
 }
 
 function assertAdoptableHooks(directory: string, managed = false) {
@@ -101,6 +110,79 @@ function readHookRegistration(root: string, isolatedChecks: boolean) {
   const registration = JSON.parse(narrativeFile(directory, "registration.json")) as DesktopHookRegistration;
   if (registration.version !== 1 || registration.directory !== directory) throw new Error("desktop-hook-registration-mismatch");
   return registration;
+}
+
+/** An older registration can recover its keys once the trusted operator confirms the original checkout. */
+export function inspectLegacyCheckoutRepair(projectId: string, runtime: DesktopRuntime, hooksDirectory: string, previous: string | null,
+    resuming = false) {
+  const { root, registry } = runtime;
+  if (process.platform !== "darwin" || !resuming && desktopCheckoutIdentityExists(registry, root))
+    throw new Error("desktop-checkout-repair-unavailable");
+  const registration = readHookRegistration(root, true);
+  const { enrollment: old, runtime: owner, node, directory, checkPolicyDigest } = registration;
+  const destination = canonicalHookDirectory(hooksDirectory);
+  if (dirname(directory) !== dirname(destination) || old.projectId !== projectId ||
+      old.context.worktree !== root || owner.root !== root || owner.registry !== registry || owner.kind !== "desktop" ||
+      !isAbsolute(node) || /[\x00-\x1f\x7f]/u.test(node) ||
+      !(owner.revision === runtime.revision && owner.directory === runtime.directory ||
+        owner.revision === runtime.revision - 1 && owner.directory === previous))
+    throw new Error("desktop-checkout-repair-owner-changed");
+  const installed = inspectRuntimeGeneration(owner.directory);
+  if (installed.directory !== owner.directory || installed.lockDigest !== owner.lockDigest)
+    throw new Error("desktop-checkout-repair-owner-changed");
+  if (checkPolicyDigest !== undefined) assertDesktopGitConfiguration(root);
+  assertGeneratedHooks(registration, true);
+
+  const current = enrollDesktopProject(projectId, root, null);
+  const common = current.commonDirectory;
+  assertDesktopIdentityStorage(registry, root, common);
+  if (old.linked || current.linked || old.commonDirectory !== common || old.database !== current.database ||
+      old.worktreeId !== digest(old.context.locator) ||
+      repositoryCheckPolicy(old) !== validateDesktopCheckPolicyDigest(checkPolicyDigest))
+    throw new Error("desktop-checkout-repair-owner-changed");
+  const filesystemParts = /^(-?[0-9]+):([0-9]+):([0-9]+):(-?[0-9]+):([0-9]+):([0-9]+)$/u;
+  const priorParts = filesystemParts.exec(old.filesystemIdentity);
+  const currentParts = filesystemParts.exec(current.filesystemIdentity);
+  const objects = { rootObject: observeFilesystemObject(root), commonObject: observeFilesystemObject(common) };
+  if (!priorParts || !currentParts || !objects.rootObject || !objects.commonObject ||
+      old.commonFilesystemIdentity !== priorParts.slice(4, 7).join(":") ||
+      old.filesystemIdentity === current.filesystemIdentity ||
+      old.context.locator.replace(/^fs:-?[0-9]+:/u, "") !== current.context.locator.replace(/^fs:-?[0-9]+:/u, "") ||
+      old.context.locator.split(":").slice(0, 3).join(":") !== `fs:${priorParts[4]}:${priorParts[5]}` ||
+      priorParts[2] !== objects.rootObject.inode || priorParts[3] !== objects.rootObject.birth ||
+      priorParts[5] !== objects.commonObject.inode || priorParts[6] !== objects.commonObject.birth ||
+      currentParts[2] !== priorParts[2] || currentParts[3] !== priorParts[3] ||
+      currentParts[5] !== priorParts[5] || currentParts[6] !== priorParts[6])
+    throw new Error("desktop-checkout-repair-object-changed");
+
+  const rootIdentity = priorParts.slice(1, 4).join(":");
+  const existing = readDesktopCheckoutAlias(registry, root, common, common);
+  if (existing && (existing.rootIdentity !== rootIdentity || existing.commonIdentity !== old.commonFilesystemIdentity ||
+      existing.locator !== old.context.locator))
+    throw new Error("desktop-checkout-repair-object-changed");
+  const selection = { root, registry, revision: runtime.revision, directory: runtime.directory, lockDigest: runtime.lockDigest };
+  return { confirmation: digest({ registration, selection, destination, current, objects }), objects, registration,
+    projectIdentity: [priorParts[1], priorParts[2], priorParts[4], priorParts[5]].join(":"),
+    rootIdentity };
+}
+
+/** Publish the original keys through the same enrollment owner after rechecking the confirmed preview. */
+export function saveLegacyCheckoutIdentity(projectId: string, runtime: DesktopRuntime, hooksDirectory: string, previous: string | null,
+    confirmation: string, requestedPolicy?: string) {
+  const repair = inspectLegacyCheckoutRepair(projectId, runtime, hooksDirectory, previous, true);
+  const { enrollment, checkPolicyDigest } = repair.registration;
+  if (repair.confirmation !== confirmation || requestedPolicy !== undefined && requestedPolicy !== checkPolicyDigest)
+    throw new Error("desktop-checkout-repair-confirmation-changed");
+  const common = enrollment.commonDirectory;
+  publishDesktopCheckoutIdentity({ registry: runtime.registry, root: runtime.root, admin: common, common,
+    rootIdentity: repair.rootIdentity, commonIdentity: enrollment.commonFilesystemIdentity, locator: enrollment.context.locator,
+  }, objects => {
+    if (digest(objects) !== digest(repair.objects) ||
+        inspectLegacyCheckoutRepair(projectId, runtime, hooksDirectory, previous, true).confirmation !== confirmation)
+      throw new Error("desktop-checkout-repair-confirmation-changed");
+  });
+  if (!desktopCheckoutIdentityExists(runtime.registry, runtime.root)) throw new Error("desktop-checkout-repair-unavailable");
+  return checkPolicyDigest;
 }
 
 function inspectHookConfiguration(workspace: string, expectedRuntime?: DesktopRuntime, isolatedChecks = false,
@@ -211,7 +293,7 @@ export function installDesktopHooks(enrollment: DesktopEnrollment, runtime: Desk
   const publishIdentity = () => saveCheckoutIdentity(enrollment, runtime.registry);
   const isolated = checkPolicyDigest !== undefined;
   if (isolated) assertDesktopGitConfiguration(root);
-  directory = join(realpathSync(dirname(directory)), directory.split("/").at(-1)!);
+  directory = canonicalHookDirectory(directory);
   const node = realpathSync(process.execPath), hookRoot = dirname(directory);
   checkOutside(root, directory);
   const previousHooksPath = configured(root, false, isolated);

@@ -20,7 +20,7 @@ import { RuntimeGenerations } from "./runtime-generations.ts";
 import { activeDesktopRuntime, withDesktopRuntime, desktopRuntimeFromReader, desktopRuntimeCheckSandbox, desktopRuntimeReader, desktopWorktreeIdentity } from "./desktop-runtime.ts";
 import { assertDesktopGitConfiguration, assertDesktopGitEnvironment, assertDesktopGitIdentity, desktopGitEnvironment, DESKTOP_GIT_EXECUTABLE, DESKTOP_GIT_HOOKS_REFUSED, DESKTOP_GIT_REFUSALS } from "./desktop-git-configuration.ts";
 import { DESKTOP_CHECK_POLICY_REQUIRED, requireDesktopCheckPolicy } from "./desktop-check-sandbox.ts";
-import { inspectDesktopHooks, installDesktopHooks, registeredDesktopCheckPolicy } from "./desktop-hooks.ts";
+import { inspectDesktopHooks, inspectLegacyCheckoutRepair, installDesktopHooks, registeredDesktopCheckPolicy, saveLegacyCheckoutIdentity } from "./desktop-hooks.ts";
 import { fileURLToPath } from "node:url";
 import { upgradeDesktopGeneration, type DesktopUpgrade } from "./desktop-upgrade.ts";
 import { Store } from "../../harness/src/store/store.ts";
@@ -69,12 +69,12 @@ function verifyStorePath(path: string, directory: boolean) {
 }
 
 /** Trusted host enrollment, not a model operation. No runtime or database comes from request bytes. */
-export function enrollDesktopProject(projectId: string, root: string, registry = desktopRuntimeReader()?.registry): DesktopEnrollment {
+export function enrollDesktopProject(projectId: string, root: string, registry: string | null | undefined = desktopRuntimeReader()?.registry): DesktopEnrollment {
   text(projectId, "project ID", 160);
   root = realpathSync(root);
   if (realpathSync(git(root, ["rev-parse", "--show-toplevel"])) !== root) throw new Error("desktop-project-root-required");
   const commonDirectory = realpathSync(git(root, ["rev-parse", "--path-format=absolute", "--git-common-dir"]));
-  if (registry !== undefined && process.platform === "darwin") assertDesktopIdentityStorage(registry, root, commonDirectory);
+  if (registry != null && process.platform === "darwin") assertDesktopIdentityStorage(registry, root, commonDirectory);
   const { gitDirectory: admin, locator, rootIdentity, commonIdentity } = desktopWorktreeIdentity(root, commonDirectory, registry);
   const branch = spawnSync("/usr/bin/git", ["-C", root, "symbolic-ref", "--short", "--quiet", "HEAD"], {
     encoding: "utf8", timeout: 5000, env: { PATH: "/usr/bin:/bin", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" },
@@ -85,7 +85,7 @@ export function enrollDesktopProject(projectId: string, root: string, registry =
   verifyStorePath(storeDirectory, true);
   verifyStorePath(join(storeDirectory, "desktop-requests"), true);
   for (const suffix of ["", "-wal", "-shm", "-journal"]) verifyStorePath(`${database}${suffix}`, false);
-  const commonFilesystemIdentity = commonIdentity ?? (registry === undefined ? undefined : readDesktopRepositoryAlias(registry, commonDirectory)) ?? identity(commonDirectory);
+  const commonFilesystemIdentity = commonIdentity ?? (registry == null ? undefined : readDesktopRepositoryAlias(registry, commonDirectory)) ?? identity(commonDirectory);
   return { projectId, worktreeId: digest(context.locator), context, commonDirectory, database,
     filesystemIdentity: `${rootIdentity ?? identity(root)}:${commonFilesystemIdentity}`, commonFilesystemIdentity, linked: admin !== commonDirectory };
 }
@@ -234,16 +234,17 @@ export { installDesktopHooks, inspectDesktopHooks } from "./desktop-hooks.ts";
 export { withDesktopRuntime, desktopRuntimeFromReader } from "./desktop-runtime.ts";
 
 /** Trusted application setup only. It cannot select a new generation over existing readers/state. */
-function desktopSelection(generation: string, registryPath: string, maintenanceToken?: string) {
+function desktopSelection(generation: string, registryPath: string, maintenanceToken?: string, initialize = true) {
   const installed = inspectRuntimeGeneration(generation);
   const packageRoot = join(installed.directory, "node_modules/@organta/project-governance");
   if (realpathSync(fileURLToPath(import.meta.url)) !== join(packageRoot, "dist/engine/src/desktop-api-v1.js")) {
     throw new Error("desktop-setup-package-mismatch");
   }
+  if (!initialize) assertCheckoutRepairRegistry(registryPath);
   const registry = new RuntimeGenerations(registryPath);
   try {
     const current = registry.state();
-    if (current.directory === null && current.revision === 0) registry.activate(installed.directory, 0);
+    if (initialize && current.directory === null && current.revision === 0) registry.activate(installed.directory, 0);
     else if (current.directory !== installed.directory) throw new Error("desktop-generation-migration-required");
     if (registry.state().maintenance && registry.state().maintenance?.token !== maintenanceToken) throw new Error("desktop-runtime-maintenance");
     const entry = join(packageRoot, "dist/engine/src/desktop-stdio.js");
@@ -270,20 +271,51 @@ export async function upgradeDesktopRuntime(generation: string, registryPath: st
   return selection!;
 }
 
-/** New enrollments only. Existing project-local owners require a deliberate consuming-host cutover. */
-export async function prepareDesktopProject(generation: string, registryPath: string, projectId: string, workspace: string, hooksDirectory: string,
-  checkPolicyDigest?: string) {
+/** Trusted host preview for a legacy registration whose device number changed before enrollment recorded a volume. */
+export function previewDesktopCheckoutRepair(generation: string, registryPath: string, projectId: string, workspace: string,
+    hooksDirectory: string) {
+  workspace = desktopSetupWorkspace(workspace);
+  assertCheckoutRepairRegistry(registryPath);
+  const registry = new RuntimeGenerations(registryPath);
+  try {
+    const reader = registry.acquire(`desktop-enrollment-preview:${projectId}`);
+    try {
+      if (realpathSync(generation) !== reader.directory) throw new Error("desktop-generation-migration-required");
+      const runtime = desktopRuntimeFromReader(workspace, { kind: "desktop", registry: registryPath, ...reader });
+      const { confirmation, projectIdentity, registration } = inspectLegacyCheckoutRepair(projectId, runtime, hooksDirectory, registry.state().previous);
+      return { confirmation, projectIdentity, commonDirectory: registration.enrollment.commonDirectory };
+    } finally { registry.release(reader.token, reader.owner); }
+  } finally { registry.close(); }
+}
+
+function assertCheckoutRepairRegistry(path: string) {
+  const info = lstatSync(path, { throwIfNoEntry: false });
+  if (!info?.isFile() || info.nlink !== 1 || realpathSync(path) !== path)
+    throw new Error("desktop-checkout-repair-unavailable");
+  RuntimeGenerations.observeReaders(path);
+}
+
+function desktopSetupWorkspace(workspace: string) {
   workspace = realpathSync(workspace);
   if (existsSync(join(workspace, ".governance")) || existsSync(join(workspace, "config/governance/runtime.lock.yaml"))) {
     throw new Error("desktop-project-cutover-required");
   }
-  const runtime = initializeDesktopRuntime(generation, registryPath);
+  return workspace;
+}
+
+/** Existing project-local owners require a deliberate consuming-host cutover. */
+export async function prepareDesktopProject(generation: string, registryPath: string, projectId: string, workspace: string, hooksDirectory: string,
+  checkPolicyDigest?: string, repairConfirmation?: string) {
+  workspace = desktopSetupWorkspace(workspace);
+  const runtime = desktopSelection(generation, registryPath, undefined, repairConfirmation === undefined);
   const registry = new RuntimeGenerations(runtime.registry), reader = registry.acquire(`desktop-enrollment:${projectId}`);
   try {
     return await withDesktopRuntime(workspace, { kind: "desktop", registry: runtime.registry, ...reader }, async () => {
-      const binding = enrollDesktopProject(projectId, workspace);
       const active = desktopRuntimeFromReader(workspace, { kind: "desktop", registry: runtime.registry, ...reader });
-      const installedHooks = installDesktopHooks(binding, active, hooksDirectory, checkPolicyDigest);
+      const policy = repairConfirmation === undefined ? checkPolicyDigest
+        : saveLegacyCheckoutIdentity(projectId, active, hooksDirectory, registry.state().previous, repairConfirmation, checkPolicyDigest);
+      const binding = enrollDesktopProject(projectId, workspace);
+      const installedHooks = installDesktopHooks(binding, active, hooksDirectory, policy);
       // Initialize the common store before independent controllers contend for their first task.
       if (installedHooks.checkPolicyDigest !== undefined && !existsSync(binding.database)) new Store(binding.database).close();
       return { ...runtime, projectId, workspace, worktreeId: binding.worktreeId, hooksDirectory: installedHooks.directory,

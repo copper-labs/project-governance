@@ -4,7 +4,7 @@ import { closeSync, fsyncSync, linkSync, lstatSync, openSync, realpathSync, unli
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { readCheckRecord } from "./check-status.ts";
 import { digest, durableJson } from "./core.ts";
-import { observeFilesystemObject } from "./filesystem-object.ts";
+import { observeFilesystemObject, type FilesystemObjectIdentity } from "./filesystem-object.ts";
 
 const ownerOnly = (mode: number) => (mode & 0o077) === 0;
 const legacyIdentity = /^-?[0-9]+:[0-9]+:[0-9]+$/u;
@@ -92,7 +92,7 @@ function publishAnchor(path: string, record: Record<string, unknown>) {
 /** Called after trusted setup verifies the enrollment and the generated Git hook owner. */
 export function publishDesktopCheckoutIdentity(input: {
   registry: string; root: string; admin: string; common: string; rootIdentity: string; commonIdentity: string; locator: string;
-}, verify: () => void) {
+}, verify: (objects: { rootObject: FilesystemObjectIdentity; commonObject: FilesystemObjectIdentity }) => void) {
   const { registry, root, admin, common, rootIdentity, commonIdentity, locator } = input;
   if (!legacyIdentity.test(rootIdentity) || !legacyIdentity.test(commonIdentity) || !legacyLocator.test(locator))
     throw new Error("desktop-checkout-identity-record-invalid");
@@ -101,7 +101,7 @@ export function publishDesktopCheckoutIdentity(input: {
   if (!commonObject || !rootObject) return;
   const adminObject = admin === common ? commonObject : observeFilesystemObject(admin);
   if (!adminObject) return;
-  verify();
+  verify({ rootObject, commonObject });
   publishAnchor(identityPath(registry, "repository", common), { version: 1, common, object: commonObject, identity: commonIdentity });
   publishAnchor(identityPath(registry, "checkout", root), { version: 1, root, admin, common, rootIdentity, commonIdentity, locator,
     rootObject, ...(admin !== common && { adminObject }) });
