@@ -148,15 +148,15 @@ The inventory leaves checker-owned
 artifacts and control receipts with their original owners. It records file identities and apparent
 bytes for inspection. A missing inventory, changed identity or uncertain result leaves the payload
 unqualified for retirement. A missing recorded workspace is reported as unavailable. Observation
-gives no consent to reclaim files. Version 2 inventories are published before the terminal result.
-This ordering lets readers observe the inventory before opening any payload files. Earlier
-inventories cannot enter retirement through the new owner.
+gives no consent to reclaim files. Version 3 inventories are published before the terminal result.
+They bind the machine, payload parent directories and original check and dispatch controls. The ordering lets readers
+observe the inventory before opening payload files. Earlier inventories remain outside retirement.
 
 Explicit output and new plan proof register readers before accessing a managed payload. The plan
 writer retains its reader through durable publication of the updated plan. A retention writer
 defers while readers or another writer have a claim. It keeps the inventory and control receipts,
-including after retirement. Older runs without an inventory remain outside retirement. A crashed
-claim stays visible for reconciliation. Historical plan validation remains read-only. It checks a
+including after retirement. Older runs without an inventory remain outside retirement. Historical
+plan validation remains read-only. It checks a
 retained snapshot or explains a known absence through the availability record. Ordinary status reads
 the terminal record without opening the payload.
 Live output and fresh proof need write access to register a claim in a managed run. If registration
@@ -167,7 +167,25 @@ provides the exact inventory identity and changes one named hold with other writ
 can continue while a hold changes. Releasing
 one hold preserves the other claims. The hold record is bound to the original result digest.
 Reading an invalid record fails inspection. These controls remain internal to the runtime until
-the host's authorization and retirement paths are integrated.
+the host's authorization and retention policy are integrated.
+
+The internal retirement operation requires the exact inventory identity and a stable operation ID.
+It verifies that the check runner has exited and the recorded runtime reservation has been released.
+Contending operations can clear an empty claim from the same machine after observing that its PID
+is absent. An unknown or reused PID continues to protect the payload. The operation rechecks holds and file identities under
+exclusion, then durably records the intent. It moves each inventoried file to a private quarantine on
+the same volume. The file must still match its recorded identity before the owner unlinks it.
+Retirement checks the original parent and the file's device, inode, creation time, size,
+modification time and single-link ownership. Metadata-only changes can pass these checks.
+This check establishes file identity within the private local allocation.
+
+Retry the same operation after an interruption. The pending record binds the quarantine and the
+unchanged inventory and records that the original owner checks passed. A substituted file stays
+in quarantine for reconciliation. After removal and
+directory synchronization, the record reports `expired` while the original result remains available.
+The receipt counts the apparent bytes unlinked in that attempt. Files already absent on recovery and
+physical space reclaimed are separate observations. Retirement remains internal until the host
+connects its policy and qualifies the installed reader and writer together.
 
 Compiled public-export proof uses a real temporary project: required local context, an unstaged
 valid/fault/corrected checker sequence, stale candidate rejection, cross-task run rejection and

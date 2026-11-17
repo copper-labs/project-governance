@@ -7,10 +7,20 @@ import { digest, text } from "./core.ts";
 
 export const RUNTIME_MAINTENANCE_MESSAGE = "Runtime admission stopped for maintenance";
 export interface InstallationStartupReader { token:string; owner:string; revision:number; directory:string }
+const selectReaders = "SELECT token,revision,owner FROM readers ORDER BY token";
 
 /** Installation coordination only; task state and execution authority remain in their existing ledgers. */
 export class RuntimeGenerations {
   readonly #db: DatabaseSync;
+  static observeReaders(path: string) {
+    const db = new DatabaseSync(path, { readOnly: true });
+    try {
+      const version = Number(db.prepare("PRAGMA user_version").get()!["user_version"]);
+      if (![1, 2, 3, 4, 5, 6, 7].includes(version)) throw new Error("Unsupported installation protocol");
+      if (!db.prepare("SELECT id FROM current WHERE id=1").get()) throw new Error("Unknown installation registry");
+      return db.prepare(selectReaders).all();
+    } finally { db.close(); }
+  }
   constructor(path: string) {
     mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
     if (existsSync(path) && lstatSync(path).isSymbolicLink()) throw new Error("Generation registry cannot be a symlink");
@@ -45,7 +55,7 @@ export class RuntimeGenerations {
     return { revision: Number(row.revision), directory: row.directory as string | null,
       previous: row.previous as string | null, written: row.written === 1,
       maintenance: this.#db.prepare("SELECT token,owner FROM maintenance WHERE id=1").get() ?? null,
-      readers: this.#db.prepare("SELECT token,revision,owner FROM readers ORDER BY token").all() };
+      readers: this.#db.prepare(selectReaders).all() };
   }
   #transaction<T>(operation: () => T): T {
     this.#db.exec("BEGIN IMMEDIATE");

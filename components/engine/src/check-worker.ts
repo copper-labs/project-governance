@@ -51,8 +51,9 @@ export function dispatchChecks(packs: Packs, plan: ValidationPlan, request: Omit
   const environment = { ...commandEnvironment({}), ...selectedCredentialEnvironment(packs, plan) };
   const root = options.root ?? checkRunRoot(); mkdirSync(root, { recursive: true, mode: 0o700 });
   const runsRoot = realpathSync(root), id = randomUUID(), directory = join(runsRoot, id); mkdirSync(directory, { mode: 0o700 });
+  const generation = retainRuntimeReader(`check:${id}`, { workspace: request.subject.root, stage: request.stage });
   const work: CheckWork = { version: 1, ...observation, id, root: request.subject.root, runsRoot, assetsRoot: request.assets.root, workerDigest: fileDigest(WORKER),
-    generation: retainRuntimeReader(`check:${id}`, { workspace: request.subject.root, stage: request.stage }),
+    generation: generation && { ...generation, registry: realpathSync(generation.registry) },
     ...(checkSandbox === undefined ? {} : { checkSandbox, checkTools: desktopRuntimeCheckTools() }),
     ...(options.decisionContext ? { decisionContext: options.decisionContext } : {}),
     ...(options.taskBinding ? { taskBinding: options.taskBinding } : {}),

@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import { appendFileSync, existsSync, linkSync, mkdtempSync, realpathSync, renameSync, writeFileSync, readFileSync, rmSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
@@ -16,6 +17,7 @@ import { PackagedCheckerAssets } from "../src/checker-assets.ts";
 import { inspectEvidenceManifest } from "../src/evidence-manifest.ts";
 import { CHECK_PAYLOAD_MANIFEST, claimCheckPayload, inspectCheckPayload, setCheckPayloadHold } from "../src/check-payload.ts";
 import { CHECK_PAYLOAD_AVAILABILITY } from "../src/check-status.ts";
+import { retireCheckPayload } from "../src/check-payload-retirement.ts";
 import { digest, durableJson } from "../src/core.ts";
 const defaults = fileURLToPath(new URL("../../../src/project_governance_runtime/defaults/", import.meta.url));
 
@@ -71,6 +73,7 @@ test("custom pack receives captured packet bytes and durable terminal evidence",
     assert.throws(() => inspectCheckPayload(runs, result.run_id, runs), /workspace binding/);
 
     const holdRequest = { root: runs, runId: result.run_id, workspace: root, inventory: observed.identity };
+    assert.throws(() => retireCheckPayload({ ...holdRequest, operationId: randomUUID() }), /runner PID remains present/);
     const release = { kind: "release" as const, id: "release-1" }, operator = { kind: "operator" as const, id: "manual" };
     assert.throws(() => setCheckPayloadHold({ ...holdRequest, inventory: digest("previous preview"), hold: release, retain: true }), /inventory changed/);
     assert.deepEqual(setCheckPayloadHold({ ...holdRequest, hold: release, retain: true }), [release]);
@@ -100,7 +103,7 @@ test("custom pack receives captured packet bytes and durable terminal evidence",
     durableJson(file, { ...observed.manifest, version: 1 });
     assert.deepEqual(inspect(), { state: "unrecorded", runId: result.run_id });
     durableJson(file, { ...observed.manifest, files: [...observed.manifest.files, { path: "result.json" }] });
-    assert.throws(inspect, /files changed/);
+    assert.throws(inspect, /Invalid check payload file set/);
     rmSync(file);
     assert.deepEqual(inspect(), { state: "unrecorded", runId: result.run_id });
     writeFileSync(file, originalInventory);

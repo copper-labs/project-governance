@@ -1,0 +1,147 @@
+/** Retire only an exact inventoried payload under the native check owner's exclusion. */
+import { closeSync, constants, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, realpathSync, renameSync, rmdirSync, unlinkSync } from "node:fs";
+import { dirname, isAbsolute, join } from "node:path";
+import { digest, durableJson, object } from "./core.ts";
+import { CHECK_PAYLOAD_AVAILABILITY, readCheckRecord } from "./check-status.ts";
+import { bindCheckPayloadInventory, checkPayloadDirectory, checkPayloadId, claimCheckPayload,
+  matchesOriginalCheckPayloadFile, observedCheckPayloadProcesses, observeCheckPayloadFile, type CheckPayloadDirectory, type CheckPayloadFile } from "./check-payload.ts";
+import { RuntimeGenerations } from "./runtime-generations.ts";
+
+interface RetirementRequest { root: string; workspace: string; runId: string; inventory: string; operationId: string }
+type Inventory = Extract<ReturnType<typeof bindCheckPayloadInventory>, { state: "bound" }>;
+
+function requireInventory(options: RetirementRequest) {
+  const inventory = bindCheckPayloadInventory(options.root, options.runId, options.workspace);
+  if (inventory.state !== "bound" || inventory.identity !== options.inventory) throw new Error("Check payload preview identity changed or is unavailable");
+  if (inventory.holds.length) throw new Error("Check payload has a retained hold");
+  return inventory;
+}
+
+function verifyDetachedReaderReleased(inventory: Inventory) {
+  const work = inventory.dispatch;
+  if (!work) return;
+  if (work.version !== 1 || work.id !== inventory.runId || work.root !== inventory.intent.root || work.runsRoot !== dirname(inventory.directory) ||
+      digest(work.plan) !== digest(inventory.intent.plan) || digest(work.scope) !== digest(inventory.intent.scope))
+    throw new Error("Detached check dispatch binding differs");
+  if (work.generation === null) return;
+  const reader = object(work.generation, "detached check reservation");
+  const registry = reader.registry;
+  if (reader.owner !== `check:${inventory.runId}` || typeof reader.token !== "string" || !checkPayloadId.test(reader.token) ||
+      typeof registry !== "string" || !isAbsolute(registry) || !lstatSync(registry).isFile() || realpathSync(registry) !== registry)
+    throw new Error("Detached check reservation binding differs");
+  if (RuntimeGenerations.observeReaders(registry).some(row => row.token === reader.token || row.owner === reader.owner))
+    throw new Error("Detached check still holds its runtime reservation");
+}
+
+function observe(path: string, allocation: CheckPayloadDirectory, parentIdentity: string) {
+  try {
+    const observed = observeCheckPayloadFile(path, allocation);
+    if (observed.parentIdentity !== parentIdentity) throw new Error("Check payload parent directory identity changed");
+    return observed;
+  }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      // Only an absent file in its intact parent can advance a pending operation.
+      if (digest(checkPayloadDirectory(dirname(path))) !== parentIdentity) throw new Error("Check payload parent directory identity changed");
+      return;
+    }
+    throw error;
+  }
+}
+
+function observeEntry(inventory: Inventory, quarantine: string, quarantineDigest: string, file: CheckPayloadFile, index: number) {
+  const original = join(inventory.directory, file.path), moved = join(quarantine, String(index));
+  const source = observe(original, inventory.allocation, file.parentIdentity), staged = observe(moved, inventory.allocation, quarantineDigest);
+  if (source && !matchesOriginalCheckPayloadFile(source, file) ||
+      staged && (staged.moveIdentity !== file.moveIdentity || staged.bytes !== file.bytes) || source && staged)
+    throw new Error("Check payload or quarantined file identity changed");
+  return { original, moved, source, staged };
+}
+
+function syncDirectory(directory: string) {
+  const fd = openSync(directory, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
+  try { fsyncSync(fd); } finally { closeSync(fd); }
+}
+
+function discardEmptyQuarantine(path: string, expected: unknown) {
+  try {
+    if (digest(checkPayloadDirectory(path)) === digest(expected)) rmdirSync(path);
+  } catch { /* Preserve anything in an unknown or nonempty directory after retirement. */ }
+}
+
+/** Internal entry for an authorized exact preview. Replaying the same ID resumes a pending removal. */
+export function retireCheckPayload(options: RetirementRequest) {
+  const { operationId, runId } = options;
+  if (!checkPayloadId.test(operationId)) throw new Error("Invalid check payload retirement operation ID");
+  const initial = requireInventory(options);
+  using writer = claimCheckPayload(initial.directory, "writer");
+  const inventory = requireInventory(options), { directory, allocation, files } = inventory;
+  if (directory !== initial.directory || digest(inventory.intent) !== digest(initial.intent)) throw new Error("Check runner binding changed");
+  const marker = join(directory, CHECK_PAYLOAD_AVAILABILITY), quarantine = join(directory, `.payload-retirement-${operationId}`);
+  const previous = readCheckRecord(marker, 4096);
+  const record = { kind: "project-governance-check-retirement", version: 1, run_id: runId, result_digest: inventory.resultDigest,
+    inventory_digest: inventory.identity, operation_id: operationId };
+  if (previous && (Object.entries(record).some(([field, value]) => previous[field] !== value) ||
+      (previous.state !== "retirement-pending" && previous.state !== "expired"))) throw new Error("Existing payload retirement binding differs");
+  if (previous?.state === "expired") {
+    discardEmptyQuarantine(quarantine, previous.quarantine);
+    return { state: "expired" as const, runId, operationId, replayed: true, removedBytes: 0 };
+  }
+
+  if (!previous) {
+    if (!inventory.workspaceAvailable) throw new Error("Check payload workspace is unavailable");
+    const owner = object(inventory.intent.owner, "check runner owner");
+    if (typeof owner.fingerprint !== "string" || !owner.fingerprint || typeof owner.pid !== "number" || !Number.isSafeInteger(owner.pid) || owner.pid < 2)
+      throw new Error("Check runner ownership is unconfirmed");
+    if (observedCheckPayloadProcesses(directory).has(owner.pid)) throw new Error("Original check runner PID remains present");
+    verifyDetachedReaderReleased(inventory);
+    if (lstatSync(quarantine, { throwIfNoEntry: false })) throw new Error("Unexpected payload quarantine");
+    // All files must match the authorized preview before publishing the removal intent.
+    for (const file of files) {
+      const observed = observeCheckPayloadFile(join(directory, file.path), allocation);
+      if (!matchesOriginalCheckPayloadFile(observed, file))
+        throw new Error("Check payload changed after preview");
+    }
+    durableJson(marker, { ...record, state: "retirement-pending" });
+  }
+  let quarantineIdentity = previous?.quarantine;
+  if (quarantineIdentity === undefined) {
+    if (!lstatSync(quarantine, { throwIfNoEntry: false })) mkdirSync(quarantine, { mode: 0o700 });
+    const observed = checkPayloadDirectory(quarantine);
+    if (observed.device !== allocation.device || readdirSync(quarantine).length) throw new Error("Unbound payload quarantine");
+    durableJson(marker, { ...record, state: "retirement-pending", quarantine: observed });
+    quarantineIdentity = observed;
+  }
+  const quarantineDirectory = checkPayloadDirectory(quarantine);
+  const quarantineDigest = digest(quarantineIdentity);
+  if (quarantineDirectory.device !== allocation.device || digest(quarantineDirectory) !== quarantineDigest) throw new Error("Payload quarantine identity changed");
+  if (readdirSync(quarantine).some(name => !/^(0|[1-9][0-9]*)$/u.test(name) || Number(name) >= files.length))
+    throw new Error("Payload quarantine contains unrecognized files");
+
+  const parents = new Map<string, string>([[quarantine, quarantineDigest]]);
+  for (const [index, file] of files.entries()) {
+    const entry = observeEntry(inventory, quarantine, quarantineDigest, file, index);
+    parents.set(dirname(entry.original), file.parentIdentity);
+  }
+  let removedBytes = 0, alreadyAbsent = 0;
+  for (const [index, file] of files.entries()) {
+    if (digest(checkPayloadDirectory(directory)) !== digest(allocation))
+      throw new Error("Check payload allocation changed during retirement");
+    const entry = observeEntry(inventory, quarantine, quarantineDigest, file, index);
+    if (!entry.source && !entry.staged) { alreadyAbsent++; continue; }
+    if (entry.source) renameSync(entry.original, entry.moved);
+    const moved = observeCheckPayloadFile(entry.moved, allocation);
+    // Any substitution between inspection and rename is quarantined, with no unlink of the original path.
+    if (moved.parentIdentity !== quarantineDigest || moved.moveIdentity !== file.moveIdentity || moved.bytes !== file.bytes)
+      throw new Error("Moved verification file does not match the inventory");
+    unlinkSync(entry.moved);
+    removedBytes += moved.bytes;
+  }
+  for (const [parent, identity] of parents) {
+    if (digest(checkPayloadDirectory(parent)) !== identity) throw new Error("Check payload parent directory identity changed");
+    syncDirectory(parent);
+  }
+  durableJson(marker, { ...record, state: "expired", quarantine: quarantineIdentity, removed_bytes_this_attempt: removedBytes, previously_absent_files: alreadyAbsent });
+  discardEmptyQuarantine(quarantine, quarantineIdentity);
+  return { state: "expired" as const, runId, operationId, replayed: false, removedBytes };
+}

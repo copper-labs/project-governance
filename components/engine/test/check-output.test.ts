@@ -38,6 +38,9 @@ test("native check output selects before delivery, preserves failure and cleanup
     const transport: typeof fetch = async (_url, init) => { calls++; const body = JSON.parse(String(init?.body));
       return Response.json({ model: "jev-1.13.0", answers: Object.fromEntries(Object.keys(body.questions).map(name => [name, { type: "noul", noul: 0.01 }])) }); };
     const pilot = { purpose: "long-log-filtering" as const, arm: "jev" as const };
+    const abandoned = `import { claimCheckPayload } from ${JSON.stringify(new URL("../src/check-payload.ts", import.meta.url).href)};
+      if (!claimCheckPayload(process.argv[1], "writer")) process.exit(1);`;
+    execFileSync(process.execPath, ["--input-type=module", "-e", abandoned, directory], { timeout: 5000 });
     const untouched = await checkOutput(result.run_id, root, { root: runs, token: "fixture", fetch: transport });
     assert.ok("outputs" in untouched); assert.equal(untouched.outputs[0]!.reason, "log-pilot-not-requested"); assert.equal(calls, 0);
     const createDirectory = fs.mkdirSync;
@@ -158,9 +161,5 @@ test("native check output selects before delivery, preserves failure and cleanup
     assert.doesNotMatch(JSON.stringify(expired), /output\.log|stdout\.log|stderr\.log/u);
     assert.equal(readFileSync(resultPath, "utf8"), original);
     await assert.rejects(checkOutput(result.run_id, temp, { root: runs }), /workspace binding/u);
-    const abandoned = `import { claimCheckPayload } from ${JSON.stringify(new URL("../src/check-payload.ts", import.meta.url).href)};
-      if (!claimCheckPayload(process.argv[1], "reader")) process.exit(1);`;
-    execFileSync(process.execPath, ["--input-type=module", "-e", abandoned, directory], { timeout: 5000 });
-    assert.throws(() => claimCheckPayload(directory, "writer"), CheckPayloadBusy);
   } finally { if (previous === undefined) delete process.env.XDG_STATE_HOME; else process.env.XDG_STATE_HOME = previous; rmSync(temp, { recursive: true, force: true }); }
 });

@@ -5,34 +5,41 @@ import { basename, dirname, join, relative, resolve } from "node:path";
 import { digest, durableJson, object } from "./core.ts";
 import { readCheckPayloadAvailability, readCheckRecord } from "./check-status.ts";
 import { checkPayloadFileIdentity } from "./process-owner.ts";
+import { commandProcesses } from "./command-owner-recovery.ts";
+import { localMachineIdentity, requireMachineIdentity } from "./machine-identity.ts";
 import type { ChangeScope } from "./change-subject.ts";
 
 export const CHECK_PAYLOAD_MANIFEST = "verification-payload.json";
 const holdsFile = "payload-holds.json";
 const maxFiles = 4096;
 const maxManifestBytes = 2 * 1024 * 1024;
-const manifestVersion = 2;
+const manifestVersion = 3;
 const prefixes = { reader: ".payload-reader-", hold: ".payload-hold-", writer: ".payload-writer-" };
 const conflicts = { reader: [prefixes.writer], hold: [prefixes.writer, prefixes.hold], writer: Object.values(prefixes) };
-const runIdentity = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u;
+const idPattern = "[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}";
+export const checkPayloadId = new RegExp(`^${idPattern}$`, "u");
+const claimIdentity = new RegExp(`^\\.payload-(?:reader|hold|writer)-([a-f0-9]{64})-([1-9][0-9]*)-${idPattern}$`, "u");
 const logNames = ["output.log", "stdout.log", "stderr.log"] as const;
 const packetFile = /^packet\/(?:change-packet\.json|[0-9]+-(?:before|after)\.source)$/u;
 const logFile = /^[a-f0-9]{64}\/command-[0-9]+\/(?:output|stdout|stderr)\.log$/u;
 
-interface DirectoryIdentity { device: string; inode: string; birth: string }
-interface PayloadFile {
+export interface CheckPayloadDirectory { device: string; inode: string; birth: string }
+export interface CheckPayloadFile {
   path: string;
   kind: "captured-input" | "command-output";
   bytes: number;
   identity: string;
+  moveIdentity: string;
+  parentIdentity: string;
 }
-interface CapturedPacket { allocation: DirectoryIdentity; files: PayloadFile[] }
-interface ExpectedPayload { path: string; identity?: string }
+interface CheckPayloadControls { intent: string; dispatch: string | null }
+interface CapturedPacket { allocation: CheckPayloadDirectory; controls: CheckPayloadControls; files: CheckPayloadFile[] }
+interface ExpectedPayload { path: string; identity?: string; parentIdentity?: string }
 export interface CheckPayloadHold { kind: "operator" | "acceptance" | "release"; id: string }
 
 export class CheckPayloadBusy extends Error {}
 
-function allocationIdentity(directory: string): DirectoryIdentity {
+export function checkPayloadDirectory(directory: string): CheckPayloadDirectory {
   const info = lstatSync(directory, { bigint: true });
   if (!info.isDirectory() || info.uid !== BigInt(process.getuid?.() ?? -1) || (info.mode & 0o077n) !== 0n || realpathSync(directory) !== directory)
     throw new Error("Check allocation is not a canonical private directory");
@@ -47,19 +54,23 @@ export function claimCheckPayload(directory: string, access: keyof typeof prefix
     return;
   }
   if (!manifest?.isFile() || manifest.nlink !== 1) throw new Error("Check payload inventory is unavailable or unsafe");
-  allocationIdentity(directory);
-  const name = `${prefixes[access]}${process.pid}-${randomUUID()}`;
+  checkPayloadDirectory(directory);
+  const machine = (access === "reader" ? localMachineIdentity() : requireMachineIdentity())?.split(":").at(-1);
+  const name = `${prefixes[access]}${machine ? `${machine}-` : ""}${process.pid}-${randomUUID()}`;
   const path = join(directory, name);
   mkdirSync(path, { mode: 0o700 });
-  const identity = allocationIdentity(path);
+  const identity = checkPayloadDirectory(path);
   const dispose = () => {
     try {
-      if (digest(allocationIdentity(path)) === digest(identity)) rmdirSync(path);
+      if (digest(checkPayloadDirectory(path)) === digest(identity)) rmdirSync(path);
     } catch { /* A residual claim defers retirement without changing the operation's result. */ }
   };
   try {
-    const conflicting = readdirSync(directory).some(entry => entry !== name && conflicts[access].some(prefix => entry.startsWith(prefix)));
-    if (conflicting) throw new CheckPayloadBusy("Original check payload is in use");
+    const conflicting = () => readdirSync(directory).some(entry => entry !== name && conflicts[access].some(prefix => entry.startsWith(prefix)));
+    if (conflicting()) {
+      if (machine) observedCheckPayloadProcesses(directory);
+      if (conflicting()) throw new CheckPayloadBusy("Original check payload is in use");
+    }
     return { [Symbol.dispose]: dispose };
   } catch (error) {
     dispose();
@@ -67,15 +78,49 @@ export function claimCheckPayload(directory: string, access: keyof typeof prefix
   }
 }
 
-function observePayloadFile(directory: string, allocation: DirectoryIdentity, path: string): PayloadFile {
-  const kind = packetFile.test(path) ? "captured-input" : logFile.test(path) ? "command-output" : null;
-  if (!kind) throw new Error("Check payload path is not runner-owned");
-  const absolute = join(directory, path), parent = dirname(absolute);
-  if (realpathSync(parent) !== parent) throw new Error("Check payload directory uses an alias");
+/** A vanished exact local owner can no longer use its empty, uniquely named claim. */
+export function observedCheckPayloadProcesses(directory: string) {
+  const machine = requireMachineIdentity().split(":").at(-1)!;
+  const claims = readdirSync(directory).flatMap(name => {
+    const parsed = claimIdentity.exec(name);
+    const path = join(directory, name), pid = Number(parsed?.[2]);
+    if (parsed?.[1] !== machine || !Number.isSafeInteger(pid) || pid < 2) return [];
+    try { return [{ path, pid, identity: digest(checkPayloadDirectory(path)) }]; }
+    catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return []; throw error; }
+  });
+  const processes = new Set(commandProcesses().map(process => process.pid));
+  for (const claim of claims) {
+    if (processes.has(claim.pid)) continue;
+    try {
+      if (digest(checkPayloadDirectory(claim.path)) === claim.identity) rmdirSync(claim.path);
+    } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+  }
+  return processes;
+}
+
+export function observeCheckPayloadFile(absolute: string, allocation: CheckPayloadDirectory) {
+  const parent = checkPayloadDirectory(dirname(absolute));
+  if (parent.device !== allocation.device) throw new Error("Check payload directory is on another filesystem");
   const info = lstatSync(absolute, { bigint: true }), bytes = Number(info.size);
   if (!info.isFile() || info.nlink !== 1n || info.uid !== BigInt(process.getuid?.() ?? -1) || String(info.dev) !== allocation.device || !Number.isSafeInteger(bytes))
     throw new Error("Check payload is not a uniquely owned regular file");
-  return { path, kind, bytes, identity: checkPayloadFileIdentity(info) };
+  // A rename changes ctime on APFS. The moved file must still have the original inode and data timestamps.
+  const moveIdentity = digest([info.dev, info.ino, info.birthtimeNs, info.size, info.mtimeNs, info.nlink].map(String));
+  return { bytes, identity: checkPayloadFileIdentity(info), moveIdentity, parentIdentity: digest(parent) };
+}
+
+export function matchesOriginalCheckPayloadFile(observed: ReturnType<typeof observeCheckPayloadFile>, file: CheckPayloadFile) {
+  return observed.parentIdentity === file.parentIdentity && observed.moveIdentity === file.moveIdentity && observed.bytes === file.bytes;
+}
+
+function payloadKind(path: string) {
+  if (packetFile.test(path)) return "captured-input" as const;
+  if (logFile.test(path)) return "command-output" as const;
+  throw new Error("Check payload path is not runner-owned");
+}
+
+function observePayloadFile(directory: string, allocation: CheckPayloadDirectory, path: string): CheckPayloadFile {
+  return { path, kind: payloadKind(path), ...observeCheckPayloadFile(join(directory, path), allocation) };
 }
 
 function packetPaths(scope: Pick<ChangeScope, "records">) {
@@ -90,8 +135,11 @@ function packetPaths(scope: Pick<ChangeScope, "records">) {
 
 /** Record the captured-input identities before any custom command can run. */
 export function captureCheckPacket(directory: string, scope: ChangeScope): CapturedPacket {
-  const allocation = allocationIdentity(directory);
-  return { allocation, files: packetPaths(scope).map(path => observePayloadFile(directory, allocation, path)) };
+  const allocation = checkPayloadDirectory(directory);
+  const intent = readCheckRecord(join(directory, "run.json")), dispatch = readCheckRecord(join(directory, "dispatch.json"));
+  if (!intent) throw new Error("Check runner controls are unavailable");
+  const controls = { intent: digest(intent), dispatch: dispatch ? digest(dispatch) : null };
+  return { allocation, controls, files: packetPaths(scope).map(path => observePayloadFile(directory, allocation, path)) };
 }
 
 function expectedLogs(directory: string, result: Record<string, unknown>) {
@@ -128,23 +176,24 @@ function expectedLogs(directory: string, result: Record<string, unknown>) {
   return files;
 }
 
-function observeManifest(directory: string, result: Record<string, unknown>, expected: ExpectedPayload[]) {
-  const allocation = allocationIdentity(directory);
+function observeManifest(directory: string, result: Record<string, unknown>, controls: CheckPayloadControls, expected: ExpectedPayload[]) {
+  const allocation = checkPayloadDirectory(directory);
   if (expected.length > maxFiles || new Set(expected.map(file => file.path)).size !== expected.length) throw new Error("Invalid check payload file set");
-  const files = expected.map(({ path, identity }) => {
+  const files = expected.map(({ path, identity, parentIdentity }) => {
     const observed = observePayloadFile(directory, allocation, path);
-    if (identity !== undefined && observed.identity !== identity) throw new Error("Check payload file changed after capture");
+    if ((identity !== undefined && observed.identity !== identity) || (parentIdentity !== undefined && observed.parentIdentity !== parentIdentity))
+      throw new Error("Check payload file changed after capture");
     return observed;
   });
   const bytes = files.reduce((total, file) => total + file.bytes, 0);
   if (!Number.isSafeInteger(bytes)) throw new Error("Check payload byte count exceeds the inventory limit");
-  return { kind: "project-governance-check-payload", version: manifestVersion, run_id: result.run_id, result_digest: digest(result), allocation, bytes, files };
+  return { kind: "project-governance-check-payload", version: manifestVersion, run_id: result.run_id, result_digest: digest(result), machineId: requireMachineIdentity(), allocation, controls, bytes, files };
 }
 
 /** Publish an inventory only for a runner-owned terminal allocation with confirmed native cleanup. */
 export function recordCheckPayload(directory: string, result: Record<string, unknown>, captured: CapturedPacket) {
   if (result.termination_reason !== "completed") return;
-  const manifest = observeManifest(directory, result, [...captured.files, ...expectedLogs(directory, result)]);
+  const manifest = observeManifest(directory, result, captured.controls, [...captured.files, ...expectedLogs(directory, result)]);
   if (digest(manifest.allocation) !== digest(captured.allocation)) throw new Error("Check allocation changed after capture");
   durableJson(join(directory, CHECK_PAYLOAD_MANIFEST), manifest);
 }
@@ -167,39 +216,69 @@ function readHolds(directory: string, runId: string, resultDigest: string) {
   return holds;
 }
 
-/** Observe the exact live inventory for one workspace. Legacy or changed data stays unqualified. */
-export function inspectCheckPayload(root: string, runId: string, workspace: string) {
-  if (!runIdentity.test(runId)) throw new Error("Invalid check run ID");
+/** Bind inventory and control records even when some of the original files have been retired. */
+export function bindCheckPayloadInventory(root: string, runId: string, workspace: string) {
+  if (!checkPayloadId.test(runId)) throw new Error("Invalid check run ID");
   const directory = join(realpathSync(root), runId);
-  allocationIdentity(directory);
+  const allocation = checkPayloadDirectory(directory);
   const retained = readCheckRecord(join(directory, CHECK_PAYLOAD_MANIFEST), maxManifestBytes);
   if (!retained || retained.version !== manifestVersion) return { state: "unrecorded" as const, runId };
   const intent = readCheckRecord(join(directory, "run.json")), result = readCheckRecord(join(directory, "result.json"));
+  const dispatch = readCheckRecord(join(directory, "dispatch.json"));
+  const controls = { intent: digest(intent), dispatch: dispatch ? digest(dispatch) : null };
   if (!intent || intent.version !== 1 || intent.id !== runId || !result || result.run_id !== runId ||
       result.kind !== "project-governance-check-run" || result.version !== 1 || result.run_directory !== directory || result.termination_reason !== "completed" || digest(intent.plan) !== digest(result.plan) ||
-      retained.result_digest !== digest(result)) throw new Error("Check payload result or workspace binding differs");
-  let workspaceRoot: string;
-  try { workspaceRoot = realpathSync(workspace); }
+      retained.kind !== "project-governance-check-payload" || retained.run_id !== runId || retained.result_digest !== digest(result) ||
+      retained.machineId !== requireMachineIdentity() || digest(retained.allocation) !== digest(allocation) || digest(retained.controls) !== digest(controls))
+    throw new Error("Check payload result or allocation binding differs");
+  let workspaceAvailable = true;
+  try {
+    if (intent.root !== realpathSync(workspace)) throw new Error("Check payload workspace binding differs");
+  }
   catch (error) {
     if (intent.root === resolve(workspace) && ["ENOENT", "ENOTDIR", "EACCES", "EPERM"].includes((error as NodeJS.ErrnoException).code ?? ""))
-      return { state: "workspace-unavailable" as const, runId };
-    throw error;
+      workspaceAvailable = false;
+    else throw error;
   }
-  if (intent.root !== workspaceRoot) throw new Error("Check payload workspace binding differs");
+  const scope = object(intent.scope) as unknown as ChangeScope;
+  const expected: ExpectedPayload[] = [...packetPaths(scope).map(path => ({ path })), ...expectedLogs(directory, result)];
+  if (expected.length > maxFiles || new Set(expected.map(file => file.path)).size !== expected.length ||
+      !Array.isArray(retained.files) || retained.files.length !== expected.length) throw new Error("Invalid check payload file set");
+  const files = retained.files.map((value, index) => {
+    const file = object(value), entry = expected[index]!;
+    if (file.path !== entry.path || file.kind !== payloadKind(entry.path) || typeof file.bytes !== "number" ||
+        !Number.isSafeInteger(file.bytes) || file.bytes < 0 || typeof file.identity !== "string" || !/^sha256:[a-f0-9]{64}$/u.test(file.identity) ||
+        (entry.identity !== undefined && file.identity !== entry.identity) || typeof file.moveIdentity !== "string" || !/^sha256:[a-f0-9]{64}$/u.test(file.moveIdentity) ||
+        typeof file.parentIdentity !== "string" || !/^sha256:[a-f0-9]{64}$/u.test(file.parentIdentity))
+      throw new Error("Check payload file binding differs");
+    return file as unknown as CheckPayloadFile;
+  });
+  const bytes = files.reduce((total, file) => total + file.bytes, 0);
+  if (!Number.isSafeInteger(bytes) || retained.bytes !== bytes) throw new Error("Check payload byte count differs");
+  const manifest = { ...retained, files, bytes, result_digest: retained.result_digest };
+  return { state: "bound" as const, runId, workspaceAvailable, directory, allocation, result, intent, dispatch, files, manifest, identity: digest(retained), resultDigest: retained.result_digest,
+    holds: readHolds(directory, runId, retained.result_digest) };
+}
+
+/** Observe the exact live inventory for one workspace. Legacy or changed data stays unqualified. */
+export function inspectCheckPayload(root: string, runId: string, workspace: string) {
+  const binding = bindCheckPayloadInventory(root, runId, workspace);
+  if (binding.state !== "bound") return binding;
+  if (!binding.workspaceAvailable) return { state: "workspace-unavailable" as const, runId };
+  const { directory, result, allocation, files, manifest, identity, holds } = binding;
   const availability = readCheckPayloadAvailability(directory, result);
   if (availability) return { state: "unavailable" as const, runId, availability };
-  const scope = object(intent.scope) as unknown as ChangeScope;
-  const observed = observeManifest(directory, result, [...packetPaths(scope).map(path => ({ path })), ...expectedLogs(directory, result)]);
-  const identity = digest(retained);
-  if (digest(observed) !== identity) throw new Error("Check payload files changed after capture");
-  const holds = readHolds(directory, runId, observed.result_digest);
-  return { state: "observed" as const, runId, identity, manifest: observed, holds };
+  for (const file of files) {
+    const observed = observeCheckPayloadFile(join(directory, file.path), allocation);
+    if (!matchesOriginalCheckPayloadFile(observed, file)) throw new Error("Check payload file changed after capture");
+  }
+  return { state: "observed" as const, runId, identity, manifest, holds };
 }
 
 /** Trusted host callers bind hold changes to the preview they observed. */
 export function setCheckPayloadHold(options: { root: string; runId: string; workspace: string; inventory: string; hold: CheckPayloadHold; retain: boolean }) {
   const { root, runId, workspace, inventory, retain } = options;
-  if (!runIdentity.test(runId) || typeof retain !== "boolean") throw new Error("Invalid check payload hold change");
+  if (!checkPayloadId.test(runId) || typeof retain !== "boolean") throw new Error("Invalid check payload hold change");
   const hold = validateHold(options.hold), directory = join(realpathSync(root), runId);
   using protection = claimCheckPayload(directory, "hold");
   const observed = inspectCheckPayload(root, runId, workspace);
