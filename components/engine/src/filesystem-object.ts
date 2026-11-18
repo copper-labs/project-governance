@@ -1,5 +1,5 @@
 /** A durable macOS identity pairs the volume UUID with the exact filesystem object. */
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
@@ -8,6 +8,24 @@ const packagedObserver = fileURLToPath(new URL("../assets/native/process-observe
 const developmentObserver = fileURLToPath(new URL("../../../dist/engine/assets/native/process-observer", import.meta.url));
 
 export interface FilesystemObjectIdentity { volume: string; inode: string; birth: string }
+
+/** The inherited open file description keeps the lock after the helper exits. */
+export function lockPrivateDirectory(fd: number) {
+  if (process.platform !== "darwin") throw new Error("Native directory exclusion is unavailable");
+  const helper = import.meta.url.endsWith(".ts") ? developmentObserver : packagedObserver;
+  execFileSync(helper, ["lock-directory"], { stdio: ["ignore", "pipe", "pipe", fd], timeout: 2000, maxBuffer: 128,
+    env: { PATH: "/usr/bin:/bin" } });
+}
+
+/** Use the still-open allocation to choose the volume, independent of either checkout path. */
+export function observeAllocationInode(fd: number, inode: string) {
+  const helper = import.meta.url.endsWith(".ts") ? developmentObserver : packagedObserver;
+  const { status, error, signal } = spawnSync(helper, ["lookup-apfs-inode", inode], {
+    stdio: ["ignore", "ignore", "ignore", fd], timeout: 2000, env: { PATH: "/usr/bin:/bin" },
+  });
+  if (error || signal) return "unknown";
+  return status === 0 ? "absent" : status === 1 ? "present" : "unknown";
+}
 
 /** Compare the device number only within this observation, where it detects a remount or substitution. */
 export function observeFilesystemObject(path: string, observer?: string): FilesystemObjectIdentity | undefined {

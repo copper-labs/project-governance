@@ -284,18 +284,24 @@ export function bindCheckPayloadInventory(root: string, runId: string, workspace
     holds: readHolds(directory, runId, retained.result_digest) };
 }
 
+/** Validate the inventoried originals without making a second inventory or changing custody. */
+export function assertCheckPayloadFilesIntact(inventory: Extract<ReturnType<typeof bindCheckPayloadInventory>, { state: "bound" }>) {
+  const { directory, allocation, files } = inventory;
+  for (const file of files) {
+    const observed = observeCheckPayloadFile(join(directory, file.path), allocation);
+    if (!matchesOriginalCheckPayloadFile(observed, file)) throw new Error("Check payload file changed after capture");
+  }
+}
+
 /** Observe the exact live inventory for one workspace. Legacy or changed data stays unqualified. */
 export function inspectCheckPayload(root: string, runId: string, workspace: string) {
   const binding = bindCheckPayloadInventory(root, runId, workspace);
   if (binding.state !== "bound") return binding;
   if (!binding.workspaceAvailable) return { state: "workspace-unavailable" as const, runId };
-  const { directory, result, allocation, files, manifest, identity, holds } = binding;
+  const { directory, result, manifest, identity, holds } = binding;
   const availability = readCheckPayloadAvailability(directory, result);
   if (availability) return { state: "unavailable" as const, runId, availability };
-  for (const file of files) {
-    const observed = observeCheckPayloadFile(join(directory, file.path), allocation);
-    if (!matchesOriginalCheckPayloadFile(observed, file)) throw new Error("Check payload file changed after capture");
-  }
+  assertCheckPayloadFilesIntact(binding);
   return { state: "observed" as const, runId, identity, manifest, holds };
 }
 

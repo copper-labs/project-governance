@@ -60,6 +60,10 @@ within the same private hook root. It publishes a complete hook set before switc
 It can reuse a verified hook directory for the same Node, enrollment, runtime and policy. Authored
 or modified hooks refuse. Old hooks fail closed after registry activation until the host re-enrolls
 the project. The host prepares the project before admitting work.
+The trusted `observeDesktopHookLauncher` read reports the executable selected by verified managed
+Git hooks. A linked checkout can still select the primary checkout's earlier hook directory after
+the primary moves to a newer one. Observation verifies both managed owners in that case. It does
+not run the hook, change Git configuration or grant permission to remove an installation.
 After activation, restoring only an older application bundle is unsupported: resume/repair the
 selected operation instead. No automatic pre-write rollback is exposed by this setup API.
 

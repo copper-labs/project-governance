@@ -20,7 +20,7 @@ export function assertDesktopIdentityStorage(registry: string, ...protectedRoots
     throw new Error("desktop-checkout-identity-directory-overlaps-project");
 }
 
-function identityPath(registry: string, kind: "repository" | "checkout", key: string) {
+function identityPath(registry: string, kind: "repository" | "checkout" | "retired", key: string) {
   const control = dirname(registry);
   if (!isAbsolute(registry) || resolve(registry) !== registry || realpathSync(control) !== control)
     throw new Error("desktop-checkout-registry-invalid");
@@ -61,7 +61,8 @@ export function readDesktopRepositoryAlias(registry: string, common: string): st
   return record.identity;
 }
 
-export function readDesktopCheckoutAlias(registry: string, root: string, admin: string, common: string) {
+export function readDesktopCheckoutAlias(registry: string, root: string, admin: string, common: string,
+    retiredRoot?: FilesystemObjectIdentity) {
   const record = readAnchor(identityPath(registry, "checkout", root));
   if (!record) return;
   if (record.root !== root || record.admin !== admin || record.common !== common ||
@@ -70,7 +71,11 @@ export function readDesktopCheckoutAlias(registry: string, root: string, admin: 
     throw new Error("desktop-checkout-identity-record-invalid");
   const commonIdentity = readDesktopRepositoryAlias(registry, common);
   if (!commonIdentity || record.commonIdentity !== commonIdentity) throw new Error("desktop-checkout-identity-changed");
-  matchObject(root, record.rootObject);
+  if (retiredRoot) {
+    // Only a removal owner that proved the original checkout can use an absent root.
+    if (admin === common || lstatSync(root, { throwIfNoEntry: false }) || digest(retiredRoot) !== digest(record.rootObject))
+      throw new Error("desktop-checkout-identity-changed");
+  } else matchObject(root, record.rootObject);
   if (admin !== common) matchObject(admin, record.adminObject);
   return { locator: record.locator, rootIdentity: record.rootIdentity, commonIdentity };
 }
@@ -87,6 +92,62 @@ function publishAnchor(path: string, record: Record<string, unknown>) {
     const directory = openSync(dirname(path), "r");
     try { fsyncSync(directory); } finally { closeSync(directory); }
   } finally { unlinkSync(temporary); }
+}
+
+export interface RetiredCheckoutEvidence {
+  registry: string;
+  registryIdentity: string;
+  registryObject: FilesystemObjectIdentity;
+  root: string;
+  common: string;
+  locator: string;
+  evidenceState: string;
+  evidenceStorage: FilesystemObjectIdentity;
+  repository: FilesystemObjectIdentity;
+}
+
+type RetiredEvidenceKey = Pick<RetiredCheckoutEvidence, "registry" | "root" | "common" | "locator" | "evidenceState">;
+type RetiredEvidenceObjects = Pick<RetiredCheckoutEvidence, "registryObject" | "repository" | "evidenceStorage">;
+
+function retiredEvidencePath({ registry, common, root, locator }: RetiredEvidenceKey) {
+  return identityPath(registry, "retired", digest({ common, root, locator }));
+}
+
+export function observeRetiredEvidenceObjects({ registry, common, evidenceState }: Omit<RetiredEvidenceKey, "root" | "locator">) {
+  const registryObject = observeFilesystemObject(registry), repository = observeFilesystemObject(common);
+  const evidenceStorage = observeFilesystemObject(evidenceState);
+  if (!registryObject || !repository || !evidenceStorage) throw new Error("desktop-retired-checkout-evidence-unconfirmed");
+  return { registryObject, repository, evidenceStorage };
+}
+
+export function readRetiredCheckoutEvidence(key: RetiredEvidenceKey, observed?: RetiredEvidenceObjects) {
+  if (!isAbsolute(key.root) || resolve(key.root) !== key.root || !legacyLocator.test(key.locator)) return;
+  const record = readAnchor(retiredEvidencePath(key));
+  if (!record) return;
+  const objects = observed ?? observeRetiredEvidenceObjects(key);
+  if (Object.entries(key).some(([field, expected]) => record[field] !== expected) ||
+      Object.entries(objects).some(([field, expected]) => record[field] === undefined || digest(record[field]) !== digest(expected)) ||
+      typeof record.registryIdentity !== "string" || !/^sha256:[a-f0-9]{64}$/u.test(record.registryIdentity))
+    throw new Error("desktop-retired-checkout-evidence-unconfirmed");
+  return { ...key, registryIdentity: record.registryIdentity, identity: digest(record) };
+}
+
+/** Only after the removal owner confirms both checkout and Git registration are gone. */
+export function publishRetiredCheckoutEvidence(scope: RetiredCheckoutEvidence, original: {
+    admin: string; checkout: FilesystemObjectIdentity; administration: FilesystemObjectIdentity;
+  }) {
+  const { registry, root, common, locator, evidenceState } = scope;
+  if (lstatSync(root, { throwIfNoEntry: false }) || lstatSync(original.admin, { throwIfNoEntry: false }) ||
+      !legacyLocator.test(locator))
+    throw new Error("desktop-retired-checkout-evidence-unconfirmed");
+  const record = readAnchor(identityPath(registry, "checkout", root));
+  if (!record || record.root !== root || record.admin !== original.admin || record.common !== common || record.locator !== locator ||
+      digest(record.rootObject) !== digest(original.checkout) || digest(record.adminObject) !== digest(original.administration))
+    throw new Error("desktop-retired-checkout-evidence-unconfirmed");
+  matchObject(registry, scope.registryObject);
+  matchObject(common, scope.repository);
+  matchObject(evidenceState, scope.evidenceStorage);
+  publishAnchor(retiredEvidencePath(scope), { version: 1, ...scope });
 }
 
 /** Called after trusted setup verifies the enrollment and the generated Git hook owner. */

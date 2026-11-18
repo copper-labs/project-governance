@@ -65,6 +65,9 @@ export class RuntimeGenerations {
   activation(operation: string) {
     return this.#db.prepare("SELECT revision,directory FROM activations WHERE operation=?").get(operation) ?? null;
   }
+  hasActivation(revision: number, directory: string) {
+    return !!this.#db.prepare("SELECT 1 FROM activations WHERE revision=? AND directory=? LIMIT 1").get(revision, directory);
+  }
   activate(directory: string, expectedRevision: number, maintenanceToken?: string, operation?: string) {
     const verified = inspectRuntimeGeneration(directory);
     return this.#transaction(() => {

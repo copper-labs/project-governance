@@ -7,9 +7,12 @@ import { assertCheckPayloadIdle, bindCheckPayloadInventory, checkPayloadDirector
   matchesOriginalCheckPayloadFile, observedCheckPayloadProcesses, observeCheckPayloadFile, type CheckPayloadDirectory, type CheckPayloadFile } from "./check-payload.ts";
 import { RuntimeGenerations } from "./runtime-generations.ts";
 import { desktopWorktreeIdentity } from "./desktop-runtime.ts";
+import { observeRetiredEvidenceObjects, readRetiredCheckoutEvidence } from "./desktop-checkout-identity.ts";
 
-interface RetirementRequest { root: string; workspace: string; runId: string; inventory: string; operationId: string }
+export type RetiredRunScope = NonNullable<ReturnType<typeof readRetiredCheckoutEvidence>>;
+interface RetirementRequest { root: string; workspace: string; runId: string; inventory: string; operationId: string; retired?: RetiredRunScope }
 type Inventory = Extract<ReturnType<typeof bindCheckPayloadInventory>, { state: "bound" }>;
+const desktopLocator = /^fs:-?[0-9]+:([0-9]+:[0-9]+(?:\.[0-9]+)?)$/u;
 
 function requireInventory(options: RetirementRequest) {
   const inventory = bindCheckPayloadInventory(options.root, options.runId, options.workspace);
@@ -18,13 +21,15 @@ function requireInventory(options: RetirementRequest) {
   return inventory;
 }
 
-function verifyDetachedReaderReleased(inventory: Inventory) {
+export function verifyDetachedReaderReleased(inventory: Inventory,
+    checkout?: { root: string; readLocator(registry: string): string }) {
   const work = inventory.dispatch;
-  if (!work) return;
+  if (!work) return "current";
+  let scope: "current" | "historical" = "current";
   if (work.version !== 1 || work.id !== inventory.runId || work.root !== inventory.intent.root || work.runsRoot !== dirname(inventory.directory) ||
       digest(work.plan) !== digest(inventory.intent.plan) || digest(work.scope) !== digest(inventory.intent.scope))
     throw new Error("Detached check dispatch binding differs");
-  if (work.generation === null) return;
+  if (work.generation === null) return scope;
   const reader = object(work.generation, "detached check reservation");
   const registry = reader.registry;
   if (reader.owner !== `check:${inventory.runId}` || typeof reader.token !== "string" || !checkPayloadId.test(reader.token) ||
@@ -34,13 +39,43 @@ function verifyDetachedReaderReleased(inventory: Inventory) {
     if (work.retention !== undefined && checkRetentionRegistryIdentity(registry) !== object(work.retention).registryIdentity)
       throw new Error("Detached check registry identity changed");
   };
-  if (work.retention !== undefined && (typeof work.root !== "string" || desktopWorktreeIdentity(work.root).locator !== object(work.retention).worktreeLocator))
-    throw new Error("Detached check worktree identity changed");
   verifyRegistry();
+  if (work.retention !== undefined) {
+    const root = work.root;
+    if (typeof root !== "string" || checkout && root !== checkout.root)
+      throw new Error("Detached check worktree identity changed");
+    const locator = checkout
+      ? checkout.readLocator(registry)
+      : desktopWorktreeIdentity(root, undefined, registry).locator;
+    const retention = object(work.retention);
+    if (locator !== retention.worktreeLocator) {
+      const current = desktopLocator.exec(locator ?? ""), original = typeof retention.worktreeLocator === "string"
+        ? desktopLocator.exec(retention.worktreeLocator) : null;
+      // Only checkout removal can observe completed evidence for an older checkout at a reused path.
+      // Device renumbering alone is not evidence that the Git directory changed.
+      if (!checkout || reader.kind !== "desktop" || retention.owner !== "desktop-check" || !current || !original || current[1] === original[1])
+        throw new Error("Detached check worktree identity changed");
+      scope = "historical";
+    }
+  }
   const readers = RuntimeGenerations.observeReaders(registry);
   verifyRegistry();
   if (readers.some(row => row.token === reader.token || row.owner === reader.owner))
     throw new Error("Detached check still holds its runtime reservation");
+  return scope;
+}
+
+type EvidenceObjects = ReturnType<typeof observeRetiredEvidenceObjects>;
+
+function verifyRetiredRun(inventory: Inventory, expected: RetiredRunScope, observed?: EvidenceObjects) {
+  const { registry, root, common, locator, evidenceState } = expected;
+  const actual = readRetiredCheckoutEvidence({ registry, root, common, locator, evidenceState }, observed);
+  const work = inventory.dispatch, reader = object(work?.generation), retention = object(work?.retention);
+  if (!actual || actual.identity !== expected.identity || work?.root !== root || reader.registry !== registry ||
+      reader.kind !== "desktop" || retention.owner !== "desktop-check" || retention.worktreeLocator !== locator ||
+      retention.registryIdentity !== actual.registryIdentity)
+    throw new Error("Retired check checkout identity changed");
+  verifyDetachedReaderReleased(inventory, { root, readLocator: () => locator });
 }
 
 function observe(path: string, allocation: CheckPayloadDirectory, parentIdentity: string) {
@@ -92,13 +127,15 @@ function retirementJournal(inventory: Inventory, options: RetirementRequest) {
   return { marker, quarantine, previous, record };
 }
 
-function verifyFreshRetirement(inventory: Inventory, quarantine: string, observeProcesses: () => ReadonlySet<number>) {
-  if (!inventory.workspaceAvailable) throw new Error("Check payload workspace is unavailable");
+function verifyFreshRetirement(inventory: Inventory, quarantine: string, observeProcesses: () => ReadonlySet<number>,
+    retired?: RetiredRunScope, observed?: EvidenceObjects) {
+  if (!retired && !inventory.workspaceAvailable) throw new Error("Check payload workspace is unavailable");
   const owner = object(inventory.intent.owner, "check runner owner");
   if (typeof owner.fingerprint !== "string" || !owner.fingerprint || typeof owner.pid !== "number" || !Number.isSafeInteger(owner.pid) || owner.pid < 2)
     throw new Error("Check runner ownership is unconfirmed");
   if (observeProcesses().has(owner.pid)) throw new Error("Original check runner PID remains present");
-  verifyDetachedReaderReleased(inventory);
+  if (retired) verifyRetiredRun(inventory, retired, observed);
+  else verifyDetachedReaderReleased(inventory);
   if (lstatSync(quarantine, { throwIfNoEntry: false })) throw new Error("Unexpected payload quarantine");
   for (const file of inventory.files) {
     const observed = observeCheckPayloadFile(join(inventory.directory, file.path), inventory.allocation);
@@ -118,11 +155,12 @@ function verifyQuarantine(inventory: Inventory, quarantine: string, quarantineId
 }
 
 /** Read-only preflight. A blocked run must not fill the next batch indefinitely. */
-export function inspectCheckPayloadRetirement(options: RetirementRequest, processes: ReadonlySet<number>) {
+export function inspectCheckPayloadRetirement(options: RetirementRequest, processes: ReadonlySet<number>, observed?: EvidenceObjects) {
   const inventory = requireInventory(options);
   assertCheckPayloadIdle(inventory.directory, processes);
   const { quarantine, previous } = retirementJournal(inventory, options);
-  if (!previous) return verifyFreshRetirement(inventory, quarantine, () => processes);
+  if (!previous) return verifyFreshRetirement(inventory, quarantine, () => processes, options.retired, observed);
+  if (options.retired) verifyRetiredRun(inventory, options.retired, observed);
   if (previous.state === "expired") throw new Error("Check payload already retired");
   if (previous.quarantine === undefined) {
     if (lstatSync(quarantine, { throwIfNoEntry: false }) &&
@@ -148,13 +186,14 @@ export function retireCheckPayload(options: RetirementRequest) {
   const inventory = requireInventory(options), { directory, allocation, files } = inventory;
   if (directory !== initial.directory || digest(inventory.intent) !== digest(initial.intent)) throw new Error("Check runner binding changed");
   const { marker, quarantine, previous, record } = retirementJournal(inventory, options);
+  if (previous && options.retired) verifyRetiredRun(inventory, options.retired);
   if (previous?.state === "expired") {
     discardEmptyQuarantine(quarantine, previous.quarantine);
     return { state: "expired" as const, runId, operationId, replayed: true, removedBytes: 0 };
   }
 
   if (!previous) {
-    verifyFreshRetirement(inventory, quarantine, () => observedCheckPayloadProcesses(directory));
+    verifyFreshRetirement(inventory, quarantine, () => observedCheckPayloadProcesses(directory), options.retired);
     durableJson(marker, { ...record, state: "retirement-pending" });
   }
   let quarantineIdentity = previous?.quarantine;

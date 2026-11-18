@@ -32,8 +32,7 @@ export class CheckRunFailure extends Error {
 }
 
 /** Keep check evidence outside the source tree so subsequent scans cannot select their own output. */
-export function checkRunRoot(): string {
-  const state = process.env["XDG_STATE_HOME"] ?? join(homedir(), ".local", "state");
+export function checkRunRoot(state = process.env["XDG_STATE_HOME"] ?? join(homedir(), ".local", "state")): string {
   if (!isAbsolute(state)) throw new Error("XDG_STATE_HOME must be absolute");
   return join(state, "project-governance", "check-runs");
 }

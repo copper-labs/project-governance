@@ -1,10 +1,13 @@
-/* Read-only process and volume observation for the packaged macOS runtime.
+/* Process and volume observation and descriptor-only retirement exclusion.
  * Process output preserves the existing ps-compatible start-time and process-table formats. */
 #include <sys/types.h>
 #include <sys/sysctl.h>
 #include <sys/proc.h>
 #include <sys/attr.h>
 #include <sys/stat.h>
+#include <sys/file.h>
+#include <sys/fsgetpath.h>
+#include <sys/mount.h>
 #include <errno.h>
 #include <limits.h>
 #include <stdio.h>
@@ -39,8 +42,29 @@ static int volume_identity(void) {
     return 0;
 }
 
+/* Look up the inode in the volume of the inherited allocation. A renamed object is still present. */
+static int lookup_apfs_inode(const char *value) {
+    struct stat status;
+    struct statfs volume;
+    char *end = NULL, path[PATH_MAX];
+    errno = 0;
+    unsigned long long inode = strtoull(value, &end, 10);
+    if (errno || !end || *end || value[0] < '0' || value[0] > '9' || inode < 2 ||
+        fstat(3, &status) || !S_ISDIR(status.st_mode) || fstatfs(3, &volume) || strcmp(volume.f_fstypename, "apfs")) return 2;
+    if (fsgetpath(path, sizeof(path), &volume.f_fsid, inode) >= 0) return 1;
+    return errno == ENOENT ? 0 : 2;
+}
+
 int main(int argc, char **argv) {
     if (argc == 2 && strcmp(argv[1], "volume") == 0) return volume_identity();
+    if (argc == 3 && strcmp(argv[1], "lookup-apfs-inode") == 0) return lookup_apfs_inode(argv[2]);
+    if (argc == 2 && strcmp(argv[1], "lock-directory") == 0) {
+        struct stat status;
+        if (fstat(3, &status) || !S_ISDIR(status.st_mode) || status.st_uid != getuid() ||
+            (status.st_mode & 077) != 0) return 2;
+        if (!flock(3, LOCK_EX | LOCK_NB)) return 0;
+        return errno == EWOULDBLOCK ? 1 : 2;
+    }
     int selected = -1;
     if (argc == 3 && strcmp(argv[1], "snapshot") == 0) {
         char *end = NULL;

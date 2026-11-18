@@ -28,7 +28,7 @@ export function assertCleanIntegrationFiles(git: (...args: string[]) => Buffer, 
     throw new Error(`desktop-integration-${side}-dirty`);
 }
 
-export function cleanIntegrationTip(tip: DesktopIntegrationTip, side: IntegrationSide) {
+export function inspectDesktopBranchCheckout(tip: DesktopIntegrationTip, side: IntegrationSide, ownedLock?: string) {
   assertDesktopGitConfiguration(tip.root);
   const git = gitOperationAdmission(tip.root, environment, DESKTOP_GIT_EXECUTABLE);
   if (git.root !== tip.root || git.branch !== tip.ref || git.head !== tip.commit)
@@ -36,10 +36,16 @@ export function cleanIntegrationTip(tip: DesktopIntegrationTip, side: Integratio
   const entries = git.git("worktree", "list", "--porcelain", "-z").toString("utf8").split("\0\0");
   const owners = entries.filter(entry => entry.split("\0").includes(`branch ${tip.ref}`));
   if (owners.length !== 1 || !owners[0]?.startsWith(`worktree ${tip.root}\0`) ||
-      owners[0].split("\0").some(field => /^(?:locked|prunable)(?: |$)/u.test(field)))
+      owners[0].split("\0").some(field => /^(?:locked|prunable)(?: |$)/u.test(field) &&
+        !(ownedLock && field === `locked ${ownedLock}`)))
     throw new Error(`desktop-integration-${side}-unavailable`);
-  assertCleanIntegrationFiles(git.git, side);
   return git;
+}
+
+export function cleanIntegrationTip(tip: DesktopIntegrationTip, side: IntegrationSide, ownedLock?: string) {
+  const checkout = inspectDesktopBranchCheckout(tip, side, ownedLock);
+  assertCleanIntegrationFiles(checkout.git, side);
+  return checkout;
 }
 
 function comparison(root: string, args: string[]) {

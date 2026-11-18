@@ -24,12 +24,13 @@ interface DesktopHookRegistration {
   checkPolicyDigest?: string;
 }
 const quote = (v: string) => `'${v.replaceAll("'", "'\\''")}'`;
-const git = (root: string, args: string[], isolatedChecks = false) => execFileSync("/usr/bin/git", ["-C", root, ...args], {
+const gitOutput = (root: string, args: string[], isolatedChecks = false) => execFileSync("/usr/bin/git", ["-C", root, ...args], {
   ...(isolatedChecks ? { env: desktopGitEnvironment({}) } : {}),
   encoding: "utf8", timeout: 5000, stdio: ["ignore", "pipe", "pipe"],
-}).trim();
+});
+const git = (root: string, args: string[], isolatedChecks = false) => gitOutput(root, args, isolatedChecks).trim();
 function configured(root: string, sharedOnly = false, isolatedChecks = false) {
-  try { return git(root, ["config", ...(sharedOnly ? ["--local"] : []), "--get", "core.hooksPath"], isolatedChecks); }
+  try { return gitOutput(root, ["config", ...(sharedOnly ? ["--local"] : []), "--null", "--get", "core.hooksPath"], isolatedChecks).slice(0, -1); }
   catch (error) { if ((error as { status?: number }).status === 1) return null; throw error; }
 }
 function hookText(registration: DesktopHookRegistration, hook: GitHook) {
@@ -113,7 +114,7 @@ function readHookRegistration(root: string, isolatedChecks: boolean) {
 }
 
 /** An older registration can recover its keys once the trusted operator confirms the original checkout. */
-export function inspectLegacyCheckoutRepair(projectId: string, runtime: DesktopRuntime, hooksDirectory: string, previous: string | null,
+export function inspectLegacyCheckoutRepair(projectId: string, runtime: DesktopRuntime, hooksDirectory: string, generations: RuntimeGenerations,
     resuming = false) {
   const { root, registry } = runtime;
   if (process.platform !== "darwin" || !resuming && desktopCheckoutIdentityExists(registry, root))
@@ -125,7 +126,9 @@ export function inspectLegacyCheckoutRepair(projectId: string, runtime: DesktopR
       old.context.worktree !== root || owner.root !== root || owner.registry !== registry || owner.kind !== "desktop" ||
       !isAbsolute(node) || /[\x00-\x1f\x7f]/u.test(node) ||
       !(owner.revision === runtime.revision && owner.directory === runtime.directory ||
-        owner.revision === runtime.revision - 1 && owner.directory === previous))
+        owner.revision === runtime.revision - 1 && owner.directory === generations.state().previous ||
+        Number.isSafeInteger(owner.revision) && owner.revision >= 1 && owner.revision < runtime.revision &&
+          generations.hasActivation(owner.revision, owner.directory)))
     throw new Error("desktop-checkout-repair-owner-changed");
   const installed = inspectRuntimeGeneration(owner.directory);
   if (installed.directory !== owner.directory || installed.lockDigest !== owner.lockDigest)
@@ -167,9 +170,9 @@ export function inspectLegacyCheckoutRepair(projectId: string, runtime: DesktopR
 }
 
 /** Publish the original keys through the same enrollment owner after rechecking the confirmed preview. */
-export function saveLegacyCheckoutIdentity(projectId: string, runtime: DesktopRuntime, hooksDirectory: string, previous: string | null,
+export function saveLegacyCheckoutIdentity(projectId: string, runtime: DesktopRuntime, hooksDirectory: string, generations: RuntimeGenerations,
     confirmation: string, requestedPolicy?: string) {
-  const repair = inspectLegacyCheckoutRepair(projectId, runtime, hooksDirectory, previous, true);
+  const repair = inspectLegacyCheckoutRepair(projectId, runtime, hooksDirectory, generations, true);
   const { enrollment, checkPolicyDigest } = repair.registration;
   if (repair.confirmation !== confirmation || requestedPolicy !== undefined && requestedPolicy !== checkPolicyDigest)
     throw new Error("desktop-checkout-repair-confirmation-changed");
@@ -178,7 +181,7 @@ export function saveLegacyCheckoutIdentity(projectId: string, runtime: DesktopRu
     rootIdentity: repair.rootIdentity, commonIdentity: enrollment.commonFilesystemIdentity, locator: enrollment.context.locator,
   }, objects => {
     if (digest(objects) !== digest(repair.objects) ||
-        inspectLegacyCheckoutRepair(projectId, runtime, hooksDirectory, previous, true).confirmation !== confirmation)
+        inspectLegacyCheckoutRepair(projectId, runtime, hooksDirectory, generations, true).confirmation !== confirmation)
       throw new Error("desktop-checkout-repair-confirmation-changed");
   });
   if (!desktopCheckoutIdentityExists(runtime.registry, runtime.root)) throw new Error("desktop-checkout-repair-unavailable");
@@ -186,7 +189,7 @@ export function saveLegacyCheckoutIdentity(projectId: string, runtime: DesktopRu
 }
 
 function inspectHookConfiguration(workspace: string, expectedRuntime?: DesktopRuntime, isolatedChecks = false,
-    preparation?: { hookRoot: string; registry: string; previousPrimary?: string }) {
+    preparation?: { hookRoot: string; registry: string; previousPrimary?: string; observePriorPrimary?: boolean }) {
   const root = realpathSync(workspace), registration = readHookRegistration(root, isolatedChecks);
   const { directory } = registration;
   validateDesktopCheckPolicyDigest(registration.checkPolicyDigest);
@@ -207,9 +210,24 @@ function inspectHookConfiguration(workspace: string, expectedRuntime?: DesktopRu
   if (required !== registration.checkPolicyDigest &&
       !(preparation && required !== undefined && registration.checkPolicyDigest === undefined))
     throw new Error(DESKTOP_CHECK_POLICY_REQUIRED);
-  if (root !== ownerRoot && (!enrollment.linked || enrollment.commonDirectory !== owner.commonDirectory ||
-      enrollment.commonFilesystemIdentity !== owner.commonFilesystemIdentity ||
-      ownerRoot !== preparation?.previousPrimary && configured(ownerRoot, false, isolatedChecks) !== directory)) throw new Error("desktop-hook-registration-mismatch");
+  if (root !== ownerRoot) {
+    if (!enrollment.linked || enrollment.commonDirectory !== owner.commonDirectory ||
+        enrollment.commonFilesystemIdentity !== owner.commonFilesystemIdentity) throw new Error("desktop-hook-registration-mismatch");
+    if (ownerRoot !== preparation?.previousPrimary && configured(ownerRoot, false, isolatedChecks) !== directory) {
+      // Inventory can observe a linked checkout's prior dependency while execution still requires its active owner.
+      if (!preparation?.observePriorPrimary || enrollment.commonDirectory !== join(ownerRoot, ".git"))
+        throw new Error("desktop-hook-registration-mismatch");
+      try {
+        assertDesktopGitConfiguration(ownerRoot);
+        const active = inspectHookConfiguration(ownerRoot, undefined, isolatedChecks,
+          { hookRoot: preparation.hookRoot, registry: preparation.registry });
+        if (active.registration.enrollment.context.worktree !== ownerRoot || dirname(active.registration.directory) !== preparation.hookRoot ||
+            active.enrollment.projectId !== owner.projectId || active.runtime.revision < registration.runtime.revision ||
+            active.runtime.revision === registration.runtime.revision && digest(active.runtime) !== digest(registration.runtime))
+          throw new Error("desktop-hook-owner-changed");
+      } catch (cause) { throw new Error("desktop-hook-registration-mismatch", { cause }); }
+    }
+  }
   const runtime = { ...registration.runtime, root };
   if (expectedRuntime && digest(runtime) !== digest(expectedRuntime)) throw new Error("desktop-hook-runtime-changed");
   assertGeneratedHooks(registration, isolatedChecks || relocated);
@@ -219,6 +237,25 @@ function inspectHookConfiguration(workspace: string, expectedRuntime?: DesktopRu
 /** Revalidate the complete registered hook set immediately before commit or hook execution. */
 export function inspectDesktopHooks(workspace: string, expectedRuntime?: DesktopRuntime, isolatedChecks = false) {
   return inspectHookConfiguration(workspace, expectedRuntime, isolatedChecks).registration;
+}
+
+/** Observe a verified Git dependency, including a launcher from an earlier installation. */
+export function observeDesktopHookLauncher(projectId: string, workspace: string, registry: string, hookRoot: string) {
+  const root = realpathSync(workspace);
+  if (root !== workspace || realpathSync(hookRoot) !== hookRoot || realpathSync(registry) !== registry)
+    throw new Error("desktop-hook-observation-scope-changed");
+  assertDesktopGitConfiguration(root);
+  const effectiveHookPath = () => configured(root, false, true);
+  const selected = effectiveHookPath();
+  if (!selected || dirname(selected) !== hookRoot) throw new Error("desktop-hook-observation-scope-changed");
+  const { registration, enrollment } = inspectHookConfiguration(root, undefined, true, { hookRoot, registry, observePriorPrimary: true });
+  if (enrollment.projectId !== projectId || selected !== registration.directory)
+    throw new Error("desktop-hook-observation-scope-changed");
+  // Compare the exact value, including whitespace, after checking the registered hook bytes.
+  assertDesktopGitConfiguration(root);
+  if (effectiveHookPath() !== selected)
+    throw new Error("desktop-hook-observation-scope-changed");
+  return { node: registration.node };
 }
 
 /** A direct API caller cannot fall back to the legacy path for a policy-enrolled repository. */

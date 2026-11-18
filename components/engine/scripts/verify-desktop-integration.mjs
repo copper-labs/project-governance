@@ -2,9 +2,10 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { digest } from '../src/core.ts';
 
 function repository(root, desktopGitEnvironment) {
   const target = join(root, 'target');
@@ -33,7 +34,7 @@ function repository(root, desktopGitEnvironment) {
       console.log(JSON.stringify({status:failed?'failed':'passed',findings,evidence:{subject_digest:packet.subject_digest,evaluated_paths:packet.records.map(entry=>entry.path)}}));`]}],
   }));
   write(target, 'contract.txt', 'compatible');
-  write(target, '.gitignore', 'local-cache.bin\n');
+  write(target, '.gitignore', 'local-cache.bin\nscratch-fixture.bin\n');
   record(target, 'Create base project policy');
   const branch = (name, start, version) => {
     const checkout = join(root, name);
@@ -64,7 +65,7 @@ async function waitCandidate(observe) {
 
 export async function verifyIntegrationCandidates({ root, generation, registryPath, api, splitProfile, desktopGitEnvironment }) {
   const scratch = join(root, 'integration'); mkdirSync(scratch);
-  const evidenceRoot = process.env.XDG_STATE_HOME;
+  const evidenceRoot = join(scratch, 'integration-evidence');
   mkdirSync(evidenceRoot, { recursive: true, mode: 0o700 });
   const repo = repository(scratch, desktopGitEnvironment), project = randomUUID();
   const policy = { profile: splitProfile, digest: `sha256:${createHash('sha256').update(splitProfile).digest('hex')}` };
@@ -77,7 +78,7 @@ export async function verifyIntegrationCandidates({ root, generation, registryPa
     const plan = api.previewDesktopIntegration(generation, registryPath, project, repo.target, source, policy.digest);
     assert.equal(plan.disposition, disposition);
     const operation = randomUUID(), allocation = join(scratch, operation), checkout = join(allocation, 'checkout');
-    mkdirSync(allocation);
+    mkdirSync(allocation, { mode: 0o700 });
     const request = { operation, allocation, target: repo.target, source, disposition, tree: plan.tree, policy, evidenceRoot };
     const start = (input = request) => api.startDesktopIntegrationCandidate(generation, registryPath, project, input);
     const { requestDigest } = start();
@@ -123,6 +124,13 @@ export async function verifyIntegrationCandidates({ root, generation, registryPa
   writeFileSync(consumer, "export * from '@organta/project-governance/desktop/v1';\n");
   const observer = await import(pathToFileURL(consumer).href);
   await verifyInstalledApply(api, observer, repo, verified);
+  const linear = verified.get('fast-forward');
+  const linearApply = api.startDesktopIntegrationApply(linear.reference);
+  assert.equal(repo.tip(repo.target.root).commit, repo.target.commit);
+  await assert.rejects(api.prepareDesktopIntegrationRetirement(linear.reference, linearApply.requestDigest), /retirement-unintegrated/u);
+  repo.git(repo.target.root, 'reset', '--hard', linear.result.commit);
+  await verifyCandidateRetirement({ api, repo, reference: linear.reference, apply: linearApply, candidate: linear.result,
+    source: repo.linear, target: repo.target, evidenceRoot, checkoutCommit: repo.target.commit });
   repo.git(repo.target.root, 'reset', '--hard', repo.target.commit);
   await verifyMergeApply({ api, generation, registryPath, project, scratch, repo, policy, evidenceRoot });
   const reservation = randomUUID(), partial = join(scratch, reservation);
@@ -164,6 +172,7 @@ async function verifyInstalledApply(api, observer, repo, verified) {
   const refusal = await waitCandidate(() => observe(merge, stale));
   assert.equal(refusal.state, 'refused');
   assert.match(refusal.output, /target-changed/u);
+  await assert.rejects(api.prepareDesktopIntegrationRetirement(merge.reference, stale.requestDigest), /apply-unconfirmed/u);
   assert.equal(existsSync(join(merge.reference.allocation, 'apply', 'mutation.json')), false);
   assert.equal(repo.git(repo.target.root, 'rev-parse', 'HEAD'), linear.result.commit);
   assert.deepEqual(repo.tip(repo.linear.root), repo.linear);
@@ -172,6 +181,7 @@ async function verifyInstalledApply(api, observer, repo, verified) {
   writeFileSync(receiptPath, JSON.stringify({ ...JSON.parse(receipt), state: 'failed', exitCode: 1 }));
   try {
     assert.equal((await observe(linear, applied)).state, 'unknown');
+    await assert.rejects(api.prepareDesktopIntegrationRetirement(linear.reference, applied.requestDigest), /apply-unconfirmed/u);
   } finally { writeFileSync(receiptPath, receipt); }
 
   // Inject a lost write result and optional residue into the distinct refused operation, which never moved the ref.
@@ -192,7 +202,7 @@ async function verifyInstalledApply(api, observer, repo, verified) {
 
 async function verifyMergeApply({ api, generation, registryPath, project, scratch, repo, policy, evidenceRoot }) {
   const operation = randomUUID(), allocation = join(scratch, operation), source = repo.good, target = repo.target;
-  mkdirSync(allocation);
+  mkdirSync(allocation, { mode: 0o700 });
   const plan = api.previewDesktopIntegration(generation, registryPath, project, target, source, policy.digest);
   const { requestDigest } = api.startDesktopIntegrationCandidate(generation, registryPath, project,
     { operation, allocation, target, source, disposition: plan.disposition, tree: plan.tree, policy, evidenceRoot });
@@ -206,4 +216,56 @@ async function verifyMergeApply({ api, generation, registryPath, project, scratc
     `${candidate.commit}\n${candidate.tree}\n${target.commit} ${source.commit}`);
   assert.equal(repo.git(target.root, 'status', '--short'), '');
   assert.deepEqual(repo.tip(source.root), source);
+
+  await verifyCandidateRetirement({ api, repo, reference, apply, candidate, source, target, evidenceRoot, checkoutCommit: candidate.commit });
+}
+
+async function verifyCandidateRetirement({ api, repo, reference, apply, candidate, source, target, evidenceRoot, checkoutCommit }) {
+  const { allocation } = reference;
+  const checkout = join(allocation, 'checkout'), runs = join(evidenceRoot, 'project-governance', 'check-runs');
+  const history = readdirSync(runs).filter(id => /^[a-f0-9-]{36}$/u.test(id)).flatMap(id => {
+    const directory = join(runs, id), intent = JSON.parse(readFileSync(join(directory, 'run.json'), 'utf8'));
+    const path = join(directory, 'result.json');
+    return intent.root === checkout ? [{ path, bytes: readFileSync(path) }] : [];
+  });
+  assert.ok(history.length, 'The retirement fixture must run the project check against the candidate');
+  const prepare = () => api.prepareDesktopIntegrationRetirement(reference, apply.requestDigest);
+  await assert.rejects(api.prepareDesktopIntegrationRetirement(reference, 'different-apply'), /request-mismatch/u);
+  const previousEvidence = `${evidenceRoot}-original`;
+  renameSync(evidenceRoot, previousEvidence);
+  try {
+    mkdirSync(evidenceRoot, { mode: 0o700 });
+    await assert.rejects(prepare, /evidence-storage-changed/u);
+  } finally {
+    rmSync(evidenceRoot, { recursive: true });
+    renameSync(previousEvidence, evidenceRoot);
+  }
+  const ignored = join(checkout, 'scratch-fixture.bin');
+  writeFileSync(ignored, 'Preserve an unclassified artifact');
+  await assert.rejects(prepare, /unclassified/u);
+  assert.equal(readFileSync(ignored, 'utf8'), 'Preserve an unclassified artifact');
+  rmSync(ignored);
+
+  const intent = await prepare();
+  assert.equal(intent.source.commit, checkoutCommit);
+  assert.equal(intent.integratedCommit, candidate.commit);
+  assert.ok(intent.evidenceEnrollment?.locator.startsWith('fs:'));
+  const retirement = join(allocation, 'retirement'), journal = join(retirement, 'intent.json');
+  mkdirSync(retirement, { mode: 0o700 });
+  writeFileSync(journal, JSON.stringify({ binding: digest({ reference, applyDigest: apply.requestDigest }), intent, phase: 'staging' }),
+    { mode: 0o600, flush: true });
+  assert.equal(api.stageDesktopWorktreeRetirement(intent).state, 'staged');
+  assert.equal(await api.retireDesktopIntegrationCandidate(reference, apply.requestDigest), 'retry');
+  assert.equal(JSON.parse(readFileSync(journal, 'utf8')).phase, 'retry');
+  assert.equal(repo.tip(checkout).commit, checkoutCommit);
+  assert.equal(await api.retireDesktopIntegrationCandidate(reference, apply.requestDigest), 'removed');
+  assert.equal(JSON.parse(readFileSync(journal, 'utf8')).phase, 'removing');
+  assert.equal(existsSync(checkout), false);
+  assert.equal(repo.git(target.root, 'rev-parse', 'HEAD'), candidate.commit);
+  assert.deepEqual(repo.tip(source.root), source);
+  assert.deepEqual(await api.observeDesktopIntegrationApply(reference, apply.requestDigest),
+    { state: 'applied', commit: candidate.commit, tree: candidate.tree });
+  assert.equal(await api.retireDesktopIntegrationCandidate(reference, apply.requestDigest), 'removed');
+  for (const { path, bytes } of history) assert.deepEqual(readFileSync(path), bytes);
+  console.log('Retired the exact integrated candidate and recovered removal without changing the merge or its check history');
 }

@@ -1,5 +1,5 @@
 /** Publish required original holds before plan progress and reconcile exact interrupted transitions. */
-import { closeSync, constants, fsyncSync, lstatSync, mkdirSync, openSync, realpathSync, unlinkSync } from "node:fs";
+import { closeSync, constants, fsyncSync, lstatSync, mkdirSync, opendirSync, openSync, realpathSync, unlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { bindCheckPayloadInventory, checkPayloadDirectory, checkPayloadId, setCheckPayloadHold } from "./check-payload.ts";
 import { checkRunRoot } from "./check-run.ts";
@@ -65,6 +65,30 @@ function readTransition(path: string, scope: string, gitDirectory?: FilesystemOb
   if (record.gitDirectory !== undefined && (!gitDirectory || digest(record.gitDirectory) !== digest(gitDirectory)))
     throw new Error("Original verification hold journal's Git directory could not be confirmed");
   return record.holds.map(parseOriginal);
+}
+
+/** A pending plan can still acquire a hold that the check's current inventory cannot show. */
+export function assertPlanOriginalHoldsSettled(root: string, gitDirectory: FilesystemObjectIdentity, countEntry: () => void) {
+  const directory = join(root, "plan-original-holds");
+  if (!lstatSync(directory, { throwIfNoEntry: false })) return;
+  checkPayloadDirectory(directory);
+  using entries = opendirSync(directory);
+  for (let entry = entries.readSync(); entry; entry = entries.readSync()) {
+    countEntry();
+    if (!/^[a-f0-9]{64}\.json$/u.test(entry.name)) continue;
+    const record = readCheckRecord(join(directory, entry.name), 64 * 1024);
+    if (!record || record.version !== 1 || record.scope !== `sha256:${entry.name.slice(0, -5)}` || !Array.isArray(record.holds))
+      throw new Error("desktop-worktree-retirement-evidence-unconfirmed");
+    const holds = record.holds.map(parseOriginal);
+    if (!holds.length) continue;
+    const binding = record.gitDirectory === undefined ? undefined : object(record.gitDirectory);
+    if (!binding || Object.keys(binding).length !== 3 || typeof binding.volume !== "string" ||
+        !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u.test(binding.volume) ||
+        typeof binding.inode !== "string" || !/^[1-9][0-9]*$/u.test(binding.inode) ||
+        typeof binding.birth !== "string" || !/^[1-9][0-9]*$/u.test(binding.birth))
+      throw new Error("desktop-worktree-retirement-evidence-unconfirmed");
+    if (digest(binding) === digest(gitDirectory)) throw new Error("desktop-worktree-retirement-evidence-held");
+  }
 }
 
 /** Called under the plan writer lock. The live plan determines which journaled holds still matter. */

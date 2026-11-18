@@ -62,19 +62,36 @@ function gitFileLine(path: string): string {
   return value;
 }
 
-function inspectCheckout(workspace: string) {
+function inspectCheckout(workspace: string, previousWorkspace?: string) {
   const dotgit = join(realpathSync(workspace), ".git"), entry = lstatSync(dotgit);
   if (entry.isDirectory()) {
     if (lstatSync(join(dotgit, "commondir"), { throwIfNoEntry: false })) refused();
-    return { common: dotgit, admin: dotgit };
+    return { common: dotgit, admin: dotgit, backlink: dotgit };
   }
   const pointer = gitFileLine(dotgit);
   if (!pointer.startsWith("gitdir: ")) refused();
   const admin = resolve(dirname(dotgit), pointer.slice("gitdir: ".length));
   const common = resolve(admin, gitFileLine(join(admin, "commondir")));
+  const backlink = resolve(admin, gitFileLine(join(admin, "gitdir")));
   if (realpathSync(admin) !== admin || realpathSync(common) !== common || dirname(admin) !== join(common, "worktrees") ||
-      resolve(admin, gitFileLine(join(admin, "gitdir"))) !== dotgit) refused();
-  return { common, admin };
+      backlink !== dotgit && (!previousWorkspace || backlink !== join(previousWorkspace, ".git"))) refused();
+  return { common, admin, backlink };
+}
+
+/** Read the exact interrupted move without executing Git or allowing a third backlink. */
+export function desktopWorktreeRelocationPending(workspace: string, previousWorkspace: string, common: string, admin: string) {
+  const link = inspectCheckout(workspace, previousWorkspace);
+  return link.common === common && link.admin === admin && link.backlink === join(previousWorkspace, ".git");
+}
+
+export function desktopAbsentWorktreeRegistration(workspace: string, common: string, admin: string) {
+  return dirname(admin) === join(common, "worktrees") && realpathSync(admin) === admin &&
+    resolve(admin, gitFileLine(join(admin, "commondir"))) === common &&
+    resolve(admin, gitFileLine(join(admin, "gitdir"))) === join(workspace, ".git");
+}
+
+export function desktopWorktreeLockReason(admin: string) {
+  return readGitFile(join(admin, "locked"), true)?.toString("utf8").replace(/\n$/u, "");
 }
 
 function inspectConfig(bytes: Buffer): boolean {

@@ -1,7 +1,7 @@
 /** Prepare and check an integration in its own checkout. The destination stays outside this worker's write operations. */
 import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
-import { lstatSync, readFileSync, realpathSync } from "node:fs";
+import { closeSync, constants, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync } from "node:fs";
 import { basename, isAbsolute, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -17,6 +17,9 @@ import { DESKTOP_GIT_EXECUTABLE, assertDesktopGitConfiguration, assertDesktopGit
 import { desktopCheckHookEnvironment, desktopCheckTools, requireDesktopCheckPolicy, validateDesktopCheckSandbox } from "./desktop-check-sandbox.ts";
 import { cleanIntegrationTip, type DesktopIntegrationTip } from "./desktop-integration.ts";
 import { applyDesktopIntegration, assertNoLocalCollision, hasIntegrationReflogEntry, verifyDesktopIntegrationApplied } from "./desktop-integration-apply.ts";
+import { prepareWorktreeRetirement, stageDesktopWorktreeRetirement, removeDesktopWorktreeRetirement,
+  reconcileDesktopWorktreeRemoval, type RetirementIntent } from "./desktop-worktree-retirement.ts";
+import { lockPrivateDirectory, observeFilesystemObject, type FilesystemObjectIdentity } from "./filesystem-object.ts";
 
 export interface DesktopIntegrationCandidateRequest {
   operation: string;
@@ -30,7 +33,7 @@ export interface DesktopIntegrationCandidateRequest {
 }
 
 type CandidateDispatch = DesktopIntegrationCandidateRequest & { projectId: string; registry: string; generation: string };
-type Candidate = { commit: string; tree: string; checkoutIdentity: string; worktreeId: string };
+type Candidate = { commit: string; tree: string; checkoutIdentity: string; worktreeId: string; evidenceStorage?: FilesystemObjectIdentity };
 type ApplyIntent = { operation: string; candidateRequest: string; commit: string; tree: string; targetIdentity: string; targetWorktreeId: string };
 export interface DesktopIntegrationReference { projectId: string; allocation: string; requestDigest: string }
 type IntegrationDisposition = "--candidate" | "--apply";
@@ -77,21 +80,23 @@ function assertCandidateCheckout(registry: string, projectId: string, root: stri
   const checkout = enrollDesktopProject(projectId, root, registry);
   if (checkout.filesystemIdentity !== candidate.checkoutIdentity || checkout.worktreeId !== candidate.worktreeId)
     throw new Error("desktop-integration-candidate-replaced");
+  return checkout;
 }
 
 function verifyCandidate(input: CandidateDispatch, candidate: Candidate) {
   if (!commitOID.test(candidate.commit) || candidate.tree !== input.tree) throw new Error("desktop-integration-result-mismatch");
   const root = join(input.allocation, "checkout"), ref = `refs/heads/ply/${input.operation}`;
-  assertCandidateCheckout(input.registry, input.projectId, root, candidate);
+  const checkout = assertCandidateCheckout(input.registry, input.projectId, root, candidate);
   if (input.disposition === "fast-forward") {
     if (candidate.commit !== input.source.commit) throw new Error("desktop-integration-result-mismatch");
     const tip = cleanIntegrationTip({ root, ref, commit: input.target.commit }, "candidate");
     if (tip.text("rev-parse", `${candidate.commit}^{tree}`) !== input.tree) throw new Error("desktop-integration-result-mismatch");
-    return;
+    return checkout;
   }
   const tip = cleanIntegrationTip({ root, ref, commit: candidate.commit }, "candidate");
   if (tip.text("show", "-s", "--format=%T%n%P", candidate.commit) !== `${input.tree}\n${input.target.commit} ${input.source.commit}`)
     throw new Error("desktop-integration-result-mismatch");
+  return checkout;
 }
 
 async function checkCandidate(root: string, args: string[], env: Record<string, string>) {
@@ -115,6 +120,7 @@ async function clearStagedCandidate(input: CandidateDispatch, checkout: string, 
 async function buildCandidate(input: CandidateDispatch): Promise<Candidate> {
   assertAllocation(input);
   const { generation, registry, projectId, target, source, allocation, operation, policy, disposition, tree } = input;
+  const evidenceStorage = observeFilesystemObject(input.evidenceRoot);
   const preview = previewDesktopIntegration(generation, registry, projectId, target, source, policy.digest);
   if (preview.disposition !== disposition || preview.tree !== tree) throw new Error("desktop-integration-plan-changed");
   const checkout = join(allocation, "checkout");
@@ -146,7 +152,9 @@ async function buildCandidate(input: CandidateDispatch): Promise<Candidate> {
     await clearStagedCandidate(input, checkout, identity);
   }
   const commit = disposition === "fast-forward" ? source.commit : (await candidateGit(checkout, ["rev-parse", "HEAD^{commit}"])).stdout.trim();
-  const candidate = { commit, tree, ...identity };
+  if (evidenceStorage && digest(observeFilesystemObject(input.evidenceRoot) ?? null) !== digest(evidenceStorage))
+    throw new Error("desktop-integration-evidence-storage-changed");
+  const candidate = { commit, tree, ...identity, ...(evidenceStorage && { evidenceStorage }) };
   verifyCandidate(input, candidate);
   return candidate;
 }
@@ -286,6 +294,86 @@ export async function observeDesktopIntegrationApply(reference: DesktopIntegrati
     if (effect === "unknown") return { state: "unknown" as const };
   }
   return { state: "refused" as const, output: coworkLogTail(join(directory, "stderr.log")) };
+}
+
+/** The trusted host must persist this intent under its reservation before staging removal. */
+export async function prepareDesktopIntegrationRetirement(reference: DesktopIntegrationReference, applyDigest: string) {
+  const applied = await observeDesktopIntegrationApply(reference, applyDigest);
+  if (applied.state !== "applied") throw new Error("desktop-integration-apply-unconfirmed");
+  const { input, directory } = candidateInput(reference);
+  const executed = observeCoworkCommit(directory, reference.requestDigest);
+  if (!executed.receipt || executed.receipt.state !== "succeeded" || !hasConfirmedCommandCleanup(directory, executed.receipt))
+    throw new Error("desktop-integration-candidate-unverified");
+  const candidate = readCandidateResult(input, directory);
+  if (!candidate.evidenceStorage || digest(observeFilesystemObject(input.evidenceRoot) ?? null) !== digest(candidate.evidenceStorage))
+    throw new Error("desktop-integration-evidence-storage-changed");
+  const checkout = verifyCandidate(input, candidate);
+  const root = checkout.context.worktree, ref = `refs/heads/ply/${input.operation}`;
+  const commit = input.disposition === "fast-forward" ? input.target.commit : candidate.commit;
+  const source = { root, ref, commit };
+  // A fast-forward candidate still has the old destination checked out. Its applied commit
+  // also needs to be reachable from the destination tip captured in the retirement intent.
+  const intent = prepareWorktreeRetirement(source, input.target.ref, input.operation, input.evidenceRoot, {
+    enrollment: { registry: input.registry, locator: checkout.context.locator }, integratedProof: applied.commit,
+  });
+  if (digest(intent.evidenceStorage) !== digest(candidate.evidenceStorage)) throw new Error("desktop-integration-evidence-storage-changed");
+  return intent;
+}
+
+/** Only the trusted app may call this after recording permission for this exact integration. */
+export async function retireDesktopIntegrationCandidate(reference: DesktopIntegrationReference, applyDigest: string) {
+  const { input } = candidateInput(reference);
+  if (readApplyRequest(reference, input).requestDigest !== applyDigest) throw new Error("desktop-integration-request-mismatch");
+  const allocation = lstatSync(input.allocation);
+  if (allocation.uid !== process.getuid?.() || (allocation.mode & 0o077) !== 0)
+    throw new Error("desktop-integration-retirement-journal-unconfirmed");
+  const privateRoot = join(input.allocation, "retirement"), journal = join(privateRoot, "intent.json");
+  mkdirSync(privateRoot, { recursive: true, mode: 0o700 });
+  const info = lstatSync(privateRoot);
+  if (!info.isDirectory() || info.uid !== process.getuid?.() || (info.mode & 0o077) !== 0 || realpathSync(privateRoot) !== privateRoot)
+    throw new Error("desktop-integration-retirement-journal-unconfirmed");
+  const lease = openSync(privateRoot, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
+  try {
+    lockPrivateDirectory(lease);
+    const binding = digest({ reference, applyDigest });
+    const retryable = (error: unknown) => error instanceof Error && ["desktop-worktree-retirement-observed-reader",
+      "desktop-worktree-retirement-evidence-in-use", "desktop-worktree-retirement-target-changed"].includes(error.message);
+    const save = (intent: RetirementIntent, phase: "staging" | "removing" | "retry") => durableJson(journal, { binding, intent, phase });
+    const recover = (intent: RetirementIntent) => {
+      try { return reconcileDesktopWorktreeRemoval(intent, input.target.root).state; }
+      catch { return "unresolved" as const; }
+    };
+    if (lstatSync(journal, { throwIfNoEntry: false })) {
+      const previous = JSON.parse(narrativeFile(privateRoot, "intent.json", 16_384)) as { binding?: string; phase?: string; intent?: RetirementIntent };
+      const intent = previous.intent;
+      if (previous.binding !== binding || !intent || intent.operation !== input.operation ||
+          intent.source?.root !== join(input.allocation, "checkout") || intent.source.ref !== `refs/heads/ply/${input.operation}` ||
+          intent.integratedRef !== input.target.ref || intent.evidenceState !== input.evidenceRoot || intent.evidenceEnrollment?.registry !== input.registry)
+        throw new Error("desktop-integration-retirement-journal-unconfirmed");
+      if (previous.phase !== "retry") {
+        const recovered = recover(intent);
+        if (recovered === "restored" && previous.phase === "staging") { save(intent, "retry"); return "retry" as const; }
+        return recovered === "removed" ? "removed" as const : "held" as const;
+      }
+    }
+    let intent: RetirementIntent;
+    try { intent = await prepareDesktopIntegrationRetirement(reference, applyDigest); }
+    catch (error) { return retryable(error) ? "retry" as const : "held" as const; }
+    // The decision covers this checkout only. Save it before relocating any filesystem object.
+    save(intent, "staging");
+    const parent = openSync(input.allocation, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
+    try { fsyncSync(parent); } finally { closeSync(parent); }
+    let removing = false;
+    try {
+      stageDesktopWorktreeRetirement(intent);
+      removeDesktopWorktreeRetirement(intent, input.target.root, () => { save(intent, "removing"); removing = true; });
+      return "removed" as const;
+    } catch (error) {
+      const recovered = recover(intent);
+      if (recovered === "restored" && !removing && retryable(error)) { save(intent, "retry"); return "retry" as const; }
+      return recovered === "removed" ? "removed" as const : "held" as const;
+    }
+  } finally { closeSync(lease); }
 }
 
 function recoverMutation(input: CandidateDispatch, reference: DesktopIntegrationReference, directory: string, expected: Candidate) {

@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
-import { coworkTaskStart, coworkTaskResume } from "../src/cowork-tasks.ts";
+import { coworkTaskStart, coworkTaskResume, assertRetiredDesktopTask, forkReopenedDesktopTask } from "../src/cowork-tasks.ts";
+import { Store } from "../../harness/src/store/store.ts";
+import { defaultDbPath, withEnrolledWorkContext } from "../../harness/src/store/location.ts";
 import { withCoworkBinding } from "../src/cowork-binding.ts";
 import { managedCommandEffect } from "../src/runtime-invocation.ts";
 
@@ -44,4 +47,47 @@ test("checkpoint rejects run IDs without recording and accepts a summary of reta
   const result = coworkCheckpoint(root, binding, { summary: "Retained check run inspected", next: "Commit", evidence: [] });
   assert.equal(result.ok, true);
   assert.equal(result.checkpoint.taskId, binding.task_id);
+});
+
+test("reopening at the same path forks exactly one task from the retired terminal revision", t => {
+  const root = mkdtempSync(join(tmpdir(), "desktop-reopen-task-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  execFileSync("git", ["init", "-q", root]);
+  const operation = randomUUID(), prior = { worktree: realpathSync(root), branch: `ply/${randomUUID()}`, locator: "fs:prior-checkout" };
+  const next = { ...prior, branch: `ply/${operation}`, locator: "fs:reopened-checkout" };
+  const database = defaultDbPath(root), previousRef = `refs/heads/${prior.branch}`;
+  const started = withEnrolledWorkContext(prior, database, () => coworkTaskStart(prior.worktree,
+    { outcome: "Update guide", scope: ["docs/guide.md"], acceptance: ["Checks pass"], constraints: ["Preserve drafts"] }, "desktop"));
+  const previous = { taskId: started.task.taskId, session: started.session, version: 1 };
+  const fork = () => forkReopenedDesktopTask(next, database, previousRef, operation, previous);
+  const preflight = () => assertRetiredDesktopTask(database, next.worktree, previousRef, operation, previous);
+  assert.throws(fork, /retired-task-binding-changed/u);
+  assert.throws(preflight, /retired-task-binding-changed/u);
+  const store = new Store(database);
+  try {
+    const closed = store.reviseTask(previous.taskId, [], { status: "accepted", authorityRef: "fixture/acceptance" });
+    assert.throws(fork, /retired-task-binding-changed/u);
+    previous.version = closed.version;
+    const repaired = store.workspace("fs:observed-repaired-checkout", prior.worktree);
+    store.bind(previous.taskId, previous.session, repaired, prior.worktree);
+    preflight();
+    assert.throws(() => forkReopenedDesktopTask(next, database, previousRef, operation, { ...previous, session: `desktop:${randomUUID()}` }),
+      /retired-task-binding-changed/u);
+    const success = fork();
+    assert.deepEqual(fork(), success);
+    assert.deepEqual(store.readTask(previous.taskId), closed);
+    const child = store.readTask(success.taskId)!;
+    assert.equal(child.status, "open");
+    assert.equal(child.branch, next.branch);
+    assert.equal(child.parentTask, previous.taskId);
+    assert.equal(child.parentVersion, closed.version);
+    assert.deepEqual(child.items.map(({ kind, body }) => ({ kind, body })), closed.items.map(({ kind, body }) => ({ kind, body })));
+    withEnrolledWorkContext(next, database, () => withCoworkBinding(next.worktree,
+      { session: success.session, task_id: success.taskId, expected_version: success.version }, true, ({ assertPaths }) => {
+        assertPaths(["docs/guide.md"]);
+        assert.throws(() => assertPaths(["elsewhere.md"]), /outside-task/u);
+      }));
+    assert.throws(() => forkReopenedDesktopTask({ ...next, locator: "fs:substituted-checkout" }, database, previousRef, operation, previous),
+      /reopened-task-binding-changed/u);
+  } finally { store.close(); }
 });

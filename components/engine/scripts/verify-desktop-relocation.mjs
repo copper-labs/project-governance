@@ -55,6 +55,17 @@ async function verifyCheckout({ fixture, formerNode, generation, registryPath, c
   try {
     await assert.rejects(api.prepareDesktopProject(...install(linkage)), /desktop-hook-primary-reenrollment-required/u);
     const relocated = await api.prepareDesktopProject(...install(root));
+    if (isolated) {
+      assert.equal(git(linkage, 'config', '--get', 'core.hooksPath'), hooks);
+      const observeLinked = () => api.observeDesktopHookLauncher(projectId, linkage, registryPath, hooksRoot);
+      assert.deepEqual(observeLinked(), { node: formerNode });
+      assert.throws(() => api.inspectDesktopHooks(linkage, undefined, true), /desktop-hook-registration-mismatch/u);
+      git(root, 'config', '--worktree', 'core.hooksPath', join(fixture, 'foreign-hook-root'));
+      try { assert.throws(observeLinked, /desktop-hook-registration-mismatch/u); }
+      finally { git(root, 'config', '--worktree', 'core.hooksPath', relocated.hooksDirectory); }
+      assert.equal(git(linkage, 'config', '--get', 'core.hooksPath'), hooks);
+      assert.equal(readFileSync(join(hooks, 'registration.json'), 'utf8'), originalRegistration);
+    }
     await verifyRelocatedRegistration({ api, install, relocated, root, hooks, originalRegistration, git, previousTip,
       env, policy: isolated ? policy : undefined, splitProfile, linkage });
     assert.equal(readFileSync(join(interrupted, 'registration.json'), 'utf8'), '{');

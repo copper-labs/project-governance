@@ -12,6 +12,7 @@ import { inspectDesktopHooks } from "./desktop-hooks.ts";
 import type { DesktopEnrollment } from "./desktop-api-v1.ts";
 
 export const desktopRetentionOperations = ["check.retention.preview", "check.retention.apply"] as const;
+export const desktopRetiredRetentionCapability = "check.retention.retired";
 type RetentionOperation = typeof desktopRetentionOperations[number];
 export function isDesktopRetentionOperation(operation: unknown): operation is RetentionOperation {
   return desktopRetentionOperations.some(value => value === operation);
@@ -41,7 +42,7 @@ function checkoutRoots(workspace: string) {
   });
 }
 
-function retentionScope(binding: DesktopEnrollment) {
+function retentionScope(binding: DesktopEnrollment, includeRetired: boolean) {
   const workspace = binding.context.worktree;
   const runtime = activeDesktopRuntime(workspace), profile = desktopRuntimeCheckSandbox();
   if (!runtime || !profile) throw new Error("Retention requires the isolated desktop controller");
@@ -63,7 +64,7 @@ function retentionScope(binding: DesktopEnrollment) {
     if (!lstatSync(directory, { throwIfNoEntry: false })) return null;
     checkPayloadDirectory(directory);
   }
-  return { root, workspace, registry: runtime.registry };
+  return { root, workspace, registry: runtime.registry, ...(includeRetired && { archived: { common: binding.commonDirectory, evidenceState: state } }) };
 }
 
 /** Parameters carry the reviewed identity only. Callers cannot provide paths, runs, dates or limits. */
@@ -72,12 +73,13 @@ export function desktopCheckRetentionOperation(binding: DesktopEnrollment, input
   const params = input.params;
   if (input.taskId !== undefined || input.expectedRevision !== undefined || !params || typeof params !== "object" || Array.isArray(params))
     return refused("desktop-retention-request-invalid");
-  const keys = Object.keys(params);
-  const identity = (params as Record<string, unknown>).preview;
-  if (preview ? keys.length !== 0 : keys.length !== 1 || typeof identity !== "string" || !/^sha256:[a-f0-9]{64}$/u.test(identity))
+  const { includeRetired, preview: identity } = params as Record<string, unknown>;
+  if (Object.keys(params).some(key => key !== "includeRetired" && (preview || key !== "preview")) ||
+      includeRetired !== undefined && (includeRetired !== true || binding.linked !== false) ||
+      !preview && (typeof identity !== "string" || !/^sha256:[a-f0-9]{64}$/u.test(identity)))
     return refused("desktop-retention-request-invalid");
   let scope: ReturnType<typeof retentionScope>;
-  try { scope = retentionScope(binding); }
+  try { scope = retentionScope(binding, includeRetired === true); }
   catch { return refused("desktop-retention-unavailable"); }
   if (preview) {
     if (!scope) return { status: "succeeded" as const, result: { state: "empty" as const } };

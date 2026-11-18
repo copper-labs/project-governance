@@ -8,19 +8,22 @@ import { syncBuiltinESMExports } from "node:module";
 import { DatabaseSync } from "node:sqlite";
 import { basename, join } from "node:path";
 import { tmpdir } from "node:os";
+import { performance } from "node:perf_hooks";
 import { fileURLToPath } from "node:url";
 import { setTimeout } from "node:timers/promises";
 import { PackagedCheckerAssets } from "../src/checker-assets.ts";
-import { CHECK_PAYLOAD_MANIFEST, claimCheckPayload, inspectCheckPayload, setCheckPayloadHold } from "../src/check-payload.ts";
-import { inspectCheckPayloadRetirement, retireCheckPayload } from "../src/check-payload-retirement.ts";
+import { bindCheckPayloadInventory, CHECK_PAYLOAD_MANIFEST, checkRetentionRegistryIdentity, claimCheckPayload, inspectCheckPayload, setCheckPayloadHold } from "../src/check-payload.ts";
+import { inspectCheckPayloadRetirement, retireCheckPayload, verifyDetachedReaderReleased } from "../src/check-payload-retirement.ts";
 import { CHECK_PAYLOAD_AVAILABILITY, inspectCheckRun } from "../src/check-status.ts";
 import { checkOutput } from "../src/check-output.ts";
 import { dispatchChecks } from "../src/check-worker.ts";
 import { resolveChangeScope, ValidationSubject } from "../src/change-subject.ts";
-import { digest } from "../src/core.ts";
+import { digest, object } from "../src/core.ts";
 import { mergePacks } from "../src/pack-configuration.ts";
 import { buildPlan } from "../src/planning.ts";
 import { RuntimeGenerations } from "../src/runtime-generations.ts";
+import { checkRunRoot } from "../src/check-run.ts";
+import { assertDesktopWorktreeEvidenceIdle } from "../src/desktop-worktree-evidence.ts";
 
 async function completedFixture(t: TestContext, withGeneration = false) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "verification-retirement-")));
@@ -30,7 +33,8 @@ async function completedFixture(t: TestContext, withGeneration = false) {
     if (mayRemoveFixture) rmSync(root, { recursive: true, force: true });
     else console.error(`Preserved unresolved check worker fixture at ${root}`);
   });
-  const workspace = join(root, "repo"), runs = join(root, "runs");
+  const workspace = join(root, "repo"), state = join(root, "state"), runs = checkRunRoot(state);
+  mkdirSync(state, { mode: 0o700 });
   mkdirSync(workspace);
   const git = (...args: string[]) => execFileSync("git", args, { cwd: workspace, stdio: "pipe" });
   git("init", "-q");
@@ -92,10 +96,83 @@ async function completedFixture(t: TestContext, withGeneration = false) {
   const preview = inspectCheckPayload(runs, runId, workspace);
   assert.equal(preview.state, "observed");
   const operationId = randomUUID();
-  return { root, directory, preview, generations, registry, marker: join(directory, CHECK_PAYLOAD_AVAILABILITY),
+  return { root, state, directory, preview, generations, registry, marker: join(directory, CHECK_PAYLOAD_AVAILABILITY),
     quarantine: join(directory, `.payload-retirement-${operationId}`),
     request: { root: runs, workspace, runId, inventory: preview.identity, operationId } };
 }
+
+test("worktree evidence inspection preserves the original result and refuses holds and live canonical readers", async t => {
+  const { state, directory, generations, request } = await completedFixture(t, true);
+  const admin = { volume: "ab8f9ece-29fa-4ea7-a3db-cfa71fe8b5ef", inode: "42", birth: "42" };
+  const assertIdle = () => assertDesktopWorktreeEvidenceIdle(state, request.workspace, join(request.workspace, ".git"), admin);
+  const outcome = readFileSync(join(directory, "result.json"));
+  assertIdle();
+  const hold = { kind: "release", id: "fixture" } as const;
+  setCheckPayloadHold({ ...request, hold, retain: true });
+  assert.throws(assertIdle, /retirement-evidence-held/u);
+  setCheckPayloadHold({ ...request, hold, retain: false });
+  {
+    using claim = claimCheckPayload(directory, "reader");
+    assert.ok(claim);
+    assert.throws(assertIdle, /payload is in use/u);
+  }
+  const reader = generations!.acquire(`check:${request.runId}`);
+  assert.throws(assertIdle, /runtime reservation/u);
+  generations!.release(reader.token, reader.owner);
+  assertIdle();
+  assert.deepEqual(readFileSync(join(directory, "result.json")), outcome);
+  assert.equal(inspectCheckPayload(request.root, request.runId, request.workspace).state, "observed");
+  const staged = join(request.workspace, "..", "relocated");
+  renameSync(request.workspace, staged);
+  const assertRelocated = () => assertDesktopWorktreeEvidenceIdle(state, request.workspace, join(staged, ".git"), admin,
+    { adminPath: join(staged, ".git"), relocated: { path: staged, checkout: admin } });
+  try {
+    assertRelocated();
+    const relocatedReader = generations!.acquire(`check:${request.runId}`);
+    try { assert.throws(assertRelocated, /runtime reservation/u); }
+    finally { generations!.release(relocatedReader.token, relocatedReader.owner); }
+    using claim = claimCheckPayload(directory, "reader");
+    assert.ok(claim);
+    assert.throws(assertRelocated, /payload is in use/u);
+  } finally { renameSync(staged, request.workspace); }
+  assert.deepEqual(readFileSync(join(directory, "result.json")), outcome);
+});
+
+test("a large unrelated verification history does not exhaust a checkout's evidence count", t => {
+  const state = realpathSync(mkdtempSync(join(tmpdir(), "verification-scan-")));
+  t.after(() => rmSync(state, { recursive: true, force: true }));
+  const runs = checkRunRoot(state), checkout = join(state, "..", "managed-checkout-fixture"), repository = join(checkout, ".git");
+  mkdirSync(runs, { mode: 0o700, recursive: true });
+  for (let number = 0; number < 4100; number++) {
+    const id = `00000000-0000-4000-8000-${number.toString(16).padStart(12, "0")}`;
+    const directory = join(runs, id);
+    mkdirSync(directory, { mode: 0o700 });
+    writeFileSync(join(directory, "run.json"), JSON.stringify({ id, version: 1, root: "/unrelated/project" }), { mode: 0o600 });
+  }
+  assert.doesNotThrow(() => assertDesktopWorktreeEvidenceIdle(state, checkout, repository,
+    { volume: "fixture", inode: "1", birth: "1" }));
+  const clock = t.mock.method(performance, "now", () => 5001);
+  clock.mock.mockImplementationOnce(() => 0);
+  assert.throws(() => assertDesktopWorktreeEvidenceIdle(state, checkout, repository,
+    { volume: "fixture", inode: "1", birth: "1" }), /retirement-evidence-scan-limit/u);
+});
+
+test("only a desktop checkout removal can treat a different Git object as historical", async t => {
+  const { request, registry } = await completedFixture(t, true);
+  const inventory = bindCheckPayloadInventory(request.root, request.runId, request.workspace);
+  assert.equal(inventory.state, "bound");
+  const fixture = (locator: string, { kind = "desktop", owner = "desktop-check" } = {}) => ({ ...inventory,
+    dispatch: { ...inventory.dispatch, generation: { ...object(inventory.dispatch?.generation), kind },
+      retention: { worktreeLocator: locator, owner, registryIdentity: checkRetentionRegistryIdentity(registry) } },
+  });
+  const checkout = { root: request.workspace, readLocator: () => "fs:1:42:100" };
+  const historical = fixture("fs:1:43:100");
+  assert.equal(verifyDetachedReaderReleased(fixture("fs:1:42:100"), checkout), "current");
+  assert.equal(verifyDetachedReaderReleased(historical, checkout), "historical");
+  for (const changed of [fixture("fs:2:42:100"), fixture("fs:1:43:100", { kind: "cli" }), fixture("fs:1:43:100", { owner: "other" })])
+    assert.throws(() => verifyDetachedReaderReleased(changed, checkout), /worktree identity changed/u);
+  assert.throws(() => verifyDetachedReaderReleased(historical), /worktree identity changed/u);
+});
 
 function interruptRetirement(request: Parameters<typeof retireCheckPayload>[0], target: string) {
   const crash = `import fs from 'node:fs';

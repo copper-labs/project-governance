@@ -16,8 +16,11 @@ import { verifyDesktopHookRelocation } from './verify-desktop-relocation.mjs';
 const archive = resolve(process.argv[2] ?? '');
 if (!process.argv[2] || !existsSync(archive)) throw new Error('Pass the built bundled archive');
 const splitCheck = process.platform === 'darwin';
-if (splitCheck) execFileSync(process.execPath, ['--test', 'components/engine/test/check-payload-policy-installed.test.ts'], {
-  env: { ...process.env, GOVERNANCE_TEST_DESKTOP_RETENTION_ARCHIVE: archive }, stdio: 'inherit', timeout: 100000,
+if (splitCheck) execFileSync(process.execPath, ['--test', 'components/engine/test/check-payload-policy-installed.test.ts',
+  'components/engine/test/desktop-reopen-installed.test.ts', 'components/engine/test/desktop-checkout-identity.test.ts'], {
+  env: { ...process.env, GOVERNANCE_TEST_DESKTOP_RETENTION_ARCHIVE: archive,
+    GOVERNANCE_TEST_DESKTOP_REOPEN_ARCHIVE: archive, GOVERNANCE_TEST_DESKTOP_IDENTITY_ARCHIVE: archive },
+  stdio: 'inherit', timeout: 270000,
 });
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'desktop-installed-')));
 const previousState = process.env.XDG_STATE_HOME;
@@ -401,7 +404,7 @@ try {
   assert.equal(registry.state().readers.length, 1, JSON.stringify(registry.state()));
   writeFileSync(join(root, 'RESULT.json'), JSON.stringify({ status: 'passed', generation: staged.directory,
     cases: ['hook-rejection', 'selected-commit', 'unrelated-staging', 'no-project-runtime', 'verified-stdio', 'retained-reader-drain', 'authored-hook-preserved', 'hook-tampering-refused', 'active-generation-refused', 'linked-selected-commit', 'foreign-hook-refused', 'stdio-task-replay', 'desktop-hook-relocation',
-      ...(splitCheck ? ['verification-retention', 'linked-standalone-and-hook-check-sandbox', 'stdio-check-sandbox', 'managed-git-config-and-path-refusal', 'required-linked-check-policy', 'worktree-integration-preview', 'worktree-integration-candidate'] : [])] }, null, 2));
+      ...(splitCheck ? ['verification-retention', 'worktree-retire-and-reopen', 'checkout-registration-repair', 'linked-standalone-and-hook-check-sandbox', 'stdio-check-sandbox', 'managed-git-config-and-path-refusal', 'required-linked-check-policy', 'worktree-integration-preview', 'worktree-integration-candidate', 'worktree-integration-candidate-retirement'] : [])] }, null, 2));
   const packageRoot = join(staged.directory, 'node_modules/@organta/project-governance');
   const entry = join(packageRoot, JSON.parse(readFileSync(join(packageRoot, 'package.json'), 'utf8')).bin['project-governance-desktop']);
   const sha = path => `sha256:${createHash('sha256').update(readFileSync(path)).digest('hex')}`;

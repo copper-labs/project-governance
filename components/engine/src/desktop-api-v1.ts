@@ -2,12 +2,13 @@
  * The consuming application owns lifecycle; this component owns task and store identity checks. */
 
 import { coworkCommit, coworkCommitStatus } from "./cowork-commit.ts";
-import { execFile, execFileSync, spawnSync } from "node:child_process";
+import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
 import { realpathSync, statSync, lstatSync, existsSync } from "node:fs";
 import { isAbsolute, join, dirname, relative } from "node:path";
 import { promisify } from "node:util";
 import { defaultDbPath, withEnrolledWorkContext, type WorkContext } from "../../harness/src/store/location.ts";
-import { coworkTaskStart, coworkTaskResume } from "./cowork-tasks.ts";
+import { coworkTaskStart, coworkTaskResume, assertRetiredDesktopTask, finishDesktopTask, forkReopenedDesktopTask,
+  type DesktopWorktreeFinish, type RetiredDesktopTask } from "./cowork-tasks.ts";
 import { withCoworkBinding, type CoworkBinding } from "./cowork-binding.ts";
 import { coworkCheckpoint } from "./cowork-command.ts";
 import { coworkCheckStart, coworkCheckObserve } from "./cowork-checks.ts";
@@ -27,20 +28,26 @@ import { Store } from "../../harness/src/store/store.ts";
 import { planDesktopIntegration, type DesktopIntegrationTip } from "./desktop-integration.ts";
 import { isDesktopInstructionOperation, parseProjectInstructionChange, projectInstructionOperations,
   ProjectInstructionRefusal, type ProjectInstructionSet } from "../../harness/src/model/project-instructions.ts";
-import { desktopCheckRetentionOperation, desktopRetentionOperations, isDesktopRetentionOperation } from "./desktop-check-retention.ts";
+import { desktopCheckRetentionOperation, desktopRetiredRetentionCapability, desktopRetentionOperations, isDesktopRetentionOperation } from "./desktop-check-retention.ts";
 import { assertDesktopIdentityStorage, clearAbsentCheckoutIdentity, readDesktopRepositoryAlias } from "./desktop-checkout-identity.ts";
+import { lockDesktopWorktreeReopening, type RetirementIntent } from "./desktop-worktree-retirement.ts";
 
 export { applyProjectInstructionChange, parseProjectInstructionSet, projectInstructionSetDigest, ProjectInstructionRefusal } from "../../harness/src/model/project-instructions.ts";
 export type { ProjectInstruction, ProjectInstructionChange, ProjectInstructionEntry, ProjectInstructionReference,
   ProjectInstructionSet } from "../../harness/src/model/project-instructions.ts";
-export { startDesktopIntegrationCandidate, observeDesktopIntegrationCandidate, startDesktopIntegrationApply, observeDesktopIntegrationApply } from "./desktop-integration-candidate.ts";
+export { startDesktopIntegrationCandidate, observeDesktopIntegrationCandidate, startDesktopIntegrationApply, observeDesktopIntegrationApply,
+  prepareDesktopIntegrationRetirement, retireDesktopIntegrationCandidate } from "./desktop-integration-candidate.ts";
 export type { DesktopIntegrationCandidateRequest, DesktopIntegrationReference } from "./desktop-integration-candidate.ts";
+// These trusted host functions operate under its durable checkout reservation.
+export { prepareDesktopWorktreeRetirement, stageDesktopWorktreeRetirement,
+  restoreDesktopWorktreeRetirement, readDesktopWorktreeRetirementFile,
+  removeDesktopWorktreeRetirement, reconcileDesktopWorktreeRemoval } from "./desktop-worktree-retirement.ts";
 
 export const DESKTOP_PROTOCOL_VERSION = 1;
 // Advertise only implemented operations. The complete G1 list is qualified incrementally.
 export const DESKTOP_CAPABILITIES = ["project.bind", "task.start", "task.resume", "task.show", "task.checkpoint",
   "context.read", "check.start", "check.status", "check.output", "check.cancel", "commit.start", "commit.status",
-  ...projectInstructionOperations, ...desktopRetentionOperations] as const;
+  ...projectInstructionOperations, ...desktopRetentionOperations, desktopRetiredRetentionCapability] as const;
 
 export interface DesktopEnrollment {
   projectId: string;
@@ -230,7 +237,7 @@ export async function desktopOperation(binding: DesktopEnrollment, raw: unknown)
   return response;
 }
 
-export { installDesktopHooks, inspectDesktopHooks } from "./desktop-hooks.ts";
+export { installDesktopHooks, inspectDesktopHooks, observeDesktopHookLauncher } from "./desktop-hooks.ts";
 export { withDesktopRuntime, desktopRuntimeFromReader } from "./desktop-runtime.ts";
 
 /** Trusted application setup only. It cannot select a new generation over existing readers/state. */
@@ -244,7 +251,8 @@ function desktopSelection(generation: string, registryPath: string, maintenanceT
   const registry = new RuntimeGenerations(registryPath);
   try {
     const current = registry.state();
-    if (initialize && current.directory === null && current.revision === 0) registry.activate(installed.directory, 0);
+    if (initialize && current.directory === null && current.revision === 0)
+      registry.activate(installed.directory, 0, undefined, digest({ desktopInitialize: installed.directory }));
     else if (current.directory !== installed.directory) throw new Error("desktop-generation-migration-required");
     if (registry.state().maintenance && registry.state().maintenance?.token !== maintenanceToken) throw new Error("desktop-runtime-maintenance");
     const entry = join(packageRoot, "dist/engine/src/desktop-stdio.js");
@@ -282,7 +290,7 @@ export function previewDesktopCheckoutRepair(generation: string, registryPath: s
     try {
       if (realpathSync(generation) !== reader.directory) throw new Error("desktop-generation-migration-required");
       const runtime = desktopRuntimeFromReader(workspace, { kind: "desktop", registry: registryPath, ...reader });
-      const { confirmation, projectIdentity, registration } = inspectLegacyCheckoutRepair(projectId, runtime, hooksDirectory, registry.state().previous);
+      const { confirmation, projectIdentity, registration } = inspectLegacyCheckoutRepair(projectId, runtime, hooksDirectory, registry);
       return { confirmation, projectIdentity, commonDirectory: registration.enrollment.commonDirectory };
     } finally { registry.release(reader.token, reader.owner); }
   } finally { registry.close(); }
@@ -313,7 +321,7 @@ export async function prepareDesktopProject(generation: string, registryPath: st
     return await withDesktopRuntime(workspace, { kind: "desktop", registry: runtime.registry, ...reader }, async () => {
       const active = desktopRuntimeFromReader(workspace, { kind: "desktop", registry: runtime.registry, ...reader });
       const policy = repairConfirmation === undefined ? checkPolicyDigest
-        : saveLegacyCheckoutIdentity(projectId, active, hooksDirectory, registry.state().previous, repairConfirmation, checkPolicyDigest);
+        : saveLegacyCheckoutIdentity(projectId, active, hooksDirectory, registry, repairConfirmation, checkPolicyDigest);
       const binding = enrollDesktopProject(projectId, workspace);
       const installedHooks = installDesktopHooks(binding, active, hooksDirectory, policy);
       // Initialize the common store before independent controllers contend for their first task.
@@ -326,9 +334,42 @@ export async function prepareDesktopProject(generation: string, registryPath: st
   } finally { try { registry.release(reader.token, reader.owner); } finally { registry.close(); } }
 }
 
+/** Trusted operator action on the already enrolled worktree. */
+export function finishDesktopWorktreeTask(generation: string, registryPath: string, projectId: string, workspace: string,
+    worktreeId: string, expectedPolicy: string, request: DesktopWorktreeFinish) {
+  return withDesktopWorktreeTask(generation, registryPath, projectId, workspace, worktreeId, expectedPolicy,
+    enrollment => finishDesktopTask(enrollment.context, enrollment.database, request));
+}
+
+/** Continue a completed chat whose existing checkout is still enrolled. */
+export function continueDesktopWorktreeTask(generation: string, registryPath: string, projectId: string, workspace: string,
+    worktreeId: string, expectedPolicy: string, request: DesktopWorktreeFinish) {
+  if (request.decision !== "accepted" && request.decision !== "cancelled") throw new Error("desktop-worktree-finish-invalid");
+  return withDesktopWorktreeTask(generation, registryPath, projectId, workspace, worktreeId, expectedPolicy, enrollment =>
+    forkReopenedDesktopTask(enrollment.context, enrollment.database, `refs/heads/${enrollment.context.branch}`,
+      request.operation, request, request.decision));
+}
+
+function withDesktopWorktreeTask<T>(generation: string, registryPath: string, projectId: string, workspace: string,
+    worktreeId: string, expectedPolicy: string, run: (enrollment: DesktopEnrollment) => T): T {
+  const runtime = desktopSelection(generation, registryPath, undefined, false);
+  const registry = new RuntimeGenerations(runtime.registry), reader = registry.acquire(`desktop-task-finish:${projectId}`);
+  try {
+    const enrollment = enrollDesktopProject(projectId, workspace, runtime.registry);
+    if (!enrollment.linked || enrollment.worktreeId !== worktreeId || enrollment.context.worktree !== workspace)
+      throw new Error("desktop-worktree-finish-enrollment-changed");
+    assertDesktopGitConfiguration(workspace);
+    const active = desktopRuntimeFromReader(workspace, { kind: "desktop", registry: runtime.registry, ...reader });
+    const hooks = inspectDesktopHooks(workspace, active, true);
+    if (!hooks.checkPolicyDigest || hooks.checkPolicyDigest !== expectedPolicy) throw new Error(DESKTOP_CHECK_POLICY_REQUIRED);
+    return run(enrollment);
+  } finally { try { registry.release(reader.token, reader.owner); } finally { registry.close(); } }
+}
+
 function assertDesktopWorktreeReady(binding: DesktopEnrollment, destination: string, branch: string, base: string, registry: string) {
   const checkout = enrollDesktopProject(binding.projectId, destination, registry);
-  if (!checkout.linked || checkout.commonFilesystemIdentity !== binding.commonFilesystemIdentity)
+  if (!checkout.linked || checkout.commonDirectory !== binding.commonDirectory || checkout.database !== binding.database ||
+      checkout.commonFilesystemIdentity !== binding.commonFilesystemIdentity)
     throw new Error("desktop-worktree-not-ready");
   assertDesktopGitConfiguration(destination);
   const git = (args: string[]) => execFileSync(DESKTOP_GIT_EXECUTABLE, args, { cwd: destination, encoding: "utf8", timeout: 15000,
@@ -337,11 +378,26 @@ function assertDesktopWorktreeReady(binding: DesktopEnrollment, destination: str
   if (lstatSync(join(admin, "locked"), { throwIfNoEntry: false }) || !lstatSync(join(admin, "index"), { throwIfNoEntry: false })?.isFile() ||
       git(["symbolic-ref", "HEAD"]) !== `refs/heads/${branch}` || git(["rev-parse", "HEAD^{commit}"]) !== base ||
       git(["status", "--porcelain=v1", "--untracked-files=all"])) throw new Error("desktop-worktree-not-ready");
+  return checkout;
 }
 
 /** Trusted host only. Git owns creation of the checkout and its new branch. */
 export async function createDesktopWorktree(generation: string, registryPath: string, projectId: string, workspace: string,
   destination: string, operation: string, base: string, expectedPolicy: string) {
+  await provisionDesktopWorktree(generation, registryPath, projectId, workspace, destination, operation, base, expectedPolicy);
+}
+
+/** Opening from a saved commit is distinct from forking the primary checkout's current HEAD. */
+export async function reopenDesktopWorktree(generation: string, registryPath: string, projectId: string, workspace: string,
+    retired: RetirementIntent, expectedPolicy: string, previous: RetiredDesktopTask) {
+  const binding = await provisionDesktopWorktree(generation, registryPath, projectId, workspace, retired.source.root, retired.operation,
+    retired.source.commit, expectedPolicy, { intent: retired, task: previous });
+  if (!binding) throw new Error("desktop-reopened-task-binding-changed");
+  return binding;
+}
+
+async function provisionDesktopWorktree(generation: string, registryPath: string, projectId: string, workspace: string,
+  destination: string, operation: string, base: string, expectedPolicy: string, retired?: { intent: RetirementIntent; task: RetiredDesktopTask }) {
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u.test(operation) ||
       !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u.test(base) || !isAbsolute(destination) || /[\x00-\x1f]/u.test(destination))
     throw new Error("desktop-worktree-input-invalid");
@@ -350,6 +406,7 @@ export async function createDesktopWorktree(generation: string, registryPath: st
   try {
     const binding = enrollDesktopProject(projectId, workspace, runtime.registry);
     const root = binding.context.worktree;
+    using lease = retired && lockDesktopWorktreeReopening(retired.intent, root, destination, operation, base);
     const fromRoot = relative(root, destination), toRoot = relative(destination, root);
     const outside = (path: string) => path === ".." || path.startsWith("../") || isAbsolute(path);
     const existing = lstatSync(destination, { throwIfNoEntry: false });
@@ -363,23 +420,42 @@ export async function createDesktopWorktree(generation: string, registryPath: st
     const env = desktopGitEnvironment({});
     const branch = `ply/${operation}`;
     if (existing) {
-      try { assertDesktopWorktreeReady(binding, destination, branch, base, runtime.registry); }
-      catch { throw new Error("desktop-worktree-not-ready"); }
-      return;
+      let checkout: DesktopEnrollment;
+      try { checkout = assertDesktopWorktreeReady(binding, destination, branch, base, runtime.registry); }
+      catch (cause) {
+        throw new Error(retired ? "The saved checkout is incomplete or changed and needs reconciliation. Its files were left in place." :
+          "desktop-worktree-not-ready", { cause });
+      }
+      if (!retired) return;
+      return forkReopenedDesktopTask(checkout.context, checkout.database, retired.intent.source.ref, operation, retired.task);
     }
     const gitOptions = { cwd: root, env, encoding: "utf8" as const, timeout: 5000 };
     const previous = spawnSync(DESKTOP_GIT_EXECUTABLE, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}^{commit}`], gitOptions);
     if (previous.error || ![0, 1].includes(previous.status ?? -1)) throw new Error("desktop-worktree-branch-unavailable");
     const retry = previous.status === 0;
     if (retry && previous.stdout.trim() !== base) throw new Error("desktop-worktree-reserved-branch-changed");
-    if (!retry && execFileSync(DESKTOP_GIT_EXECUTABLE, ["rev-parse", "--verify", "HEAD^{commit}"], gitOptions).trim() !== base)
+    if (!retry && !retired && execFileSync(DESKTOP_GIT_EXECUTABLE, ["rev-parse", "--verify", "HEAD^{commit}"], gitOptions).trim() !== base)
       throw new Error("desktop-worktree-base-changed");
-    if (retry) clearAbsentCheckoutIdentity(runtime.registry, destination, binding.commonDirectory);
+    if (retired) assertRetiredDesktopTask(binding.database, destination, retired.intent.source.ref, operation, retired.task);
+    if (retry || retired) clearAbsentCheckoutIdentity(runtime.registry, destination, binding.commonDirectory);
     // The verified generated hooks have no checkout hook, and managed Git permits no external filters.
     const checkout = retry ? ["--", destination, branch] : ["-b", branch, "--", destination, base];
-    await promisify(execFile)(DESKTOP_GIT_EXECUTABLE, ["worktree", "add", "--quiet", ...checkout],
-      { cwd: root, env, timeout: 60000, maxBuffer: 64 * 1024 });
-    assertDesktopWorktreeReady(binding, destination, branch, base, runtime.registry);
+    const args = ["worktree", "add", "--quiet", ...checkout];
+    const launch = { cwd: root, env, timeout: 60000, maxBuffer: 64 * 1024 };
+    if (lease) await new Promise<void>((resolve, reject) => {
+      const child = spawn(DESKTOP_GIT_EXECUTABLE, args, {
+        cwd: root, env, timeout: launch.timeout, killSignal: "SIGKILL", stdio: ["ignore", "ignore", "ignore", lease.fd],
+      });
+      let failure: Error | undefined;
+      child.once("error", error => { failure = error; });
+      child.once("close", code => {
+        if (code === 0 && !failure) resolve();
+        else reject(new Error("Git could not reopen the saved checkout. Any partial files were left in place.", { cause: failure }));
+      });
+    });
+    else await promisify(execFile)(DESKTOP_GIT_EXECUTABLE, args, launch);
+    const opened = assertDesktopWorktreeReady(binding, destination, branch, base, runtime.registry);
+    if (retired) return forkReopenedDesktopTask(opened.context, opened.database, retired.intent.source.ref, operation, retired.task);
   } finally { try { registry.release(reader.token, reader.owner); } finally { registry.close(); } }
 }
 

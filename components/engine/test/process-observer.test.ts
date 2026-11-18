@@ -1,8 +1,12 @@
 /** The native observer must preserve process identity without adding command execution authority. */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
-import { resolve } from "node:path";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
+import { closeSync, mkdtempSync, openSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { lockPrivateDirectory } from "../src/filesystem-object.ts";
 import { commandEnvironment, processFingerprint } from "../src/process-owner.ts";
 
 test("macOS native process observer matches the established fingerprint and sees its caller", { skip: process.platform !== "darwin" }, () => {
@@ -16,6 +20,30 @@ test("macOS native process observer matches the established fingerprint and sees
   assert.ok(rows.some(row => row.startsWith(`${process.pid} ${process.ppid} `)));
   assert.equal(spawnSync(helper, ["snapshot", "2; echo command"]).status, 2);
   assert.equal(spawnSync(helper, ["execute", "/bin/sh"]).status, 2);
+});
+
+test("a sandboxed native child retains directory exclusion after the owner closes its descriptor", { skip: process.platform !== "darwin" }, async t => {
+  const path = realpathSync(mkdtempSync(join(tmpdir(), "directory-exclusion-")));
+  t.after(() => rmSync(path, { recursive: true, force: true }));
+  let owner: number | undefined = openSync(path, "r");
+  const competing = openSync(path, "r");
+  try {
+    lockPrivateDirectory(owner);
+    const child = spawn("/usr/bin/sandbox-exec", ["-p", "(version 1)(allow default)", "/bin/sh", "-c",
+      'printf "ready\\n"; exec /bin/sleep 30'], { stdio: ["ignore", "pipe", "ignore", owner] });
+    const done = once(child, "close");
+    try {
+      assert.ok(child.stdout);
+      await Promise.race([once(child.stdout, "data"), done.then(() => assert.fail("Sandboxed child exited before readiness"))]);
+      closeSync(owner);
+      owner = undefined;
+      assert.throws(() => lockPrivateDirectory(competing), { status: 1 });
+    } finally { child.kill(); await done; }
+    lockPrivateDirectory(competing);
+  } finally {
+    if (owner !== undefined) closeSync(owner);
+    closeSync(competing);
+  }
 });
 
 

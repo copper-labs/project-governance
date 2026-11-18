@@ -1,35 +1,11 @@
-import { test, type TestContext } from "node:test";
+import { test } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { desktopGitEnvironment } from "../src/desktop-git-configuration.ts";
 import { planDesktopIntegration } from "../src/desktop-integration.ts";
 import { applyDesktopIntegration } from "../src/desktop-integration-apply.ts";
-
-function fixture(t: TestContext) {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "desktop-integration-")));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-  const target = join(root, "target"), source = join(root, "source");
-  const git = (cwd: string, ...args: string[]) => execFileSync("/usr/bin/git", args,
-    { cwd, env: desktopGitEnvironment({}), encoding: "utf8", stdio: "pipe" }).trim();
-  const tip = (cwd: string) => ({ root: cwd, ref: git(cwd, "symbolic-ref", "HEAD"), commit: git(cwd, "rev-parse", "HEAD") });
-  const commit = (cwd: string, file: string, content: string) => {
-    writeFileSync(join(cwd, file), content);
-    git(cwd, "add", "--", file);
-    git(cwd, "commit", "-qm", `Edit ${file}`);
-    return tip(cwd);
-  };
-  git(root, "init", "-qb", "main", target);
-  git(target, "config", "user.name", "Fixture");
-  git(target, "config", "user.email", "fixture@example.invalid");
-  commit(target, ".gitignore", "scratch\n");
-  const base = commit(target, "shared.txt", "base\n");
-  git(target, "worktree", "add", "-qb", "task", source);
-  return { target, source, git, tip, commit, base };
-}
+import { desktopWorktreeFixture as fixture } from "./fixtures/desktop-worktree-fixture.ts";
 
 test("recognizes a committed fast-forward without changing either checkout", t => {
   const f = fixture(t);

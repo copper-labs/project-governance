@@ -2,16 +2,18 @@
 import { opendirSync, realpathSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 import { digest, object } from "./core.ts";
-import { bindCheckPayloadInventory, checkPayloadDirectory, checkPayloadId, checkRetentionRegistryIdentity, claimCheckPayload, inspectCheckPayload } from "./check-payload.ts";
-import { inspectCheckPayloadRetirement, retireCheckPayload } from "./check-payload-retirement.ts";
+import { assertCheckPayloadFilesIntact, bindCheckPayloadInventory, checkPayloadDirectory, checkPayloadId, checkRetentionRegistryIdentity, claimCheckPayload, inspectCheckPayload } from "./check-payload.ts";
+import { inspectCheckPayloadRetirement, retireCheckPayload, type RetiredRunScope } from "./check-payload-retirement.ts";
 import { CHECK_PAYLOAD_AVAILABILITY, readCheckPayloadAvailability, readCheckRecord } from "./check-status.ts";
 import { desktopWorktreeIdentity } from "./desktop-runtime.ts";
 import { desktopCheckPolicyDigest } from "./desktop-check-sandbox.ts";
 import { commandProcesses } from "./command-owner-recovery.ts";
+import { observeRetiredEvidenceObjects, readRetiredCheckoutEvidence } from "./desktop-checkout-identity.ts";
 
 export const desktopCheckRetention = Object.freeze({ ageDays: 30, pressureMinDays: 1, maxRuns: 50, maxBytes: 512 * 1024 ** 2, batchRuns: 16 });
 const dayMs = 86_400_000;
-interface Scope { root: string; workspace: string; registry: string }
+interface Scope { root: string; workspace: string; registry: string; archived?: { common: string; evidenceState: string } }
+interface Cohort { workspace: string; rows: PolicyRow[]; retired?: RetiredRunScope }
 export class CheckRetentionPreviewChanged extends Error {
   constructor() { super("Check retention preview changed"); }
 }
@@ -32,7 +34,7 @@ function presentPath(path: string) {
   catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return null; throw error; }
 }
 
-function classify(scope: Scope & { registryIdentity: string | null; worktreeLocator: string | null },
+function classify(scope: Scope & { registryIdentity: string | null; worktreeLocator: string | null; retired?: RetiredRunScope },
   work: Record<string, unknown>, runId: string, now: number): PolicyRow | undefined {
   const directory = join(scope.root, runId);
   if (work.retention === undefined || work.stage !== "pre-commit" || typeof work.checkSandbox !== "string") return;
@@ -63,14 +65,26 @@ function classify(scope: Scope & { registryIdentity: string | null; worktreeLoca
     marker.state === "retirement-pending" && marker.run_id === runId && marker.operation_id === id &&
     marker.result_digest === observed.resultDigest && marker.inventory_digest === observed.identity;
   if (scope.worktreeLocator !== null && retention.worktreeLocator !== scope.worktreeLocator && !resume) return;
-  const qualified = observed.workspaceAvailable && scope.worktreeLocator !== null && scope.registryIdentity !== null &&
+  const qualified = (observed.workspaceAvailable || scope.retired) && scope.worktreeLocator !== null && scope.registryIdentity !== null &&
     generation.registry === scope.registry && retention.registryIdentity === scope.registryIdentity;
   const protection: Protection | undefined = observed.holds.length ? "hold" :
     (availability || !qualified) && !resume ? "unavailable" : endedAt > now && !resume ? "future-clock" : undefined;
   return { ...payload, operationId: id, ...(protection ? { protection } : {}), resume, passed: !availability && observed.result.status === "passed" };
 }
 
-export function previewCheckPayloadRetention(input: Scope, now = Date.now()) {
+function passingOriginal(root: string, cohort: Cohort, row: Pick<PolicyRow, "runId" | "inventory">) {
+  if (!cohort.retired) {
+    const payload = inspectCheckPayload(root, row.runId, cohort.workspace);
+    if (payload.state !== "observed" || payload.identity !== row.inventory) throw new Error("Passing payload changed");
+    return;
+  }
+  const payload = bindCheckPayloadInventory(root, row.runId, cohort.workspace);
+  if (payload.state !== "bound" || payload.identity !== row.inventory || readCheckPayloadAvailability(payload.directory, payload.result))
+    throw new Error("Passing payload changed");
+  assertCheckPayloadFilesIntact(payload);
+}
+
+function retentionSnapshot(input: Scope, now: number) {
   if (!Number.isSafeInteger(now) || now < 0) throw new Error("Invalid check retention clock");
   const registry = presentPath(input.registry), workspace = presentPath(input.workspace);
   let worktreeLocator: string | null = null;
@@ -84,7 +98,19 @@ export function previewCheckPayloadRetention(input: Scope, now = Date.now()) {
   const scope = { root: realpathSync(input.root), workspace: workspace ?? input.workspace, registry: registry ?? input.registry,
     registryIdentity: registry ? checkRetentionRegistryIdentity(registry) : null, worktreeLocator };
   checkPayloadDirectory(scope.root);
-  const rows: PolicyRow[] = [];
+  const active: Cohort = { workspace: scope.workspace, rows: [] };
+  const retired = new Map<string, Cohort | null>();
+  let objects: ReturnType<typeof observeRetiredEvidenceObjects> | undefined;
+  function retiredCohort(workspace: string, locator: string) {
+    if (!input.archived || !registry || !worktreeLocator) return;
+    const key = digest({ workspace, locator });
+    if (!retired.has(key)) {
+      objects ??= observeRetiredEvidenceObjects({ ...input.archived, registry });
+      const proof = readRetiredCheckoutEvidence({ ...input.archived, registry, root: workspace, locator }, objects);
+      retired.set(key, proof ? { workspace, rows: [], retired: proof } : null);
+    }
+    return retired.get(key) ?? undefined;
+  }
   let unverifiedRuns = 0, unscopedRuns = 0;
   using directory = opendirSync(scope.root);
   for (let entry = directory.readSync(); entry; entry = directory.readSync()) {
@@ -95,35 +121,61 @@ export function previewCheckPayloadRetention(input: Scope, now = Date.now()) {
       checkPayloadDirectory(path);
       work = readCheckRecord(join(path, "dispatch.json"));
     } catch { unscopedRuns++; continue; }
-    if (!work || work.root !== scope.workspace) continue;
+    if (!work) continue;
     try {
-      const row = classify(scope, work, entry.name, now);
-      if (row) rows.push(row);
+      let cohort = work.root === scope.workspace ? active : undefined;
+      if (input.archived && work.retention && typeof work.root === "string") {
+        const retention = object(work.retention);
+        if (retention.owner === "desktop-check" && typeof retention.worktreeLocator === "string" &&
+            (!cohort || retention.worktreeLocator !== worktreeLocator))
+          cohort = retiredCohort(work.root, retention.worktreeLocator) ?? cohort;
+      }
+      if (!cohort) continue;
+      const proof = cohort.retired;
+      const row = classify(proof ? { ...scope, workspace: cohort.workspace, retired: proof,
+        registryIdentity: proof.registryIdentity, worktreeLocator: proof.locator } : scope, work, entry.name, now);
+      if (row) cohort.rows.push(row);
     } catch { unverifiedRuns++; }
   }
-  rows.sort((a, b) => b.endedAt - a.endedAt || a.runId.localeCompare(b.runId));
-  let newestPass: string | undefined;
-  for (const row of rows) {
-    if (!row.passed || (row.protection !== undefined && row.protection !== "hold")) continue;
-    try {
-      const payload = inspectCheckPayload(scope.root, row.runId, scope.workspace);
-      if (payload.state !== "observed" || payload.identity !== row.inventory) throw new Error("Passing payload changed");
-      newestPass = row.runId;
-      row.protection ??= "newest-pass";
-      break;
-    } catch { row.protection ??= "unavailable"; }
-  }
+  const totals = selectCheckPayloadRetention([], now), batch: Array<{ candidate: CheckRetentionCandidate; cohort: Cohort; newest: PolicyRow | undefined }> = [];
+  let newestPass: string | null = null;
   let processes: Set<number> | undefined;
-  const eligible = (row: PolicyRow) => {
-    try {
-      processes ??= new Set(commandProcesses().map(process => process.pid));
-      inspectCheckPayloadRetirement({ ...scope, ...row }, processes);
-      return true;
-    } catch { return false; }
-  };
-  const preview = { ...selectCheckPayloadRetention(rows, now, eligible), newestPass: newestPass ?? null, unverifiedRuns,
-    worktreeAvailable: worktreeLocator !== null };
-  return { ...preview, unscopedRuns, identity: digest({ scope, preview }) };
+  for (const cohort of [active, ...retired.values()]) {
+    if (!cohort) continue;
+    let newest: PolicyRow | undefined;
+    for (const row of cohort.rows.toSorted((a, b) => b.endedAt - a.endedAt || a.runId.localeCompare(b.runId))) {
+      if (!row.passed || (row.protection !== undefined && row.protection !== "hold")) continue;
+      try {
+        passingOriginal(scope.root, cohort, row);
+        newest = row;
+        row.protection ??= "newest-pass";
+        break;
+      } catch { row.protection ??= "unavailable"; }
+    }
+    if (cohort === active) newestPass = newest?.runId ?? null;
+    const selected = selectCheckPayloadRetention(cohort.rows, now, row => {
+      try {
+        processes ??= new Set(commandProcesses().map(process => process.pid));
+        inspectCheckPayloadRetirement({ root: scope.root, workspace: cohort.workspace, ...(cohort.retired && { retired: cohort.retired }), ...row }, processes, objects);
+        return true;
+      } catch { return false; }
+    });
+    for (const key of ["inventoriedRuns", "apparentBytes", "dueRuns"] as const) totals[key] += selected[key];
+    for (const key of ["runs", "bytes"] as const) totals.overageAfterPolicy[key] += selected.overageAfterPolicy[key];
+    for (const key of ["newest-pass", "hold", "unavailable", "future-clock"] as const) totals.protectedRuns[key] += selected.protectedRuns[key];
+    for (const candidate of selected.candidates) batch.push({ candidate, cohort, newest });
+  }
+  if (!Number.isSafeInteger(totals.apparentBytes)) throw new Error("Unverified retention byte count");
+  const selected = batch.sort((a, b) => Number(b.candidate.reason === "resume") - Number(a.candidate.reason === "resume") ||
+    a.candidate.endedAt - b.candidate.endedAt || a.candidate.runId.localeCompare(b.candidate.runId)).slice(0, desktopCheckRetention.batchRuns);
+  const preview = { ...totals, candidates: selected.map(row => row.candidate), newestPass, unverifiedRuns,
+    worktreeAvailable: worktreeLocator !== null, ...(input.archived && { includesRetired: true as const }) };
+  const bindings = selected.map(row => [row.candidate.runId, row.cohort.retired?.identity ?? null, row.newest?.inventory ?? null]);
+  return { preview: { ...preview, unscopedRuns, identity: digest({ scope, preview, bindings, archived: input.archived ?? null }) }, selected };
+}
+
+export function previewCheckPayloadRetention(input: Scope, now = Date.now()) {
+  return retentionSnapshot(input, now).preview;
 }
 
 /** The caller supplies fully inventoried rows and protects the newest passing original first. */
@@ -160,14 +212,26 @@ export function selectCheckPayloadRetention(rows: readonly PolicyRow[], now: num
 
 /** Trusted host entry. Files only move after the current policy still agrees with the exact preview. */
 export function applyCheckPayloadRetention(input: Scope & { preview: string }, now = Date.now()) {
-  const current = previewCheckPayloadRetention(input, now);
-  if (current.identity !== input.preview) throw new CheckRetentionPreviewChanged();
-  const preserve = current.candidates.some(candidate => candidate.reason !== "resume") ? current.newestPass : null;
-  using retained = preserve ? claimCheckPayload(join(realpathSync(input.root), preserve), "reader") : undefined;
-  if (preserve && (!retained || inspectCheckPayload(input.root, preserve, input.workspace).state !== "observed"))
+  const current = retentionSnapshot(input, now);
+  if (current.preview.identity !== input.preview) throw new CheckRetentionPreviewChanged();
+  const root = realpathSync(input.root);
+  const protectedRuns = new Set<string>();
+  const blocked = new Set<Cohort>();
+  using readers = new DisposableStack();
+  for (const { candidate, cohort, newest } of current.selected) {
+    if (candidate.reason === "resume" || !newest || protectedRuns.has(newest.runId) || blocked.has(cohort)) continue;
+    try {
+      const claim = readers.use(claimCheckPayload(join(root, newest.runId), "reader"));
+      if (!claim) throw new CheckRetentionPreviewChanged();
+      passingOriginal(root, cohort, newest);
+      protectedRuns.add(newest.runId);
+    } catch { blocked.add(cohort); }
+  }
+  if (blocked.size && current.selected.every(({ candidate, cohort }) => candidate.reason !== "resume" && blocked.has(cohort)))
     throw new CheckRetentionPreviewChanged();
-  const results = current.candidates.map(candidate => {
-    try { return retireCheckPayload({ ...input, ...candidate }); }
+  const results = current.selected.map(({ candidate, cohort }) => {
+    if (candidate.reason !== "resume" && blocked.has(cohort)) return { state: "deferred" as const, runId: candidate.runId, reason: "Passing payload changed" };
+    try { return retireCheckPayload({ root, workspace: cohort.workspace, ...(cohort.retired && { retired: cohort.retired }), ...candidate }); }
     catch (error) {
       return { state: "deferred" as const, runId: candidate.runId,
         reason: error instanceof Error ? error.message : "Check payload retirement could not be confirmed" };

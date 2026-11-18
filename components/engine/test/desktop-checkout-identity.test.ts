@@ -1,7 +1,7 @@
 /** Exercise trusted enrollment and native object observation with a renumbered legacy device. */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import fs, { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync } from "node:fs";
+import fs, { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
@@ -9,7 +9,10 @@ import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { pathToFileURL } from "node:url";
 import { stageRuntimeArchive } from "../src/runtime-staging.ts";
+import { DatabaseSync } from "node:sqlite";
 import { RuntimeGenerations } from "../src/runtime-generations.ts";
+import { readDesktopCheckoutAlias } from "../src/desktop-checkout-identity.ts";
+import { observeFilesystemObject } from "../src/filesystem-object.ts";
 import { removeRuntimeFixture } from "./fixtures/remove-runtime-fixture.ts";
 
 const archive = process.env.GOVERNANCE_TEST_DESKTOP_IDENTITY_ARCHIVE;
@@ -38,8 +41,32 @@ test("trusted desktop enrollment preserves task and hook keys across an observed
   const initial = api.enrollDesktopProject("project", project);
   const hooks = join(control, "hooks");
   const policy = `sha256:${"a".repeat(64)}`;
+  const originalGeneration = staged.directory;
   await api.prepareDesktopProject(staged.directory, registry, initial.projectId, project, hooks, policy);
   assert.equal(readdirSync(join(control, "checkout-identities")).length, 2);
+  const observeLauncher = (workspace = project, projectId = initial.projectId, hookRoot = control) =>
+    api.observeDesktopHookLauncher(projectId, workspace, registry, hookRoot);
+  const retainedNode = realpathSync(process.execPath);
+  assert.deepEqual(observeLauncher(), { node: retainedNode });
+  assert.throws(() => observeLauncher(project, "wrong-project"), /desktop-hook-observation-scope-changed/u);
+  assert.throws(() => observeLauncher(project, initial.projectId, root), /desktop-hook-observation-scope-changed/u);
+  const execPath = Object.getOwnPropertyDescriptor(process, "execPath")!;
+  try {
+    Object.defineProperty(process, "execPath", { ...execPath, value: "/usr/bin/true" });
+    assert.throws(() => api.inspectDesktopHooks(project, undefined, true), /desktop-hook-registration-mismatch/u);
+    assert.deepEqual(observeLauncher(), { node: retainedNode });
+  } finally { Object.defineProperty(process, "execPath", execPath); }
+  assert.equal(git(project, "config", "--get", "core.hooksPath"), hooks);
+  const generated = join(hooks, "pre-commit"), hookBody = readFileSync(generated, "utf8");
+  writeFileSync(generated, hookBody + "# changed\n");
+  assert.throws(() => observeLauncher(), /desktop-hook-content-changed/u);
+  writeFileSync(generated, hookBody);
+  for (const altered of [" " + hooks, "\u00a0" + hooks, hooks + " "]) {
+    git(project, "config", "--worktree", "core.hooksPath", altered);
+    assert.throws(() => observeLauncher());
+    assert.throws(() => api.inspectDesktopHooks(project, undefined, true));
+  }
+  git(project, "config", "--worktree", "core.hooksPath", hooks);
   async function call(operation: string, params: Record<string, unknown>, taskId?: string) {
     const owner = new RuntimeGenerations(registry), reader = owner.acquire("checkout-fixture");
     try {
@@ -100,6 +127,21 @@ test("trusted desktop enrollment preserves task and hook keys across an observed
     try { owner.activate(successor.directory, 1); } finally { owner.close(); }
     staged = successor; api = await load(staged.directory);
     await assert.rejects(repair(beforeUpgrade.confirmation), /desktop-checkout-repair-confirmation-changed/u);
+    const intermediate = preview();
+    const latest = stage("latest");
+    const ownerAfterUpgrade = new RuntimeGenerations(registry);
+    try { ownerAfterUpgrade.activate(latest.directory, 2); } finally { ownerAfterUpgrade.close(); }
+    staged = latest; api = await load(staged.directory);
+    await assert.rejects(repair(intermediate.confirmation), /desktop-checkout-repair-confirmation-changed/u);
+    const history = new DatabaseSync(registry);
+    try {
+      // The retained package alone is insufficient. The same registry must witness its activation.
+      const activated = history.prepare("SELECT operation FROM activations WHERE revision=1 AND directory=?").get(originalGeneration);
+      assert.equal(typeof activated?.operation, "string");
+      history.prepare("DELETE FROM activations WHERE operation=?").run(activated!.operation!);
+      assert.throws(preview, /desktop-checkout-repair-owner-changed/u);
+      history.prepare("INSERT INTO activations VALUES(?,?,?)").run(activated!.operation!, 1, originalGeneration);
+    } finally { history.close(); }
     // Resume after the repository record reached disk, but before the checkout record did.
     mkdirSync(identities, { mode: 0o700 });
     const repository = readdirSync(aside).find(name => name.startsWith("repository-"))!;
@@ -134,8 +176,39 @@ test("trusted desktop enrollment preserves task and hook keys across an observed
   } finally { Object.defineProperty(fs, "statSync", original); syncBuiltinESMExports(); }
   const first = join(root, "first", "checkout"), second = join(root, "second", "checkout");
   git(project, "worktree", "add", "--detach", first, "HEAD");
+  git(project, "config", "--local", "core.hooksPath", baselineHook);
+  assert.deepEqual(observeLauncher(first), { node: retainedNode });
+  git(project, "config", "--worktree", "core.hooksPath", join(control, "different-primary"));
+  assert.throws(() => observeLauncher(first), /desktop-hook-registration-mismatch/u);
+  git(project, "config", "--worktree", "core.hooksPath", baselineHook);
+  git(project, "config", "--local", "--unset", "core.hooksPath");
   const firstAdmin = git(first, "rev-parse", "--absolute-git-dir");
   const firstBinding = await api.prepareDesktopProject(staged.directory, registry, initial.projectId, first, join(control, "first-hooks"));
+  assert.deepEqual(observeLauncher(first), { node: retainedNode });
+  git(first, "config", "--worktree", "core.hooksPath", join(control, "unobserved-hooks"));
+  assert.throws(() => observeLauncher(first), { code: "ENOENT" });
+  assert.deepEqual(observeLauncher(), { node: retainedNode });
+  git(first, "config", "--worktree", "core.hooksPath", firstBinding.hooksDirectory);
+  const checkout = observeFilesystemObject(first);
+  assert.ok(checkout);
+  const firstCommon = join(project, ".git");
+  const moved = join(root, "first", "relocated");
+  const absent = (witness = checkout) => readDesktopCheckoutAlias(registry, first, firstAdmin, firstCommon, witness);
+  assert.throws(() => absent(), /desktop-checkout-identity-changed/u);
+  const beforeMove = readDesktopCheckoutAlias(registry, first, firstAdmin, firstCommon);
+  assert.ok(beforeMove);
+  git(project, "worktree", "move", first, moved);
+  assert.deepEqual(absent(), beforeMove);
+  for (const change of [{ inode: "1" }, { birth: "1" }, { volume: "another-volume" }])
+    assert.throws(() => absent({ ...checkout, ...change }), /desktop-checkout-identity-changed/u);
+  mkdirSync(first);
+  try { assert.throws(absent, /desktop-checkout-identity-changed/u); }
+  finally { fs.rmdirSync(first); }
+  renameSync(firstAdmin, firstAdmin + ".fixture");
+  mkdirSync(firstAdmin);
+  try { assert.throws(absent, /desktop-checkout-identity-changed/u); }
+  finally { fs.rmdirSync(firstAdmin); renameSync(firstAdmin + ".fixture", firstAdmin); }
+  git(project, "worktree", "move", moved, first);
   git(project, "worktree", "remove", first);
   git(project, "worktree", "add", "--detach", second, "HEAD");
   assert.equal(git(second, "rev-parse", "--absolute-git-dir"), firstAdmin);
