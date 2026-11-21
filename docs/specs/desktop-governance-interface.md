@@ -77,6 +77,11 @@ consumer protects the whole returned store directory against native-engine write
 created files. Enrollment refuses unexpected aliases for the database, its SQLite sidecars and the
 desktop request directory. The private stdio handshake attests to the same `repositoryIdentity`.
 
+Desktop chat can route local context in an unborn checkout whose file inventory exceeds the
+first-commit capture bound. It uses current workspace inventory and verifies the source identities
+it delivers. This context receipt has no candidate digest. Staged and committed verification keep
+their original capture rules.
+
 Requests bind protocol, request ID, project, worktree, operation and parameters. Task-bound requests
 also carry the task identity and expected revision for mutation. Unknown fields, reserved parameter
 overrides and wrong session prefixes are rejected. Shared task handlers preserve normal Cowork

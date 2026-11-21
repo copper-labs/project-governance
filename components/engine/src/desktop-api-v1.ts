@@ -218,7 +218,7 @@ export async function desktopOperation(binding: DesktopEnrollment, raw: unknown)
       });
       return contextRouteCommand([`--task=${value.question as string}`, "--retrieval", value.retrieval as string,
         "--decision-task", taskBinding.task_id, "--revision", String(taskBinding.expected_version)],
-        context.worktree, undefined, undefined, { session: taskBinding.session,
+        context.worktree, undefined, undefined, { session: taskBinding.session, allowUnbornWorkspace: true,
           ...(reference && expected ? { projectInstructions: reference, maximumOptionalBytes: expected.maximum_optional_bytes } : {}) });
     }
     if (operation === "commit.start") return coworkCommit(context.worktree, value as unknown as Parameters<typeof coworkCommit>[1]);

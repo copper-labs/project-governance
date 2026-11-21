@@ -47,12 +47,16 @@ function unbornHead(root: string): boolean {
     spawnSync("git", ["show-ref", "--verify", "--quiet", ref.stdout.trim()], options).status === 1;
 }
 
+export class FirstCommitInventoryLimit extends Error {
+  constructor() { super("First-commit inventory exceeds capture bound; configure .gitignore or use a narrower staged scope"); }
+}
+
 function unbornScope(root: string, staged: boolean, paths: string[]): ChangeScope {
   const snapshot = (): ChangeRecord[] => {
     const names = decode(git(root, ["ls-files", "--cached", ...(!staged ? ["--others", "--exclude-standard"] : []), "-z"]))
       .split("\0").filter(Boolean).map(safeSubjectPath);
     const selected = [...new Set(names)].filter(path => !paths.length || paths.includes(path)).sort();
-    if (selected.length > 4096) throw new Error("First-commit inventory exceeds capture bound; configure .gitignore or use a narrower staged scope");
+    if (selected.length > 4096) throw new FirstCommitInventoryLimit();
     const stagedEntry = staged ? entries(root, "index", selected) : null;
     let remaining = 8 * 1024 * 1024;
     return selected.flatMap(path => {

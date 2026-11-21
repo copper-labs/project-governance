@@ -5,7 +5,7 @@ import { realpathSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID, createHash } from "node:crypto";
 import { parse } from "yaml";
-import { resolveChangeScope, safeSubjectPath, ValidationSubject, worktreeBytes } from "./change-subject.ts";
+import { FirstCommitInventoryLimit, resolveChangeScope, safeSubjectPath, ValidationSubject, worktreeBytes } from "./change-subject.ts";
 import { object, text, digest } from "./core.ts";
 import { routeContext } from "./context-routing.ts";
 import { materializeRoutedContext } from "./routed-context.ts";
@@ -55,6 +55,8 @@ export interface ContextRouteOptions extends DecisionOptions {
   operationStartedAt?: number;
   session?: string;
   workspaceCatalog?: boolean;
+  /** Desktop chat can read current sources when a new checkout exceeds commit capture limits. */
+  allowUnbornWorkspace?: boolean;
   provisionalScope?: BudgetScope;
   maximumOptionalBytes?: number;
   projectInstructions?: ProjectInstructionReference;
@@ -256,7 +258,14 @@ async function capturedContextRoute(args: string[], root: string, assetRoot: str
   if (values.staged && values["base-ref"]) throw new Error("Staged context cannot select another base");
   root = realpathSync(root);
   const captureStarted = performance.now();
-  const scope = resolveChangeScope(root, values.staged ? { staged: true } : { baseRef: values["base-ref"] ?? "HEAD" });
+  let scope: CapturedScope;
+  try { scope = resolveChangeScope(root, values.staged ? { staged: true } : { baseRef: values["base-ref"] ?? "HEAD" }); }
+  catch (error) {
+    if (!(error instanceof FirstCommitInventoryLimit) || !options.allowUnbornWorkspace || values.staged ||
+        values["base-ref"] || requestedRetrieval === "semantic") throw error;
+    // Required and ranked sources are still read and checked individually. No candidate proof is implied.
+    scope = resolveChangeScope(root, { all: true });
+  }
   timing.sourceCaptureMs = performance.now() - captureStarted;
   const subject = new ValidationSubject(root, scope, { workingTree: !values.staged });
   const configDigests: Record<string, string> = {};
@@ -281,7 +290,10 @@ async function capturedContextRoute(args: string[], root: string, assetRoot: str
   const pathScopes = requestedPaths ? [...new Set(requestedPaths.map(safeSubjectPath))].sort()
     : binding.context?.sourcePaths.length ? binding.context.sourcePaths : scope.records.map(record => record.path);
   const settings = profileDecisionSettings(profile);
-  const inventory = contextCandidateInventory(subject, pathScopes, scope.records.map(record => record.path));
+  const workspacePaths = scope.mode === "all" ? subject.paths() : undefined;
+  if (workspacePaths && workspacePaths.length > 100_000) throw new ContextRouteError("context-inventory-unavailable", "The workspace contains too many files to route context.");
+  const inventory = workspacePaths && !pathScopes.length ? { relevant: workspacePaths, routingPaths: workspacePaths, unavailable: false }
+    : contextCandidateInventory(subject, pathScopes, scope.records.map(record => record.path));
   const paths = inventory.routingPaths;
   // Incidental Git changes are ranking signals. Only explicit routing/task paths are exact pins.
   const priorityPaths = requestedPaths ? pathScopes : binding.context?.sourcePaths ?? [];
@@ -329,7 +341,7 @@ async function capturedContextRoute(args: string[], root: string, assetRoot: str
   const aligned = requestedRetrieval !== "semantic" || contextWorkspaceIdentity(root, options.session, { deadlineAt: timing.deadline }).paidSelectionAllowed;
   let providerPermitted = requestedRetrieval === "semantic" && aligned && !options.localOnly && !!(options.family?.scope ?? decisionScope);
   const allCandidatePaths = !retrieve ? [] : options.workspaceCatalog || settings.questionIds.DL03.includes("context.metadata-relevance/1") || !pathScopes.length
-    ? subject.paths() : inventory.relevant;
+    ? workspacePaths ?? subject.paths() : inventory.relevant;
   const candidateInventory = allCandidatePaths;
   const requestedOriginals = [...(values["optional-path"] ?? []), ...(values.links ?? [])].map(safeSubjectPath);
   const catalog: ReturnType<typeof contextMetadataCatalog> = retrieve

@@ -9,6 +9,39 @@ import { contextStateRoot } from "../src/context-command.ts";
 import { digest } from "../src/core.ts";
 import type { DecisionProvider } from "../src/decisions.ts";
 
+test("desktop chat routes a large unborn checkout without relaxing the commit capture bound", async () => {
+  const root = mkdtempSync(join(tmpdir(), "context-large-first-commit-"));
+  const state = process.env.XDG_STATE_HOME;
+  process.env.XDG_STATE_HOME = join(root, "state");
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: root, stdio: "pipe" });
+  try {
+    git("init", "-q");
+    mkdirSync(join(root, "config/governance"), { recursive: true });
+    mkdirSync(join(root, "sources"));
+    writeFileSync(join(root, "config/governance/profile.yaml"), JSON.stringify({
+      context_router: { default_route: "project", routes: [{ id: "project", primary_context: ["rules.md"] }] },
+    }));
+    writeFileSync(join(root, "config/governance/facts.lock.yaml"), "facts: {}\n");
+    writeFileSync(join(root, "rules.md"), "Use the exact project rules.\n");
+    for (let index = 0; index < 4097; index++) writeFileSync(join(root, "sources", `${index}.txt`), "");
+    const args = ["--task", "Inspect the project", "--revision", "1", "--retrieval", "none"];
+    const assets = resolve("src/project_governance_runtime/assets/skills");
+    await assert.rejects(contextRouteCommand(args, root, assets), /First-commit capture exceeds 4096 files/);
+    const result = await contextRouteCommand(args, root, assets, undefined, { allowUnbornWorkspace: true });
+    assert.equal(result.ready, true);
+    assert.equal(result.entries[0]?.content, "Use the exact project rules.\n");
+    assert.deepEqual(result.source, { mode: "all", base: null, changes: null });
+    assert.equal(git("ls-files", "--cached").length, 0);
+    git("add", "config", "rules.md", "sources");
+    await assert.rejects(contextRouteCommand([...args, "--staged"], root, assets, undefined, { allowUnbornWorkspace: true }),
+      /First-commit capture exceeds 4096 files/);
+  } finally {
+    if (state === undefined) delete process.env.XDG_STATE_HOME;
+    else process.env.XDG_STATE_HOME = state;
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("routed command captures staged policy, delivers mandatory content and writes source-free evidence", async () => {
   const root = mkdtempSync(join(tmpdir(), "context-route-")), previous = process.env.XDG_STATE_HOME;
   const assets = resolve("src/project_governance_runtime/assets/skills");
