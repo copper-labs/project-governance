@@ -6,10 +6,11 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { contextRouteCommand } from "../src/context-route-command.ts";
 import { contextStateRoot } from "../src/context-command.ts";
+import { ValidationSubject } from "../src/change-subject.ts";
 import { digest } from "../src/core.ts";
 import type { DecisionProvider } from "../src/decisions.ts";
 
-test("desktop chat routes a large unborn checkout without relaxing the commit capture bound", async () => {
+test("desktop chat routes a large unborn checkout without relaxing the commit capture bound", async t => {
   const root = mkdtempSync(join(tmpdir(), "context-large-first-commit-"));
   const state = process.env.XDG_STATE_HOME;
   process.env.XDG_STATE_HOME = join(root, "state");
@@ -19,9 +20,15 @@ test("desktop chat routes a large unborn checkout without relaxing the commit ca
     mkdirSync(join(root, "config/governance"), { recursive: true });
     mkdirSync(join(root, "sources"));
     writeFileSync(join(root, "config/governance/profile.yaml"), JSON.stringify({
-      context_router: { default_route: "project", routes: [{ id: "project", primary_context: ["rules.md"] }] },
+      context_router: { default_route: "project", routes: [
+        { id: "project", primary_context: ["rules.md"] },
+        { id: "source-edit", match: { path_globs: ["sources/**"] }, primary_context: ["missing-edit-guide.md"] },
+        { id: "ignored-input", match: { prompt_terms: ["ignored input"] }, primary_context: ["private.txt"] },
+      ] },
     }));
     writeFileSync(join(root, "config/governance/facts.lock.yaml"), "facts: {}\n");
+    writeFileSync(join(root, ".gitignore"), "private.txt\nstate/\n");
+    writeFileSync(join(root, "private.txt"), "ignored fixture text\n");
     writeFileSync(join(root, "rules.md"), "Use the exact project rules.\n");
     for (let index = 0; index < 4097; index++) writeFileSync(join(root, "sources", `${index}.txt`), "");
     const args = ["--task", "Inspect the project", "--revision", "1", "--retrieval", "none"];
@@ -31,7 +38,23 @@ test("desktop chat routes a large unborn checkout without relaxing the commit ca
     assert.equal(result.ready, true);
     assert.equal(result.entries[0]?.content, "Use the exact project rules.\n");
     assert.deepEqual(result.source, { mode: "all", base: null, changes: null });
+    assert.deepEqual(result.routingPaths, { mode: "workspace-inventory", paths: [] });
+    const local = await contextRouteCommand(["--task", "Inspect ignored input", "--revision", "1", "--retrieval", "local"],
+      root, assets, undefined, { allowUnbornWorkspace: true });
+    assert.equal(local.ready, false);
+    assert.ok(!JSON.stringify(local).includes("ignored fixture text"));
     assert.equal(git("ls-files", "--cached").length, 0);
+    const read = ValidationSubject.prototype.read;
+    let changed = false;
+    t.mock.method(ValidationSubject.prototype, "read", function (this: ValidationSubject, path: string, limit?: number) {
+      const bytes = read.call(this, path, limit);
+      if (path === "rules.md" && !changed) {
+        changed = true;
+        writeFileSync(join(root, path), "New project rules.\n");
+      }
+      return bytes;
+    });
+    await assert.rejects(contextRouteCommand(args, root, assets, undefined, { allowUnbornWorkspace: true }), /Context sources changed/);
     git("add", "config", "rules.md", "sources");
     await assert.rejects(contextRouteCommand([...args, "--staged"], root, assets, undefined, { allowUnbornWorkspace: true }),
       /First-commit capture exceeds 4096 files/);

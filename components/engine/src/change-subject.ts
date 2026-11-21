@@ -292,6 +292,7 @@ export class ValidationSubject {
   readonly #overlay = new Map<string, SubjectSource | null>();
   readonly #workingTree: boolean;
   readonly #projectionUnverified = new Set<string>();
+  readonly #workingInventory?: Set<string>;
   #baseSources: Map<string, SubjectSource> | null | undefined;
 
   /** One immutable tree query supplies path/type/blob metadata for the whole retrieval pass. */
@@ -309,12 +310,13 @@ export class ValidationSubject {
     }
     this.#baseSources = sources; return sources;
   }
-  constructor(root: string, scope: ChangeScope, options: { workingTree?: boolean } = {}) {
+  constructor(root: string, scope: ChangeScope, options: { workingTree?: boolean; workingInventory?: string[] } = {}) {
     this.root = realpathSync(root); this.#scope = structuredClone(scope);
     this.#workingTree = options.workingTree === true && scope.mode !== "staged";
     if (scope.kind !== "project-governance-change-packet" || scope.version !== 1) throw new Error("unsupported validation subject");
     if (scope.scope === "all") {
       if (scope.mode !== "all" || scope.base_ref !== null || scope.subject_digest !== null || scope.records.length) throw new Error("inconsistent all-mode subject");
+      if (options.workingInventory) this.#workingInventory = new Set(options.workingInventory.map(safeSubjectPath));
       return;
     }
     const emptyBase = scope.unborn === true && scope.base_ref === null && scope.records.every(record =>
@@ -330,6 +332,7 @@ export class ValidationSubject {
 
   source(path: string): SubjectSource | null {
     safeSubjectPath(path);
+    if (this.#workingInventory && !this.#workingInventory.has(path)) return null;
     if (this.#scope.scope === "all") {
       try {
         const current = worktreeBytes(this.root, path);
@@ -347,6 +350,7 @@ export class ValidationSubject {
   get readsWorkingTree(): boolean { return this.#workingTree; }
 
   read(path: string, limit = SOURCE_CAPTURE_MAX_BYTES): Buffer {
+    if (this.#workingInventory && !this.#workingInventory.has(path)) throw new Error(`subject path is absent: ${path}`);
     if (this.#projectionUnverified.has(path)) {
       const current = worktreeBytes(this.root, path, limit);
       if (current.type !== "regular") throw new Error("working source is not regular");
@@ -489,6 +493,7 @@ export class ValidationSubject {
     const scopes = prefixes?.map(safeSubjectPath);
     if (scopes && !scopes.length) return [];
     const included = (path: string) => !scopes || scopes.some(scope => path === scope || path.startsWith(scope + "/"));
+    if (this.#workingInventory) return [...this.#workingInventory].filter(included);
     const args = this.#scope.scope === "all" ? ["ls-files", "--cached", "--others", "--exclude-standard", "-z"] : ["ls-tree", "-r", "--name-only", "-z", this.#scope.base_ref!];
     if (scopes) args.push("--", ...scopes.map(path => `:(literal)${path}`));
     const sources = this.#scope.scope === "all" ? null : this.baseSources();

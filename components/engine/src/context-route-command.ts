@@ -267,12 +267,24 @@ async function capturedContextRoute(args: string[], root: string, assetRoot: str
     scope = resolveChangeScope(root, { all: true });
   }
   timing.sourceCaptureMs = performance.now() - captureStarted;
-  const subject = new ValidationSubject(root, scope, { workingTree: !values.staged });
+  let workingInventory: string[] | undefined;
+  if (scope.mode === "all") {
+    try {
+      workingInventory = new ValidationSubject(root, scope).paths();
+      if (workingInventory.length > 100_000) throw new Error("Context inventory exceeds its bound");
+    } catch {
+      throw new ContextRouteError("context-inventory-unavailable", "The workspace inventory could not be read within the context limit.");
+    }
+  }
+  const subject = new ValidationSubject(root, scope, { workingTree: !values.staged, ...(workingInventory && { workingInventory }) });
   const configDigests: Record<string, string> = {};
   const capturedSubjectPaths = new Set<string>();
+  const liveDigests = scope.mode === "all" ? new Map<string, string>() : undefined;
+  const sourceDigest = (bytes: Buffer) => `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
   const readCaptured = (path: string, limit: number) => {
     const bytes = subject.read(path, limit);
     capturedSubjectPaths.add(path);
+    if (liveDigests && !liveDigests.has(path)) liveDigests.set(path, sourceDigest(bytes));
     return bytes;
   };
   const load = (path: string) => {
@@ -290,15 +302,12 @@ async function capturedContextRoute(args: string[], root: string, assetRoot: str
   const pathScopes = requestedPaths ? [...new Set(requestedPaths.map(safeSubjectPath))].sort()
     : binding.context?.sourcePaths.length ? binding.context.sourcePaths : scope.records.map(record => record.path);
   const settings = profileDecisionSettings(profile);
-  const workspacePaths = scope.mode === "all" ? subject.paths() : undefined;
-  if (workspacePaths && workspacePaths.length > 100_000) throw new ContextRouteError("context-inventory-unavailable", "The workspace contains too many files to route context.");
-  const inventory = workspacePaths && !pathScopes.length ? { relevant: workspacePaths, routingPaths: workspacePaths, unavailable: false }
-    : contextCandidateInventory(subject, pathScopes, scope.records.map(record => record.path));
+  const inventory = contextCandidateInventory(subject, pathScopes, scope.records.map(record => record.path));
   const paths = inventory.routingPaths;
   // Incidental Git changes are ranking signals. Only explicit routing/task paths are exact pins.
   const priorityPaths = requestedPaths ? pathScopes : binding.context?.sourcePaths ?? [];
   const changedPriorities = scope.unborn ? [] : scope.records.map(record => record.path);
-  const routingPaths={mode:requestedPaths?"explicit":emptyScope?"bound-task-empty-scope":binding.context?"bound-task":"captured-changes",paths};
+  const routingPaths={mode:requestedPaths?"explicit":workingInventory&&!pathScopes.length?"workspace-inventory":emptyScope?"bound-task-empty-scope":binding.context?"bound-task":"captured-changes",paths};
   if (profile.context_router === undefined) throw new ContextRouteError("router-missing",
     "Configure context_router in config/governance/profile.yaml, including a default_route for prompts without a path match.");
   const route = routeContext(profile.context_router, task, paths);
@@ -341,7 +350,7 @@ async function capturedContextRoute(args: string[], root: string, assetRoot: str
   const aligned = requestedRetrieval !== "semantic" || contextWorkspaceIdentity(root, options.session, { deadlineAt: timing.deadline }).paidSelectionAllowed;
   let providerPermitted = requestedRetrieval === "semantic" && aligned && !options.localOnly && !!(options.family?.scope ?? decisionScope);
   const allCandidatePaths = !retrieve ? [] : options.workspaceCatalog || settings.questionIds.DL03.includes("context.metadata-relevance/1") || !pathScopes.length
-    ? workspacePaths ?? subject.paths() : inventory.relevant;
+    ? workingInventory ?? subject.paths() : inventory.relevant;
   const candidateInventory = allCandidatePaths;
   const requestedOriginals = [...(values["optional-path"] ?? []), ...(values.links ?? [])].map(safeSubjectPath);
   const catalog: ReturnType<typeof contextMetadataCatalog> = retrieve
@@ -482,9 +491,16 @@ async function capturedContextRoute(args: string[], root: string, assetRoot: str
     });
   }
   const staleSources: string[] = [];
+  const requiredDigests = new Map(packet.entries.map(entry => [entry.path, entry.sourceDigest]));
   // Re-read every captured candidate, including omitted sources, after optional advice returns.
-  for (const path of [...capturedSubjectPaths, ...packet.entries.map(entry => entry.path)]) {
-    try { subject.read(path, SOURCE_CAPTURE_MAX_BYTES); } catch { staleSources.push(path); }
+  for (const path of new Set([...capturedSubjectPaths, ...requiredDigests.keys()])) {
+    try {
+      const bytes = subject.read(path, SOURCE_CAPTURE_MAX_BYTES);
+      if (liveDigests) {
+        const current = sourceDigest(bytes);
+        if ((liveDigests.get(path) ?? current) !== current || (requiredDigests.get(path) ?? current) !== current) staleSources.push(path);
+      }
+    } catch { staleSources.push(path); }
   }
   for (const [path, expected] of localSkillDigests) {
     try {
