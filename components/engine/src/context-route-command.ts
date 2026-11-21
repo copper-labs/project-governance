@@ -307,7 +307,7 @@ async function capturedContextRoute(args: string[], root: string, assetRoot: str
   // Incidental Git changes are ranking signals. Only explicit routing/task paths are exact pins.
   const priorityPaths = requestedPaths ? pathScopes : binding.context?.sourcePaths ?? [];
   const changedPriorities = scope.unborn ? [] : scope.records.map(record => record.path);
-  const routingPaths={mode:requestedPaths?"explicit":workingInventory&&!pathScopes.length?"workspace-inventory":emptyScope?"bound-task-empty-scope":binding.context?"bound-task":"captured-changes",paths};
+  const routingPaths={mode:requestedPaths?"explicit":emptyScope?"bound-task-empty-scope":binding.context?"bound-task":workingInventory?"workspace-inventory":"captured-changes",paths};
   if (profile.context_router === undefined) throw new ContextRouteError("router-missing",
     "Configure context_router in config/governance/profile.yaml, including a default_route for prompts without a path match.");
   const route = routeContext(profile.context_router, task, paths);
