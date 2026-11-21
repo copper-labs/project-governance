@@ -92,6 +92,10 @@ same execution/result contract. A project-owned adapter can integrate any other 
 existing pack interface. Prove that extension with a non-Python/non-JavaScript fixture; do not claim a
 bundled Kotlin, Swift, C++ or other toolchain. Mixed repositories declare coverage per source root.
 
+A pack with a declared lint backend may use `run: [lint-adapter, --pack, <its-id>]`. The engine
+runs its own bundled adapter as a supervised command with the captured lint inputs and current
+check sandbox. This form needs no repository-local runtime launcher and accepts no credentials.
+
 | Starter | Initial blocking rules | Deliberately outside the default |
 | --- | --- | --- |
 | Python | Ruff syntax/undefined-name and related high-confidence families: E9, F63, F7, F82, qualified against the supported version | Broad style changes, unused-code cleanup and unsafe fixes |

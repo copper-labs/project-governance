@@ -6,6 +6,7 @@ import { mkdirSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { randomUUID } from "node:crypto";
+import { fileURLToPath } from "node:url";
 import { digest, durableJson, fileDigest } from "./core.ts";
 import { materializeChangePacket, PacketCaptureError } from "./change-packet.ts";
 import { captureCheckPacket, recordCheckPayload } from "./check-payload.ts";
@@ -22,6 +23,8 @@ import { prepareLintInputs } from "./lint-inputs.ts";
 import { runtimeExecutionIdentity } from "./runtime-execution-identity.ts";
 import { assertDesktopGitConfiguration } from "./desktop-git-configuration.ts";
 import { desktopCheckPolicyDigest } from "./desktop-check-sandbox.ts";
+
+const lintAdapter = fileURLToPath(new URL(import.meta.url.endsWith(".ts") ? "./lint-adapter.ts" : "./lint-adapter.js", import.meta.url));
 
 /** The owning runner persists its diagnostic before the worker handles this fixed failure. */
 export class CheckRunFailure extends Error {
@@ -65,12 +68,17 @@ export async function runChecks(packs: Packs, plan: ValidationPlan, request: Omi
       const packDirectory = join(directory, digest(packId).slice(7)); mkdirSync(packDirectory, { recursive: true, mode: 0o700 });
       const evidence = join(packDirectory, "evidence"); mkdirSync(evidence, { recursive: true, mode: 0o700 });
       const lint = packs[packId]?.lint === undefined ? null : prepareLintInputs(request.subject, request.scope, packs[packId]!.lint, packId, evidence, packs[packId]!._source);
-      const argv = resolveCommandArgv(entry, { stage: request.stage,
+      const command = resolveCommandArgv(entry, { stage: request.stage,
         ...(request.commit ? { commit_message_file: request.commit.path } : {}),
         ...(request.pullRequest ? { pr_body_file: request.pullRequest.path, pr_title: request.pullRequest.title } : {}) });
+      const credentialEnv = commandCredentialNames(entry);
+      // A declared lint backend can use the adapter from this generation inside the same supervised command lane.
+      const bundledLint = lint && command.length === 3 && command[0] === "lint-adapter" && command[1] === "--pack" && command[2] === packId;
+      if (bundledLint && credentialEnv.length) throw new Error("The bundled lint adapter cannot request credentials");
+      const argv = bundledLint ? [process.execPath, lintAdapter, "--pack", packId] : command;
       const result = await runNativeCheckCommand({ directory: join(packDirectory, `command-${index}`), id: `${id}:${packId}:${index}`, root: request.subject.root,
         ...(options.checkSandbox === undefined ? {} : { sandbox: { profile: options.checkSandbox, evidence } }),
-        argv, credentialEnv: commandCredentialNames(entry), deadlineMs: Math.max(1, Math.min(deadlineMs, deadline - Date.now())), cancelled, env: { ...packet.env, ...(lint?.env ?? {}), ...options.checkTools, GOVERNANCE_WORK_ID: request.workId ?? "", PROJECT_GOVERNANCE_RUN_ID: id, PROJECT_GOVERNANCE_EVIDENCE_ROOT: evidence } });
+        argv, credentialEnv, deadlineMs: Math.max(1, Math.min(deadlineMs, deadline - Date.now())), cancelled, env: { ...packet.env, ...(lint?.env ?? {}), ...options.checkTools, GOVERNANCE_WORK_ID: request.workId ?? "", PROJECT_GOVERNANCE_RUN_ID: id, PROJECT_GOVERNANCE_EVIDENCE_ROOT: evidence } });
       if (!lint || result.status === "failed" && (result.process_failure || result.failure_kind === "credential-unavailable")) return result;
       const raw = JSON.parse(result.stdout), files = lint.value.snapshots.map(entry => ({ path: entry.path, sha256: entry.sha256 }));
       if (raw.input_manifest?.status !== "complete" || digest(raw.input_manifest.files) !== digest(files)) throw new Error("Lint result does not cover its captured inputs");

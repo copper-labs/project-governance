@@ -23,11 +23,11 @@ function fixture() {
   const write = (path: string, content: string) => { mkdirSync(dirname(join(root, path)), { recursive: true }); writeFileSync(join(root, path), content); };
   return { root, runs, git, write, clean: () => { rmSync(root, { recursive: true, force: true }); rmSync(runs, { recursive: true, force: true }); } };
 }
-function pack(backend: "ruff" | "eslint", root: string) {
+function pack(backend: "ruff" | "eslint", root: string, launcher = ["lint-adapter"]) {
   return { id: "a-lint", enforcement: "blocking", stages: ["batch", "pre-commit"], path_globs: ["src/**", "ruff.toml", "eslint.config.mjs", "package*.json"], change_packet_contract: 1,
     lint: { version: 1, backend, roots: ["src"], config: backend === "ruff" ? "ruff.toml" : "eslint.config.mjs", inputs: backend === "ruff" ? [] : ["package.json", "package-lock.json"], excludes: [],
       tool: backend === "ruff" ? { argv: [commandExecutable("ruff", root)], version: "0.15.14" } : { argv: [process.execPath, join(root, "node_modules/eslint/bin/eslint.js")], version: "9.39.1" }, dependency_roots: backend === "eslint" ? ["node_modules"] : [] },
-    commands: [{ run: [process.execPath, adapter, "--pack", "a-lint"] }] };
+    commands: [{ run: [...launcher, "--pack", "a-lint"] }] };
 }
 async function check(f: ReturnType<typeof fixture>, value: ReturnType<typeof pack>, all = false, extra: Record<string, unknown>[] = []) {
   const scope = resolveChangeScope(f.root, all ? { all: true } : { staged: true });
@@ -73,7 +73,7 @@ test("real Ruff refuses an implicitly ignored selected file", async () => {
   const f = fixture();
   try {
     f.write("src/a.py", "undefined_name\n"); f.write("ruff.toml", 'exclude=["src/a.py"]\n' + RUFF_STARTER); f.git("add", ".");
-    const result = await check(f, pack("ruff", f.root)); assert.equal(result.status, "failed");
+    const result = await check(f, pack("ruff", f.root, [process.execPath, adapter])); assert.equal(result.status, "failed");
     assert.equal(result.results[0]?.commands[0]?.["process_failure"], true);
     assert.match(String(result.results[0]?.commands[0]?.["stdout"]), /ignored|omitted/);
   } finally { f.clean(); }
