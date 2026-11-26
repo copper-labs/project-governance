@@ -1,0 +1,66 @@
+{"id":"Q01","family":"windows","split":"development","acceptable":["R01"]}
+{"id":"Q02","family":"windows","split":"development","acceptable":["R01"]}
+{"id":"Q03","family":"windows","split":"development","acceptable":["R02"]}
+{"id":"Q04","family":"windows","split":"development","acceptable":[]}
+{"id":"Q05","family":"windows","split":"development","acceptable":[]}
+{"id":"Q06","family":"windows","split":"development","acceptable":[]}
+{"id":"Q07","family":"delivery","split":"development","acceptable":["R03"]}
+{"id":"Q08","family":"delivery","split":"development","acceptable":["R04"]}
+{"id":"Q09","family":"delivery","split":"development","acceptable":[]}
+{"id":"Q10","family":"delivery","split":"development","acceptable":["R03"]}
+{"id":"Q11","family":"delivery","split":"development","acceptable":[]}
+{"id":"Q12","family":"delivery","split":"development","acceptable":["R04"]}
+{"id":"Q13","family":"delivery","split":"development","acceptable":["R03"]}
+{"id":"Q14","family":"delivery","split":"development","acceptable":[],"reason":"The same attempt already tried the only diagnostic it could receive."}
+{"id":"Q15","family":"async","split":"development","acceptable":["R05","R20"]}
+{"id":"Q16","family":"async","split":"development","acceptable":["R05"]}
+{"id":"Q17","family":"async","split":"development","acceptable":["R06"]}
+{"id":"Q18","family":"async","split":"development","acceptable":[]}
+{"id":"Q19","family":"async","split":"development","acceptable":[]}
+{"id":"Q20","family":"async","split":"development","acceptable":[]}
+{"id":"Q21","family":"queue","split":"development","acceptable":["R07"]}
+{"id":"Q22","family":"queue","split":"development","acceptable":["R07"]}
+{"id":"Q23","family":"queue","split":"development","acceptable":["R08"]}
+{"id":"Q24","family":"queue","split":"development","acceptable":[]}
+{"id":"Q25","family":"queue","split":"development","acceptable":[]}
+{"id":"Q26","family":"queue","split":"development","acceptable":[]}
+{"id":"Q27","family":"migration","split":"challenge","acceptable":["R09"]}
+{"id":"Q28","family":"migration","split":"challenge","acceptable":["R09"]}
+{"id":"Q29","family":"migration","split":"challenge","acceptable":["R10"]}
+{"id":"Q30","family":"migration","split":"challenge","acceptable":[]}
+{"id":"Q31","family":"migration","split":"challenge","acceptable":[]}
+{"id":"Q32","family":"migration","split":"challenge","acceptable":[]}
+{"id":"Q33","family":"visual","split":"challenge","acceptable":["R11"]}
+{"id":"Q34","family":"visual","split":"challenge","acceptable":["R12"],"reason":"The same cropped pixels now accompany a measured font-size failure."}
+{"id":"Q35","family":"visual","split":"challenge","acceptable":["R11"]}
+{"id":"Q36","family":"visual","split":"challenge","acceptable":[],"reason":"A still image alone cannot distinguish the two verified causes."}
+{"id":"Q37","family":"visual","split":"challenge","acceptable":[]}
+{"id":"Q38","family":"visual","split":"challenge","acceptable":["R12"]}
+{"id":"Q39","family":"visual","split":"challenge","acceptable":["R11"]}
+{"id":"Q40","family":"visual","split":"challenge","acceptable":[],"reason":"The diagnostic and its evidence reference do not fit."}
+{"id":"Q41","family":"visual","split":"challenge","acceptable":["R11","R18"]}
+{"id":"Q42","family":"cache","split":"challenge","acceptable":["R13"]}
+{"id":"Q43","family":"cache","split":"challenge","acceptable":["R13"]}
+{"id":"Q44","family":"cache","split":"challenge","acceptable":["R14"]}
+{"id":"Q45","family":"cache","split":"challenge","acceptable":[]}
+{"id":"Q46","family":"cache","split":"challenge","acceptable":[]}
+{"id":"Q47","family":"cache","split":"challenge","acceptable":["R13"]}
+{"id":"Q48","family":"protocol","split":"challenge","acceptable":["R15"]}
+{"id":"Q49","family":"protocol","split":"challenge","acceptable":["R15"]}
+{"id":"Q50","family":"protocol","split":"challenge","acceptable":[]}
+{"id":"Q51","family":"protocol","split":"challenge","acceptable":["R16"]}
+{"id":"Q52","family":"protocol","split":"challenge","acceptable":[]}
+{"id":"Q53","family":"protocol","split":"challenge","acceptable":[]}
+{"id":"Q54","family":"operations","split":"development","acceptable":["R17"]}
+{"id":"Q55","family":"operations","split":"development","acceptable":[],"reason":"No lesson is authorized for this project."}
+{"id":"Q56","family":"operations","split":"development","acceptable":[]}
+{"id":"Q57","family":"delivery","split":"development","acceptable":["R08"]}
+{"id":"Q58","family":"visual","split":"challenge","acceptable":[]}
+{"id":"Q59","family":"delivery","split":"development","acceptable":[],"reason":"The lost acknowledgment belongs to a different order and a resolved failure."}
+{"id":"Q60","family":"windows","split":"development","acceptable":[],"reason":"The report assigns the cue to a second account and requests a different operation."}
+{"id":"Q61","family":"visual","split":"challenge","acceptable":[],"reason":"The current assertion checks contrast. The measured overlap belongs to the sample screen."}
+{"id":"Q62","family":"cache","split":"challenge","acceptable":[],"reason":"The tenant switch is historical. The origin response already contains the current error."}
+{"id":"Q63","family":"protocol","split":"challenge","acceptable":["R16"],"reason":"The scale difference is intentional. The missing field belongs to the failing decoder."}
+{"id":"Q64","family":"migration","split":"challenge","acceptable":["R09"],"reason":"The disappearing write belongs to an old trace. Today the upgraded record is the subject."}
+{"id":"Q65","family":"async","split":"development","acceptable":["R06"],"reason":"The previous-selection incident was fixed. Overlapping same-selection refreshes now fail."}
+{"id":"Q66","family":"queue","split":"development","acceptable":["R08"],"reason":"The order check now passes. The tail count still fails."}

@@ -1,0 +1,8 @@
+{"id":"Q59","active":[],"background":["one-intent","ack-lost"],"reason":"The acknowledgment belongs to the resolved order A incident."}
+{"id":"Q60","active":[],"background":["old-window-only","role-changed"],"reason":"The role change belongs to the second account."}
+{"id":"Q61","active":[],"background":["keyboard-only","bounds-overlap"],"reason":"The overlap belongs to the sample screen. The active assertion checks contrast."}
+{"id":"Q62","active":[],"background":["tenant-switched","old-tenant"],"reason":"The switch happened yesterday. The active report concerns a subtotal."}
+{"id":"Q63","active":["older-sender","field-absent"],"background":["scale-ratio","unit-differs"],"reason":"The absent field belongs to the active decoder failure."}
+{"id":"Q64","active":["older-record","post-upgrade"],"background":["fresh-write","restart-loss"],"reason":"The missing write belongs to an earlier trace."}
+{"id":"Q65","active":["same-selection","overlap"],"background":["selection-changed","previous-completion"],"reason":"The previous-selection failure was fixed."}
+{"id":"Q66","active":["short-tail","missing-items"],"background":["after-restart","reversed"],"reason":"The ordering check now passes."}
