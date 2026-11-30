@@ -88,7 +88,7 @@ async function pageConfirmation(snapshot, request) {
   const directory = mkdtempSync(join(tmpdir(), 'governance-api-review-'));
   const file = join(directory, 'review.html');
   try {
-    writeFileSync(file, reviewPage(snapshot.review, JSON.stringify({subject:snapshot.subject, supersedes:request.supersedes}, null, 2), {contractId:snapshot.subject.contractId, cells:snapshot.subject.cells, supersedes:request.supersedes, apiImpact:snapshot.apiImpact}), {mode:0o600});
+    writeFileSync(file, reviewPage(snapshot.review, JSON.stringify({subject:snapshot.subject, supersedes:request.supersedes}, null, 2), {contractId:snapshot.subject.contractId, cells:snapshot.subject.cells, supersedes:request.supersedes, apiImpact:snapshot.apiImpact, specification:snapshot.specification}), {mode:0o600});
     const result = await promisify(execFile)('/usr/bin/swift', [fileURLToPath(new URL('./api-review-window.swift', import.meta.url)), file], {timeout: 3600000, maxBuffer: 1024 * 1024});
     if (!['Confirm API decision', 'Cancel'].includes(result.stdout.trim())) throw new Error('Invalid review-window response');
     return result.stdout.trim() === 'Confirm API decision';

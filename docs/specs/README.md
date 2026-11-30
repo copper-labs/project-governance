@@ -1,7 +1,7 @@
 ---
 id: specs.index
 title: Specifications Index
-type: spec
+type: guide
 status: current
 owner: project-governance
 created: 2026-02-16

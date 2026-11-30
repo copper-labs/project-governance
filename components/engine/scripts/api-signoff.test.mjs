@@ -272,6 +272,7 @@ nativeTest('one spec approval shows API impact first and verifies through the ex
   const f = specFixture();
   const record = await fixtureApproval(host, f.workspace, f.specRequest, f.receipt, async html => {
     assert.ok(html.indexOf('Public API Impact') < html.indexOf('Complete specification'));
+    assert.ok(html.includes('Specification: docs/specs/fixture.md'));
     assert.ok(html.indexOf('request({ timeout: 200 });') < html.indexOf('Original context.'));
     return true;
   });
@@ -320,4 +321,15 @@ nativeTest('legacy review of the same bytes cannot stand in for a spec-mode conf
   await assert.rejects(fixtureApproval(host, f.workspace, f.specRequest, f.receipt, async () => {
     assert.fail('replay of another mode opened a prompt');
   }), /does not record native specification confirmation/);
+});
+
+
+nativeTest('the ordinary revoke command withdraws a spec approval and later verification stays read-only', async () => {
+  const f = specFixture();
+  const record = await fixtureApproval(host, f.workspace, f.specRequest, f.receipt, async () => true);
+  await fixtureRevocation(host, f.workspace, { locator: record.locator, expectedRevision: record.revision },
+    async () => true);
+  assert.throws(() => verifyApiSignoff(host, f.workspace, {
+    locator: record.locator, specification: f.specRequest.specification, subject: f.specRequest.subject,
+  }), /revoked or superseded/);
 });

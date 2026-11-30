@@ -30,9 +30,9 @@ function cells(line) {
   }
   result.push(cell);return result;
 }
-export function reviewPage(review, details, scope = null) {
-  const displayed = scope?.apiImpact ? `${scope.apiImpact}\n\n## Complete specification\n\n${review}` : review;
-  const lines = displayed.replaceAll('\r\n','\n').split('\n'); let code = false; let table = false; let tableRows=0; const body = [];
+/** Render each reviewed block with its own fence and table state. */
+function renderMarkdown(source) {
+  const lines = source.replaceAll('\r\n','\n').split('\n'); let code = false; let table = false; let tableRows=0; const body = [];
   for (const line of lines) {
     if (line.startsWith('```')) { if (table) { body.push('</table>'); table=false; } body.push(code ? '</code></pre>' : '<pre><code>'); code=!code; continue; }
     if (code) { body.push(escape(line)+'\n'); continue; }
@@ -46,6 +46,13 @@ export function reviewPage(review, details, scope = null) {
     body.push(heading ? `<h${heading[1].length}>${inline(heading[2])}</h${heading[1].length}>` : `<p>${inline(line)}</p>`);
   }
   if (code) body.push('</code></pre>'); if(table) body.push('</table>');
-  const summary = scope ? '<header><h2>Approval scope</h2><p>Contract: '+escape(scope.contractId)+'</p><p>'+scope.cells.map(c=>escape(c.product+' / '+c.language+' / '+c.platform)).join('<br>')+'</p><p>'+(scope.supersedes ? 'Replaces approval '+escape(scope.supersedes.id)+' revision '+escape(String(scope.supersedes.revision)) : 'Starts a new approval lineage')+'</p></header>' : '';
-  return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"><style>body{font:16px -apple-system;line-height:1.55;margin:32px;max-width:1200px;color:#202020;background:#fff}p{white-space:pre-wrap}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f2f4f6;padding:16px}table{border-collapse:collapse;width:100%;table-layout:fixed}td{border:1px solid #ccc;padding:10px;vertical-align:top;overflow-wrap:anywhere}details{margin-top:40px}h2{border-top:1px solid #ddd;padding-top:24px}</style></head><body>${summary}${body.join('\n')}<details><summary>Technical identity</summary><pre>${escape(details)}</pre></details></body></html>`;
+  return body.join('\n');
+}
+
+export function reviewPage(review, details, scope = null) {
+  const specification = scope?.specification ? '<p>Specification: '+escape(scope.specification)+'</p>' : '';
+  const displayed = scope?.apiImpact ? renderMarkdown(scope.apiImpact) +
+    '<h2>Complete specification</h2>' + renderMarkdown(review) : renderMarkdown(review);
+  const summary = scope ? '<header><h2>Approval scope</h2><p>Contract: '+escape(scope.contractId)+'</p>'+specification+'<p>'+scope.cells.map(c=>escape(c.product+' / '+c.language+' / '+c.platform)).join('<br>')+'</p><p>'+(scope.supersedes ? 'Replaces approval '+escape(scope.supersedes.id)+' revision '+escape(String(scope.supersedes.revision)) : 'Starts a new approval lineage')+'</p></header>' : '';
+  return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"><style>body{font:16px -apple-system;line-height:1.55;margin:32px;max-width:1200px;color:#202020;background:#fff}p{white-space:pre-wrap}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f2f4f6;padding:16px}table{border-collapse:collapse;width:100%;table-layout:fixed}td{border:1px solid #ccc;padding:10px;vertical-align:top;overflow-wrap:anywhere}details{margin-top:40px}h2{border-top:1px solid #ddd;padding-top:24px}</style></head><body>${summary}${displayed}<details><summary>Technical identity</summary><pre>${escape(details)}</pre></details></body></html>`;
 }

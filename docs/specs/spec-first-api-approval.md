@@ -56,6 +56,12 @@ afterward changes that revision. An API change that differs from the approved sp
 update the spec and receive an exact decision for its new revision. Separate PR confirmation is
 outside this workflow. Checks and release use read-only verification.
 
+To withdraw a spec-mode decision, use the existing `revoke` command with the locator and
+expected revision. No reviewed-file input is required. The selected runtime must recognize
+`local-spec-confirmation` to read or revoke a spec-mode receipt. Older versions still read
+independent legacy lineages. Move affected gates to the selected runtime before recording a
+spec-mode decision for a shared lineage.
+
 ## Verification and failure handling
 
 ```governance-spec

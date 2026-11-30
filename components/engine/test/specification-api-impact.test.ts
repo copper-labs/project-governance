@@ -24,6 +24,10 @@ test("copying the actual specification template cannot declare API impact by def
   );
   assert.equal(specificationPublicApiImpact(replaceImpact(heading + "None.")).kind, "none");
   assert.equal(specificationPublicApiImpact(replaceImpact(input)).kind, "changed");
+  assert.throws(() => specificationPublicApiImpact(
+    template.replace(/^## Failure Cases/mu, input.split("\n\n").slice(1).join("\n\n")
+      .replace("Callers can now pass a server timeout.\n\n", "") + "\n## Failure Cases"),
+  ), /caller-facing description/);
 });
 
 test("traceable API changes state a digest, caller-visible behavior and an example", () => {
@@ -39,9 +43,13 @@ test("traceable API changes state a digest, caller-visible behavior and an examp
     input.replace("request({ timeout: 200 });", "TODO"),
     input.replace(digest, "bad-digest"),
     input.replace("```ts", "```governance-spec"),
-    input.slice(0, -4),
     input.replace("Callers", "Contract digest: `" + digest + "`\n\nCallers"),
   ]) assert.throws(() => specificationPublicApiImpact(bad), /caller-facing description/);
+});
+
+test("an unfinished example or comment cannot swallow the rest of an approval", () => {
+  assert.throws(() => specificationPublicApiImpact(input + "\n```ts\nmore();"), /unclosed code fence/);
+  assert.throws(() => specificationPublicApiImpact(input + "\n<!-- pending"), /unclosed HTML comment/);
 });
 
 test("a duplicate or hidden heading cannot supply the approved API section", () => {

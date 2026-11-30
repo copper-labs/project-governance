@@ -65,6 +65,8 @@ export function specificationPublicApiImpact(source: string): SpecificationPubli
       if (line.trim()) prose.push(line.trim());
     }
   }
+  if (fence) throw new Error("Specification review contains an unclosed code fence");
+  if (inComment) throw new Error("Specification review contains an unclosed HTML comment");
   if (sections.length !== 1) throw new Error("Specification requires exactly one Public API Impact section");
   const body = sections[0]!.join("\n").trim();
   const markdown = `## Public API Impact\n\n${body}`;

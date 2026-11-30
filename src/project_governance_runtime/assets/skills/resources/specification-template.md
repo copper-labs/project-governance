@@ -24,10 +24,14 @@ on behavior. Keep rationale and unresolved judgment in readable prose.>
 
 ## Public API Impact
 
-Write `None.` if callers see no API changes. Otherwise describe the concrete caller-visible
-change, include a fenced caller example with its language tag, and record the expected normalized
-contract as `` Contract digest: `sha256:<64 lowercase hex>` ``. Cover affected platforms,
-expected differences and parity where applicable. Keep this section outside commentary.
+TODO Replace this entire section with an explicit API impact declaration.
+
+<!--
+Write None. on its own when callers see no API change. Otherwise describe the concrete caller
+impact, include a fenced caller example with its language tag, and use this exact digest format:
+Contract digest: `sha256:<64 lowercase hex>`
+Cover affected platforms, expected differences and parity when applicable.
+-->
 
 ## Failure Cases
 

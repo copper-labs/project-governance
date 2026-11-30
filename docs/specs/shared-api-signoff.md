@@ -100,3 +100,16 @@ Rollback preserves newer decisions and withdrawals and excludes the superseded w
 The runtime readback is transport-independent. The adopter owns service identity, authentication,
 confirmation, persistence, and deployment. Qualify two independent clones and an authorized
 hosted verifier against the live protected service before any release gate relies on it.
+
+
+## Acceptance criteria
+
+```governance-spec
+{
+  "version": 1,
+  "criteria": [
+    { "id": "R1", "claim": "An exact current decision can be verified through a protected reader.", "verification": "mechanical" },
+    { "id": "R2", "claim": "Missing, withdrawn, mismatched and unavailable decisions hold the gate.", "verification": "mechanical" }
+  ]
+}
+```
