@@ -5,7 +5,7 @@ type: guide
 status: current
 owner: project-governance
 created: 2026-09-09
-updated: 2026-09-09
+updated: 2026-11-30
 summary: Preserve verified upstream license and notice bytes during formatting validation.
 ---
 
@@ -43,8 +43,9 @@ updating the dependency. Do not trim upstream whitespace to satisfy formatting.
 
 - Entries name exact, normalized repository-relative paths. Wildcards, duplicate paths, traversal,
   symlinks, malformed hashes, and missing files fail validation.
-- Only filenames beginning with `LICENSE`, `LICENCE`, `COPYING`, or `NOTICE` qualify. An optional
-  suffix must start with `.`, `_`, or `-`; examples include `LICENSE.MIT` and `COPYING.MPL2`.
+- The checker accepts `LICENSE`, `LICENCE`, `COPYING`, and `NOTICE` with an optional suffix
+  starting with `.`, `_`, or `-`. Examples include `LICENSE.MIT` and `COPYING.MPL2`.
+  The compiled checker also recognizes the generated name `3rdpartylicenses.txt` exactly.
 - Every registered notice is verified whenever the format check runs, even when only the registry
   changed. A byte mismatch blocks the check, including changes that remove trailing whitespace.
 - Only selected files with verified matching bytes skip whitespace checks. Other `.txt` files and

@@ -43,6 +43,39 @@ test("preserved notice exemptions require exact bytes and reviewable provenance"
   } finally { f.close(); }
 });
 
+test("a generated third-party license notice needs the exact filename and registered bytes", () => {
+  const f = fixture();
+  const notice = "vendor/3rdpartylicenses.txt";
+  const registry = "config/policies/format-preserved-notices.json";
+  const bytes = "Generated license notice  \n";
+  const sha256 = createHash("sha256").update(bytes).digest("hex");
+  const source = "https://example.invalid/vendor/3rdpartylicenses.txt";
+  const register = (path: string, url = source) => writeFileSync(join(f.root, registry),
+    JSON.stringify({ version: 1, notices: [{ path, sha256, source: url }] }));
+  try {
+    mkdirSync(join(f.root, "vendor"));
+    mkdirSync(join(f.root, "config/policies"), { recursive: true });
+    writeFileSync(join(f.root, notice), bytes);
+    register(notice);
+
+    const unrelated = checkFormat(f.subject(), []);
+    assert.equal(unrelated.status, "passed");
+    assert.deepEqual(unrelated.preserved_notices, []);
+    assert.deepEqual(checkFormat(f.subject(), [notice]).preserved_notices, [notice]);
+
+    for (const mutant of ["vendor/3rdpartylicenses.txt.bak", "vendor/notes.txt"]) {
+      writeFileSync(join(f.root, mutant), bytes);
+      register(mutant);
+      assert.match(String(checkFormat(f.subject(), []).findings[0]?.message), /exact license\/notice filename/);
+    }
+    register(notice, "http://example.invalid/vendor/3rdpartylicenses.txt");
+    assert.match(String(checkFormat(f.subject(), []).findings[0]?.message), /HTTPS/);
+    register(notice);
+    writeFileSync(join(f.root, notice), "Modified license notice\n");
+    assert.match(String(checkFormat(f.subject(), []).findings[0]?.message), /SHA256 mismatch/);
+  } finally { f.close(); }
+});
+
 test("format checks staged bytes even when the checkout has already been repaired", () => {
   const f = fixture();
   try {

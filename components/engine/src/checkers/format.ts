@@ -6,6 +6,7 @@ import type { Finding } from "../checker-results.ts";
 
 const REGISTRY = "config/policies/format-preserved-notices.json";
 const LIMIT = 1024 * 1024;
+const NOTICE_NAME = /^(?:(?:LICENSE|LICENCE|COPYING|NOTICE)(?:[._-][A-Za-z0-9._-]+)?|3rdpartylicenses\.txt)$/;
 const SUFFIXES = new Set([".cfg", ".json", ".jsonl", ".md", ".py", ".sh", ".toml", ".txt", ".yaml", ".yml"]);
 const NAMES = new Set([".gitignore", ".env.example", "LICENSE", "MANIFEST.in", "commit-msg", "pre-commit", "pre-pr", "pre-push"]);
 const sha256 = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
@@ -24,7 +25,7 @@ export function verifiedNotices(subject: ValidationSubject): Map<string, string>
     if (Object.keys(record).sort().join(",") !== "path,sha256,source") throw new Error("each preserved notice requires path, sha256, and source");
     if (typeof record["path"] !== "string") throw new Error("preserved notice path must be a string");
     const path = safeSubjectPath(record["path"]);
-    if (!/^(?:LICENSE|LICENCE|COPYING|NOTICE)(?:[._-][A-Za-z0-9._-]+)?$/.test(posix.basename(path)) || /[*?\[\]]/.test(path)) throw new Error(`preserved notice requires an exact license/notice filename: ${path}`);
+    if (!NOTICE_NAME.test(posix.basename(path)) || /[*?\[\]]/.test(path)) throw new Error(`preserved notice requires an exact license/notice filename: ${path}`);
     const hash = record["sha256"];
     if (typeof hash !== "string" || !/^[a-f0-9]{64}$/.test(hash)) throw new Error(`preserved notice requires a lowercase SHA256: ${path}`);
     const source = record["source"];
