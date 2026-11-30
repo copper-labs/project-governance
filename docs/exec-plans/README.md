@@ -21,6 +21,9 @@ shows existing project-owned checks; it does not require a check after every edi
 
 ## Active
 
+- [Typed external workflow handoff](active/2026-11-30-external-workflow-handoff.md)
+  binds an approved external operation to protected dispatch and exact provider readback.
+
 - [Batched immutable secret scans](active/2026-11-10-batched-secret-scan.md)
   retains exhaustive coverage while removing per-blob Git process overhead.
 

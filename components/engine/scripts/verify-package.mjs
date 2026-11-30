@@ -48,6 +48,17 @@ try {
   `], { cwd: root, encoding: 'utf8', timeout: 10000 });
   if (host.trim() !== 'passed') throw new Error('Installed host API missing');
   if (!readFileSync(join(pkg, manifest.exports['./host/v1'].types), 'utf8').includes('HOST_API_VERSION')) throw new Error('Host API declarations missing');
+  const effect = execFileSync(process.execPath, ['--input-type=module', '-e', `
+    import assert from 'node:assert/strict';
+    import * as workflow from '@organta/project-governance/external-workflow/v1';
+    assert.equal(workflow.EXTERNAL_WORKFLOW_API_VERSION, 1);
+    for (const name of ['externalWorkflowRequest', 'applyExternalWorkflow', 'observeExternalWorkflow'])
+      assert.equal(typeof workflow[name], 'function', name);
+    console.log('passed');
+  `], { cwd: root, encoding: 'utf8', timeout: 10000 });
+  if (effect.trim() !== 'passed') throw new Error('Installed external workflow API missing');
+  const effectTypes = join(pkg, manifest.exports['./external-workflow/v1'].types);
+  if (!readFileSync(effectTypes, 'utf8').includes('ExternalWorkflowGateway')) throw new Error('External workflow API declarations missing');
   const pythonParser = await verifyPythonParser(pkg, root);
   const firstPushDirectory = join(root, "first-push"); mkdirSync(firstPushDirectory);
   const firstPush = await verifyFirstPush(pkg, archive, firstPushDirectory);
