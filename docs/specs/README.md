@@ -31,6 +31,8 @@ summary: Active specifications for the package runtime, KMP surface validation, 
 | [Workflow and device round trip](engine-workflow-and-device-contract.md) | Approved stages, resource/recovery ownership, RN iOS simulator then real devices |
 | [Local CI and merge evidence](engine-local-ci-and-merge-contract.md) | Qualified local/VM/hosted execution, trusted publication and protected merge freshness |
 | [External workflow handoff](external-workflow-handoff.md) | Exact approval, one-use dispatch, provider receipts and retirement of expired undispatched claims |
+| [Shared API signoff](shared-api-signoff.md) | Draft contract for authenticated decision readback across clones |
+| [Spec-first API approval](spec-first-api-approval.md) | Draft contract for one exact specification and API decision |
 | [Capability boundaries](engine-capability-boundaries.md) | Minimal optional-extension contract, release pressure test and explicit first-iteration limits |
 | [Memory integration boundary](engine-memory-boundary.md) | Mnemos scope, identity, provenance, freshness and lifecycle designed now; adoption later |
 | [Governance runtime](governance-kernel.md) | CLI, packs, selection, execution, configuration, distribution, and telemetry |

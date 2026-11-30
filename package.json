@@ -1,6 +1,6 @@
 {
   "name": "@organta/project-governance",
-  "version": "4.8.1",
+  "version": "4.9.0-rc.1",
   "description": "Unified governance, durable development workflows and evidence",
   "license": "Apache-2.0",
   "type": "module",
@@ -57,6 +57,10 @@
     "./external-workflow/v1": {
       "types": "./dist/engine/src/external-workflow-v1.d.ts",
       "import": "./dist/engine/src/external-workflow-v1.js"
+    },
+    "./specification-api/v1": {
+      "types": "./dist/engine/src/specification-api-impact.d.ts",
+      "import": "./dist/engine/src/specification-api-impact.js"
     }
   },
   "overrides": {

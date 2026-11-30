@@ -31,7 +31,8 @@ function cells(line) {
   result.push(cell);return result;
 }
 export function reviewPage(review, details, scope = null) {
-  const lines = review.replaceAll('\r\n','\n').split('\n'); let code = false; let table = false; let tableRows=0; const body = [];
+  const displayed = scope?.apiImpact ? `${scope.apiImpact}\n\n## Complete specification\n\n${review}` : review;
+  const lines = displayed.replaceAll('\r\n','\n').split('\n'); let code = false; let table = false; let tableRows=0; const body = [];
   for (const line of lines) {
     if (line.startsWith('```')) { if (table) { body.push('</table>'); table=false; } body.push(code ? '</code></pre>' : '<pre><code>'); code=!code; continue; }
     if (code) { body.push(escape(line)+'\n'); continue; }

@@ -1,5 +1,6 @@
 import { posix } from "node:path";
 import { ValidationSubject, type ChangeScope } from "../change-subject.ts";
+import { specificationPublicApiImpact } from "../specification-api-impact.ts";
 import { documentMetadata } from "./document-metadata.ts";
 import { documentationCatalog, documentationConfig } from "./document-catalog.ts";
 import { evidenceArtifact } from "../evidence-artifacts.ts";
@@ -49,6 +50,10 @@ export function documentLinkIssues(subject: ValidationSubject, scope: ChangeScop
     if (path.startsWith("docs/")) {
       // A whole inventory has no change provenance. New retrieval fields must not turn old debt into a blocker.
       const metadata = documentMetadata(path, source, seen, scope.mode !== "all"); errors.push(...metadata.errors);
+      if (scope.mode !== "all" && (metadata.data["type"] ?? metadata.data["doc_type"]) === "spec") {
+        try { specificationPublicApiImpact(source); }
+        catch (error) { errors.push(`${path}: ${(error as Error).message}`); }
+      }
       if (path.startsWith(activePrefix)) {
         if ((metadata.data["type"] ?? metadata.data["doc_type"]) !== "exec-plan") errors.push(`${path}: active execution plan type must be exec-plan`);
         if (metadata.data["status"] !== "active") errors.push(`${path}: active execution plan status must be active`);

@@ -23,6 +23,9 @@ shows existing project-owned checks; it does not require a check after every edi
 
 - [Typed external workflow handoff](active/2026-11-30-external-workflow-handoff.md)
 - [Preserve generated license notices](active/2026-11-30-preserve-generated-license-notices.md)
+- [Shared API signoff](active/2026-11-30-shared-api-signoff.md)
+- [Spec-first API approval](active/2026-11-30-spec-first-api-approval.md)
+- [Qualify the 4.9.0 candidate](active/2026-11-30-qualify-4-9-0-rc-1.md)
   binds an approved external operation to protected dispatch and exact provider readback.
 
 - [Batched immutable secret scans](active/2026-11-10-batched-secret-scan.md)

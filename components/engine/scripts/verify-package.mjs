@@ -39,15 +39,39 @@ try {
   const host = execFileSync(process.execPath, ['--input-type=module', '-e', `
     import assert from 'node:assert/strict';
     import * as host from '@organta/project-governance/host/v1';
+    import { createHash } from 'node:crypto';
+    import { specificationPublicApiImpact } from '@organta/project-governance/specification-api/v1';
     assert.equal(host.HOST_API_VERSION, 1);
-    for (const name of ['Store','proposeAction','authorizeAction','defaultPolicy','WorkflowStore','resolveWorkflowRecipe','recipeDigest','digest','fileDigest','ResourceRegistry','resourceRegistryPath','ApiSignoffStore','apiSignoffSubject','apiSignoffPredecessor']) assert.equal(typeof host[name], 'function', name);
+    for (const name of ['Store','proposeAction','authorizeAction','defaultPolicy','WorkflowStore','resolveWorkflowRecipe','recipeDigest','digest','fileDigest','ResourceRegistry','resourceRegistryPath','ApiSignoffStore','apiSignoffSubject','apiSignoffPredecessor','apiSignoffSubjectDigest','verifySharedApiSignoff','specificationApprovalSnapshot']) assert.equal(typeof host[name], 'function', name);
     const store = new host.Store(':memory:');
     assert.ok(store.createTask('installed host API', []).taskId);
     store.close();
+    const contractDigest = host.digest('contract');
+    const tick = String.fromCharCode(96);
+    const specification = ['# Fixture', '', '## Public API Impact', '',
+      'Contract digest: ' + tick + contractDigest + tick, '', 'Callers can set a timeout.',
+      '', tick.repeat(3) + 'ts', 'request({ timeout: 200 });', tick.repeat(3)].join('\\n');
+    assert.equal(specificationPublicApiImpact(specification).contractDigest, contractDigest);
+    const subject = { version: 1, contractId: 'fixture-api', contractDigest,
+      cells: [{ product: 'fixture', language: 'typescript', platform: 'ios' }],
+      sections: { methods: host.digest('methods') },
+      reviewDigest: 'sha256:' + createHash('sha256').update(specification).digest('hex') };
+    const reader = { async readCurrent(query) {
+      return { ...query, state: 'approved', decisionId: 'fixture-decision', revision: 1,
+        subjectDigest: host.apiSignoffSubjectDigest(subject) };
+    } };
+    const result = await host.verifySharedApiSignoff('fixture-project', subject, reader);
+    assert.equal(result.status, 'approved');
+    assert.equal(result.decision.revision, 1);
     console.log('passed');
   `], { cwd: root, encoding: 'utf8', timeout: 10000 });
   if (host.trim() !== 'passed') throw new Error('Installed host API missing');
-  if (!readFileSync(join(pkg, manifest.exports['./host/v1'].types), 'utf8').includes('HOST_API_VERSION')) throw new Error('Host API declarations missing');
+  const hostTypes = readFileSync(join(pkg, manifest.exports['./host/v1'].types), 'utf8');
+  if (!['HOST_API_VERSION', 'verifySharedApiSignoff', 'specificationApprovalSnapshot'].every(name => hostTypes.includes(name))) {
+    throw new Error('Host API declarations missing');
+  }
+  const specTypes = readFileSync(join(pkg, manifest.exports['./specification-api/v1'].types), 'utf8');
+  if (!specTypes.includes('specificationPublicApiImpact')) throw new Error('Specification parser declarations missing');
   const effect = execFileSync(process.execPath, ['--input-type=module', '-e', `
     import assert from 'node:assert/strict';
     import * as workflow from '@organta/project-governance/external-workflow/v1';
@@ -81,7 +105,10 @@ try {
   execFileSync(process.execPath, ['--test', fileURLToPath(new URL('./api-signoff.test.mjs', import.meta.url))], {
     cwd: root, env: { ...process.env, GOVERNANCE_HOST_TEST_PACKAGE: signoffPackage,
       GOVERNANCE_HOST_TEST_GENERATION: staging.generationDirectory }, stdio: 'pipe', timeout: 60000 });
-  const apiSignoff = { verification: 'passed', managedGeneration: 'passed', priorRecords: 'frozen-preview3',
+  execFileSync(process.execPath, ['--test', fileURLToPath(new URL('../test/shared-api-signoff.test.ts', import.meta.url))], {
+    cwd: root, env: { ...process.env, GOVERNANCE_HOST_TEST_PACKAGE: signoffPackage },
+    stdio: 'pipe', timeout: 15000 });
+  const apiSignoff = { verification: 'passed', sharedReadback: 'synthetic-tested', managedGeneration: 'passed', priorRecords: 'frozen-preview3',
     nativeTransport: process.platform === 'darwin' ? 'synthetic-tested' : 'unqualified-skipped', realHumanConfirmation: 'not-exercised' };
   assert.deepEqual(readFileSync(join(pkg, "package.json")), beforeStaging, "Staging must preserve the installed parent package");
   execFileSync(process.execPath, ['--test', fileURLToPath(new URL('./workflow-host-binding.test.mjs', import.meta.url))], {

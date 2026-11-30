@@ -22,6 +22,13 @@ Save this specification as a `.md` file under `docs`, such as `docs/specs/<slug>
 <Who owns each contract or decision. Include the data, API or lifecycle details needed to agree
 on behavior. Keep rationale and unresolved judgment in readable prose.>
 
+## Public API Impact
+
+Write `None.` if callers see no API changes. Otherwise describe the concrete caller-visible
+change, include a fenced caller example with its language tag, and record the expected normalized
+contract as `` Contract digest: `sha256:<64 lowercase hex>` ``. Cover affected platforms,
+expected differences and parity where applicable. Keep this section outside commentary.
+
 ## Failure Cases
 
 <Invalid inputs, unavailable prerequisites, interrupted work and the observable handling required.>

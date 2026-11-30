@@ -25,3 +25,10 @@ export { observeAndroidCapacity, observeAndroidEmulatorCleanup } from "./android
 export { ApiSignoffStore } from "./api-signoff-store.ts";
 export { apiSignoffSubject, apiSignoffPredecessor } from "./api-signoff.ts";
 export type { ApiSignoffSubject, ApiSignoffReceipt, ApiSignoffLocator, ApiSignoffHostObservation, ApiSignoffPredecessor } from "./api-signoff.ts";
+
+// Shared decisions require a live read through the host's protected authority.
+export { apiSignoffSubjectDigest, verifySharedApiSignoff } from "./shared-api-signoff.ts";
+export type { SharedApiSignoffQuery, SharedApiSignoffReader, SharedApiSignoffResult, SharedApiSignoffSnapshot } from "./shared-api-signoff.ts";
+
+// A native spec approval keeps the existing ledger and binds the exact specification bytes.
+export { specificationApprovalSnapshot } from "./specification-approval-snapshot.ts";

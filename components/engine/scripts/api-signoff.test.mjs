@@ -249,3 +249,75 @@ nativeTest('only explicit Cancel is a cancellation; unknown output is a host fau
  }
  const f=fixture();await assert.rejects(fixtureApproval(host,f.workspace,f.request,f.receipt,async()=>false),/Operator did not approve/);
 });
+
+/** Construct the same native subject from exact spec bytes and the project-owned API digest. */
+function specFixture(impact) {
+  const f = fixture(), specification = 'docs/specs/fixture.md';
+  const absolute = join(f.workspace, specification);
+  const section = impact ?? [
+    'Contract digest: `' + f.subject.contractDigest + '`',
+    '', 'Callers can pass a timeout value.', '', '```ts', 'request({ timeout: 200 });', '```',
+  ].join('\n');
+  const source = '# Fixture specification\n\n## Problem\n\nOriginal context.\n\n## Public API Impact\n\n' + section +
+    '\n\n## Acceptance Criteria\n\n```governance-spec\n' +
+    JSON.stringify({version: 1, criteria: [{id: 'R1', claim: 'Expose timeout.', verification: 'mechanical'}]}) +
+    '\n```\n';
+  mkdirSync(join(f.workspace, 'docs/specs'), {recursive: true});
+  writeFileSync(absolute, source);
+  return { ...f, absolute, specRequest: { specification, requestId: f.request.requestId, supersedes: null,
+    subject: { ...f.subject, reviewDigest: host.api.fileDigest(absolute) } } };
+}
+
+nativeTest('one spec approval shows API impact first and verifies through the existing ledger without another prompt', async () => {
+  const f = specFixture();
+  const record = await fixtureApproval(host, f.workspace, f.specRequest, f.receipt, async html => {
+    assert.ok(html.indexOf('Public API Impact') < html.indexOf('Complete specification'));
+    assert.ok(html.indexOf('request({ timeout: 200 });') < html.indexOf('Original context.'));
+    return true;
+  });
+  const verify = { specification: f.specRequest.specification, subject: f.specRequest.subject, locator: record.locator };
+  const request = join(f.workspace, 'verify-spec.json');
+  writeFileSync(request, JSON.stringify(verify));
+  const packaged = join(root, 'dist/engine/assets/host/api-signoff.mjs');
+  const cli = spawnSync(process.execPath, [packaged, 'verify-spec', '--workspace', f.workspace, '--request', request],
+    { encoding: 'utf8', timeout: 10000 });
+  assert.equal(cli.status, 0, cli.stderr);
+  assert.equal(JSON.parse(cli.stdout).status, 'approved');
+  writeFileSync(f.absolute, readFileSync(f.absolute, 'utf8').replace('timeout: 200', 'timeout: 900'));
+  assert.throws(() => verifyApiSignoff(host, f.workspace, verify), /Specification revision differs/);
+  assert.throws(() => verifyApiSignoff(host, f.workspace, { ...verify, subject: {
+    ...verify.subject, reviewDigest: host.api.fileDigest(f.absolute),
+  } }), /subject mismatch/);
+});
+
+nativeTest('incomplete API impact, mismatched contract and spec changes during confirmation refuse', async () => {
+  for (const impact of ['None.', 'A missing contract and caller example.']) {
+    const f = specFixture(impact);
+    await assert.rejects(fixtureApproval(host, f.workspace, f.specRequest, f.receipt, async () => {
+      assert.fail('invalid spec opened a confirmation');
+    }), /no public API change|caller-facing description/);
+    assert.equal(existsSync(f.receipt), false);
+  }
+  const f = specFixture();
+  await assert.rejects(fixtureApproval(host, f.workspace, { ...f.specRequest, subject: {
+    ...f.specRequest.subject, contractDigest: host.api.digest('unrelated contract'),
+  } }, f.receipt, async () => assert.fail('incorrect contract opened a confirmation')), /contract digest differs/);
+  await assert.rejects(fixtureApproval(host, f.workspace, f.specRequest, f.receipt, async () => {
+    writeFileSync(f.absolute, readFileSync(f.absolute, 'utf8').replace('timeout: 200', 'timeout: 900'));
+    return true;
+  }), /Specification revision differs/);
+  assert.equal(existsSync(f.receipt), false);
+});
+
+nativeTest('legacy review of the same bytes cannot stand in for a spec-mode confirmation', async () => {
+  const f = specFixture();
+  const { specification, ...req } = f.specRequest;
+  const oldRequest = { ...req, reviewFile: f.absolute };
+  const confirmed = await fixtureApproval(host, f.workspace, oldRequest, f.receipt, async () => true);
+  assert.throws(() => verifyApiSignoff(host, f.workspace, {
+    locator: confirmed.locator, subject: req.subject, specification,
+  }), /does not record native specification confirmation/);
+  await assert.rejects(fixtureApproval(host, f.workspace, f.specRequest, f.receipt, async () => {
+    assert.fail('replay of another mode opened a prompt');
+  }), /does not record native specification confirmation/);
+});

@@ -32,17 +32,36 @@ function identity(host, workspace) {
     hostExportDigest: host.api.fileDigest(host.module), adapterDigest: hash(JSON.stringify([adapterPath, fileURLToPath(new URL('./api-review-page.mjs', import.meta.url)), fileURLToPath(new URL('./api-review-window.swift', import.meta.url))].map(path => hash(readFileSync(path))))), lockDigest: host.api.fileDigest(pin) };
 }
 
-function subjectSnapshot(host, request) {
+function reviewText(review) {
+  if (!review.trim() || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\u202a-\u202e\u2066-\u2069]/u.test(review))
+    throw new Error('API review contains unsupported control characters');
+  return review;
+}
+
+const specificationRequest = request => Object.hasOwn(request ?? {}, 'specification');
+
+function requireSpecificationConfirmation(request, record) {
+  if (specificationRequest(request) && record.host.kind !== 'local-spec-confirmation') {
+    throw new Error('Receipt does not record native specification confirmation');
+  }
+}
+
+function subjectSnapshot(host, request, workspace) {
   const subject = host.api.apiSignoffSubject(request.subject);
+  if (specificationRequest(request)) {
+    if (typeof request.specification !== 'string') throw new Error('Repository-relative specification required');
+    const spec = host.api.specificationApprovalSnapshot(workspace, request.specification);
+    if (spec.impact.kind !== 'changed') throw new Error('Specification declares no public API change');
+    if (spec.impact.contractDigest !== subject.contractDigest) throw new Error('Specification contract digest differs from the API subject');
+    if (spec.reviewDigest !== subject.reviewDigest) throw new Error('Specification revision differs from the API subject');
+    return { subject, review: reviewText(spec.source), specification: spec.specification, apiImpact: spec.impact.markdown };
+  }
   if (typeof request.reviewFile !== 'string' || !request.reviewFile.startsWith('/')) throw new Error('Absolute readable review file required');
   const path = realpathSync(request.reviewFile), stat = statSync(path);
   if (!stat.isFile() || stat.size < 1 || stat.size > 2 * 1024 * 1024) throw new Error('API review must be a nonempty UTF-8 file of at most 2 MiB');
   const bytes = readFileSync(path);
   if (bytes.length > 2 * 1024 * 1024 || hash(bytes) !== subject.reviewDigest) throw new Error('API review artifact changed');
-  const review = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-  if (!review.trim() || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\u202a-\u202e\u2066-\u2069]/u.test(review))
-    throw new Error('API review contains unsupported control characters');
-  return { subject, review, reviewFile: path };
+  return { subject, review: reviewText(new TextDecoder('utf-8', { fatal: true }).decode(bytes)), reviewFile: path };
 }
 
 function observation(snapshot, kind = 'local-native-confirmation') {
@@ -69,7 +88,7 @@ async function pageConfirmation(snapshot, request) {
   const directory = mkdtempSync(join(tmpdir(), 'governance-api-review-'));
   const file = join(directory, 'review.html');
   try {
-    writeFileSync(file, reviewPage(snapshot.review, JSON.stringify({subject:snapshot.subject, supersedes:request.supersedes}, null, 2), {contractId:snapshot.subject.contractId, cells:snapshot.subject.cells, supersedes:request.supersedes}), {mode:0o600});
+    writeFileSync(file, reviewPage(snapshot.review, JSON.stringify({subject:snapshot.subject, supersedes:request.supersedes}, null, 2), {contractId:snapshot.subject.contractId, cells:snapshot.subject.cells, supersedes:request.supersedes, apiImpact:snapshot.apiImpact}), {mode:0o600});
     const result = await promisify(execFile)('/usr/bin/swift', [fileURLToPath(new URL('./api-review-window.swift', import.meta.url)), file], {timeout: 3600000, maxBuffer: 1024 * 1024});
     if (!['Confirm API decision', 'Cancel'].includes(result.stdout.trim())) throw new Error('Invalid review-window response');
     return result.stdout.trim() === 'Confirm API decision';
@@ -81,9 +100,9 @@ async function pageConfirmation(snapshot, request) {
 export async function approveApiSignoff(host, workspace, request, receiptPath) {
   if (arguments.length !== 4) throw new Error('API approval does not accept a confirmation callback');
   request = structuredClone(request);
-  exact(request, ['requestId', 'subject', 'reviewFile', 'supersedes']);
+  exact(request, ['requestId', 'subject', specificationRequest(request) ? 'specification' : 'reviewFile', 'supersedes']);
   const predecessor = host.api.apiSignoffPredecessor(request.supersedes);
-  const initial = { ...identity(host, workspace), ...subjectSnapshot(host, request) };
+  const initial = { ...identity(host, workspace), ...subjectSnapshot(host, request, workspace) };
 
   receiptPath = resolve(receiptPath);
   if (!statSync(dirname(receiptPath)).isDirectory()) throw new Error('Receipt parent must exist');
@@ -93,16 +112,18 @@ export async function approveApiSignoff(host, workspace, request, receiptPath) {
     store = new host.api.ApiSignoffStore(initial.database, { readOnly: false });
     const replay = store.replay(request.requestId, initial.subject, predecessor);
     if (replay) {
+      requireSpecificationConfirmation(request, replay);
       const locator = locatorFor(replay);
       if (existsSync(receiptPath) && host.api.digest(read(receiptPath)) !== host.api.digest(locator)) throw new Error('Receipt path contains different data');
       save(receiptPath, locator); return { status: 'approved', replayed: true, locator, revision: replay.revision };
     }
     if (existsSync(receiptPath)) throw new Error('Receipt path already exists without matching signoff');
     if (await pageConfirmation(initial, {...request, supersedes:predecessor}) !== true) throw new Error('Operator did not approve API contract');
-    const current = { ...identity(host, workspace), ...subjectSnapshot(host, request) };
+    const current = { ...identity(host, workspace), ...subjectSnapshot(host, request, workspace) };
     if (host.api.digest(initial) !== host.api.digest(current)) throw new Error('API review or runtime changed during confirmation');
     if (existsSync(receiptPath)) throw new Error('Receipt path appeared during confirmation');
-    const record = store.recordConfirmation(request.requestId, initial.subject, observation(current, 'local-page-confirmation'), predecessor);
+    const kind = specificationRequest(request) ? 'local-spec-confirmation' : 'local-page-confirmation';
+    const record = store.recordConfirmation(request.requestId, initial.subject, observation(current, kind), predecessor);
     const locator = locatorFor(record); save(receiptPath, locator);
     return { status: 'approved', replayed: false, locator, revision: record.revision };
   } finally { try { store?.close(); } finally { release(); } }
@@ -110,11 +131,12 @@ export async function approveApiSignoff(host, workspace, request, receiptPath) {
 
 /** Ordinary SDK gates use only this read-only route, with no callback or prompt. */
 export function verifyApiSignoff(host, workspace, request) {
-  exact(request, ['locator', 'subject', 'reviewFile']);
-  const initial = identity(host, workspace), snapshot = subjectSnapshot(host, request);
+  exact(request, ['locator', 'subject', specificationRequest(request) ? 'specification' : 'reviewFile']);
+  const initial = identity(host, workspace), snapshot = subjectSnapshot(host, request, workspace);
   const store = new host.api.ApiSignoffStore(initial.database);
   try {
     const record = store.verify(request.locator, snapshot.subject);
+    requireSpecificationConfirmation(request, record);
     return { status: 'approved', locator: locatorFor(record), revision: record.revision,
       subject: record.subject, hostObservation: record.host, verifiedAt: new Date().toISOString(),
       proof: 'local-host-execution-context; point-in-time ledger read; not authenticated chat or clicker identity' };
@@ -144,15 +166,18 @@ if (process.argv[1] && realpathSync(process.argv[1]) === adapterPath) {
   try {
     const args = process.argv.slice(2);
     if (args.length === 1 && args[0] === '--help') {
-      console.log('api-signoff.mjs approve --workspace ROOT --request FILE --receipt FILE\napi-signoff.mjs verify|revoke --workspace ROOT --request FILE');
+      console.log('api-signoff.mjs approve|approve-spec --workspace ROOT --request FILE --receipt FILE\napi-signoff.mjs verify|verify-spec|revoke --workspace ROOT --request FILE');
     } else {
       const [mode, w, workspace, r, file, receipt, receiptPath] = args;
-      if (!['approve', 'verify', 'revoke'].includes(mode) || w !== '--workspace' || r !== '--request' ||
-          args.length !== (mode === 'approve' ? 7 : 5) || mode === 'approve' && receipt !== '--receipt') throw new Error('Invalid API signoff command; use --help');
+      const approving = mode === 'approve' || mode === 'approve-spec';
+      const specMode = mode === 'approve-spec' || mode === 'verify-spec';
+      if (!['approve', 'approve-spec', 'verify', 'verify-spec', 'revoke'].includes(mode) || w !== '--workspace' || r !== '--request' ||
+          args.length !== (approving ? 7 : 5) || approving && receipt !== '--receipt') throw new Error('Invalid API signoff command; use --help');
       const host = await loadHost(fileURLToPath(new URL('../../../../', import.meta.url)));
       const request = read(file);
-      const result = mode === 'approve' ? await approveApiSignoff(host, workspace, request, receiptPath) :
-        mode === 'verify' ? verifyApiSignoff(host, workspace, request) : await revokeApiSignoff(host, workspace, request);
+      if (specMode !== specificationRequest(request)) throw new Error('Request fields do not match the signoff mode');
+      const result = approving ? await approveApiSignoff(host, workspace, request, receiptPath) :
+        mode === 'revoke' ? await revokeApiSignoff(host, workspace, request) : verifyApiSignoff(host, workspace, request);
       console.log(JSON.stringify(result));
     }
   } catch (error) { console.error(JSON.stringify({ status: 'refused', error: error.message })); process.exitCode = 1; }

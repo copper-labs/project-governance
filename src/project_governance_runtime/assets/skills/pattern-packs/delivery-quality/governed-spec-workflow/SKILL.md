@@ -29,11 +29,15 @@ not require conversion.
 
 1. State the problem, goals, non-goals, constraints, and audience.
 2. Define the contract: ownership, data shapes, APIs, lifecycle, states, failure modes, observability, instrumentation applicability, and validation.
-3. Include implementation boundaries without turning the spec into a task log.
-4. Add acceptance criteria, test strategy, and required evidence, including target observability
+3. Complete **Public API Impact**. Mark no impact explicitly. Otherwise include the normalized
+   contract digest, what callers will experience, and a concrete caller example. At approval
+   show that section first. Use the installed native spec approval mode for an API change and
+   retain its exact receipt. Later checks verify the same approval without opening a new dialog.
+4. Include implementation boundaries without turning the spec into a task log.
+5. Add acceptance criteria, test strategy, and required evidence, including target observability
    proof or an explicit no-new-signal rationale.
-5. Link related artifacts and update traceability when durable docs change.
-6. Run the technical-authoring harness or quality gates for substantial prose.
+6. Link related artifacts and update traceability when durable docs change.
+7. Run the technical-authoring harness or quality gates for substantial prose.
 
 ## Validation
 
