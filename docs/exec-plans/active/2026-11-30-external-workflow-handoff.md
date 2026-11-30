@@ -11,7 +11,7 @@ summary: Bind one approved external change to protected dispatch and exact provi
 
 # Qualify a typed external workflow handoff
 
-[Capability specification](../../specs/engine-capability-boundaries.md#explicit-external-workflow-handoff)
+[Capability specification](../../specs/external-workflow-handoff.md)
 
 The existing command runner correctly refuses external effects. A trusted integration needs one
 versioned call that can hand off an already prepared, approved operation to its protected owner.
@@ -39,3 +39,8 @@ receipt after interruption. The adapter integration fixture verifies the prepare
 provider operation token. This evidence uses simulated provider responses and does not grant live
 deployment authority. The remaining release gates are integration review, complete release proof,
 and publication authorization.
+
+Independent review identified an interruption gap in the written contract. Specify recovery through
+an adapter's conditional retirement of an expired, unconsumed claim. Existing-binding retries keep
+the observation-only rule. A consumed claim requires original provider evidence. Verify the archived
+entry accepts the journal settlement and the protected adapter fences the previous writer.

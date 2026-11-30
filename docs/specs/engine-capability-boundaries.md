@@ -145,43 +145,6 @@ custody, transport deadlines and recovery. No plugin loader or deployment superv
 
 ## Explicit external workflow handoff
 
-The versioned `@organta/project-governance/external-workflow/v1` entry is for a trusted host.
-It takes one pre-existing, approved provider change and returns the exact operation's status
-and original evidence reference. Ordinary command recipes retain the read/local effect boundary.
-The entry neither loads project plugins nor runs shell commands or accepts credentials.
-
-- `externalWorkflowRequest(intent)` validates the immutable intent and computes its binding digest.
-  The intent identifies one operation, project, worktree, task revision, policy revision, approval
-  reference and expiry. It also includes the capability ID, implementation digest, canonical target,
-  artifact digest, and a reference and digest for the prepared operation. The prepared record binds
-  provider-specific prerequisites such as the execution role, expected current target state, exact
-  provider operation, and immutable child artifacts. A digest calculation grants no authority.
-- `applyExternalWorkflow(intent, host)` resolves the current exact approval, validates the named
-  capability and requests a durable target reservation. The host resolves the grant from the
-  existing trusted task/profile approval owner. The caller cannot submit its own grant. Only a new
-  reservation of the exact binding can dispatch. The host checks approval again after reservation.
-  The gateway must enforce current authority, fixed target and original artifact at dispatch and
-  consume the one-use claim before provider mutation. A second call for an existing binding observes
-  it. A changed binding, approval or invalid claim never provides permission to dispatch.
-- `observeExternalWorkflow(binding, gateway)` checks operation identity and binding digest and
-  never dispatches. The gateway checks the observer's project and scope independently of whether the
-  original mutation approval is still current. Pending and unknown observations retain custody.
-  Terminal observations require a reference and SHA-256 digest of the verified provider original.
-  A malformed result or lost response remains unknown and does not free a target.
-
-The gateway is trusted deployment code, installed and authenticated independently of candidate
-code. It owns the shared durable journal, atomic target reservation, one-use claim, transport
-deadlines, scoped provider identity, original receipts and reconciliation. It must establish
-terminal provider evidence before release. The host retains the returned binding and result as
-references in its existing task evidence. This entry does not introduce a second action store,
-publish provider artifacts, or certify the adopter's code, service state or deployment role.
-
-A qualifying adapter must verify the prepared operation and its inputs against the approved exact
-binding, including current provider identity and target state. Durable reservation survives a
-caller crash between reserve and dispatch. A provider failure or refusal can settle only with the
-original evidence. Observe and reconcile the same operation before materializing any follow-up
-approval. This first contract performs no cancellation, remote cleanup command or automatic replay.
-
-The core protocol is proved with synthetic protected-gateway responses and exact-package tests.
-A specific adapter requires review and separate scoped live qualification before enablement. Existing
-trusted runtime and local test behavior remain available on adopters that do not call this API.
+The [external workflow handoff contract](external-workflow-handoff.md) defines the current
+narrow trusted-host integration and its settlement rules. Ordinary command recipes keep their
+read/local effect boundary.

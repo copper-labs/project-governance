@@ -146,3 +146,24 @@ test("an adapter replacement while awaiting approval cannot use the original res
   assert.equal(result.state, "unknown");
   assert.deepEqual(calls, ["reserve"]);
 });
+
+test("a lost durable reservation is observed until the gateway retires the unused claim", async () => {
+  const approved = intent(), { host, gateway, calls, binding } = fixture(approved);
+  const reserve = gateway.reserve;
+  let acknowledgementLost = true;
+  gateway.reserve = async request => {
+    const reservation = await reserve(request);
+    if (acknowledgementLost) {
+      acknowledgementLost = false;
+      throw new Error("lost acknowledgment after durable reserve");
+    }
+    return reservation;
+  };
+  assert.equal((await applyExternalWorkflow(approved, host)).state, "unknown");
+  assert.equal((await applyExternalWorkflow(approved, host)).state, "pending");
+  const retired = { ...binding, state: "cancelled", outstandingEffects: false,
+    receipt: { ref: "journal:retired-reservation", digest: hash("a") } };
+  const observer = { ...gateway, async observe() { return retired; } };
+  assert.deepEqual(await observeExternalWorkflow(binding, observer), retired);
+  assert.ok(!calls.includes("dispatch"));
+});
