@@ -22,7 +22,8 @@ existing path, HTTPS provenance and SHA-256 checks. Keep ordinary text formattin
 - [x] Reproduce rejection of a valid registered name on the stable source.
 - [x] Admit the exact name through the existing compiled checker and cover nearby refusals.
 - [x] Verify the focused format suite and exact local archive.
-- [ ] Complete independent review and stable release qualification when publication is authorized.
+- [x] Complete independent review and stable archive qualification.
+- [ ] Publish and read back the stable release when authorized.
 
 The source checkpoint runs `node --test components/engine/test/format.test.ts` and root
 typecheck. The archive checkpoint compares the unchanged registry in an isolated staged
@@ -32,3 +33,6 @@ continues to block. Legacy checker owners and adopter installations retain their
 The five focused format cases and root typecheck passed. The exact installed preview passed
 format checks on the preserved staged policy where the published runtime rejected it. The
 fixture rejects a changed notice, a lookalike filename and missing HTTPS provenance.
+
+The stable archive passed the installed release verifier. Independent review accepted the
+formatter correction. The release waits for the recorded publication decision.
