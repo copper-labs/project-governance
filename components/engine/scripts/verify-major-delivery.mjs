@@ -14,7 +14,7 @@ const document = (id, type, status, body) => `---\nid: ${id}\ntitle: Delivery fi
 
 /** Deliberately adopted machine slots; the semantic claim has no invented acceptance state. */
 export function deliveryDocuments(taskId = 'synthetic-delivery-task', revision = '1') {
-  const specification = document('spec.delivery', 'spec', 'approved', `# Delivery\n\nRetain the original owner and explain its authority.\n\n\`\`\`governance-spec\n${JSON.stringify({ version: 1, criteria: [
+  const specification = document('spec.delivery', 'spec', 'approved', `# Delivery\n\nRetain the original owner and explain its authority.\n\n## Public API Impact\n\nNone.\n\n## Acceptance Criteria\n\n\`\`\`governance-spec\n${JSON.stringify({ version: 1, criteria: [
     { id: 'R1', claim: 'The captured source retains its declared owner.', verification: 'mechanical' },
     { id: 'R2', claim: 'The explanation communicates the ownership boundary clearly.', verification: 'semantic' },
   ] }, null, 2)}\n\`\`\`\n`);

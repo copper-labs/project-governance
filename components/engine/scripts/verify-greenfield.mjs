@@ -163,7 +163,7 @@ function verifyDocumentationEvidence({ temporary, launcher, invoke, write, works
   const authored = (id, body, status = 'current', type = 'guide') =>
     `---\nid: ${id}\ntitle: Example\ntype: ${type}\nstatus: ${status}\nowner: team\ncreated: 2026-10-01\nupdated: 2026-10-01\nsummary: Example document\n---\n${body}`;
   for (const path of ['docs/core.md', 'docs/onboarding.md']) write(path, authored(path, readFileSync(join(workspace, path), 'utf8')));
-  const source = authored('proposal', '# Proposal\nProposed behavior.\n', 'proposal', 'spec');
+  const source = authored('proposal', '# Proposal\nProposed behavior.\n\n## Public API Impact\n\nNone.\n', 'proposal', 'spec');
   write('docs/proposal.md', source);
   write('docs/decision.md', authored('decision', '# Decision\nChosen approach.\n', 'accepted', 'decision'));
   const copy = 'docs/implementation/evidence/review/after/docs/proposal.md';
