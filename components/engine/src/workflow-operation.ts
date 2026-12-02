@@ -8,10 +8,15 @@ export function workflowOperation(recipe: Recipe, runId: string, stage: Stage, c
   const index = recipe.stages.indexOf(stage);
   if (index < 0) throw new Error("Stage is not part of recipe");
   const selected = recipe.operations[stage.operation]!;
-  return { ...selected, env: { ...selected.env,
+  const artifacts = resolve(commandsDirectory, `${runId}-${index}-artifacts`);
+  const target = recipe.simulatorTestStage === stage.id;
+  const argv = target ? [...selected.argv, "-resultBundlePath", resolve(artifacts, "result.xcresult"),
+    "-derivedDataPath", resolve(artifacts, "derived"), "-clonedSourcePackagesDirPath", resolve(artifacts, "packages"),
+    "-disableAutomaticPackageResolution", "-onlyUsePackageVersionsFromResolvedFile"] : selected.argv;
+  return { ...selected, argv, env: { ...selected.env,
     PROJECT_GOVERNANCE_WORKFLOW_RUN_ID: runId,
     PROJECT_GOVERNANCE_WORKFLOW_STAGE_ID: stage.id,
-    PROJECT_GOVERNANCE_WORKFLOW_ARTIFACT_DIR: resolve(commandsDirectory, `${runId}-${index}-artifacts`),
+    PROJECT_GOVERNANCE_WORKFLOW_ARTIFACT_DIR: artifacts,
     PROJECT_GOVERNANCE_WORKFLOW_STAGE_ARTIFACTS_JSON: JSON.stringify(Object.fromEntries(
       recipe.stages.slice(0, index).map((previous, previousIndex) =>
         [previous.id, resolve(commandsDirectory, `${runId}-${previousIndex}-artifacts`)]))),

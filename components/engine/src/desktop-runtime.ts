@@ -5,17 +5,19 @@ import { realpathSync, statSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { join, relative, isAbsolute } from "node:path";
 import { fileURLToPath } from "node:url";
+import { resourceRegistryPath } from "./resources.ts";
 import { RuntimeGenerations } from "./runtime-generations.ts";
 import { inspectRuntimeGeneration } from "./runtime-inspection.ts";
 import type { RuntimeReader } from "./runtime-reader.ts";
 import { desktopCheckTools, validateDesktopCheckSandbox } from "./desktop-check-sandbox.ts";
 import { desktopCheckoutIdentityExists, readDesktopCheckoutAlias } from "./desktop-checkout-identity.ts";
 
-const invocation = new AsyncLocalStorage<{ reader: RuntimeReader; runtime: DesktopRuntime; checkSandbox: string | undefined; checkTools: Record<string, string> }>();
+const invocation = new AsyncLocalStorage<{ reader: RuntimeReader; runtime: DesktopRuntime; resources: string; checkSandbox: string | undefined; checkTools: Record<string, string> }>();
 export interface DesktopRuntime {
   kind: "desktop";
   root: string;
   lockDigest: string;
+  version: string;
   registry: string;
   revision: number;
   directory: string;
@@ -55,7 +57,8 @@ export function desktopRuntimeFromReader(workspace: string, reader: RuntimeReade
     const child = relative(moduleRoot, realpathSync(implementation));
     if (!child || child === ".." || child.startsWith("../") || isAbsolute(child)) throw new Error("desktop-runtime-package-mismatch");
     return { kind: "desktop", root: realpathSync(workspace), registry: realpathSync(reader.registry),
-      directory: installed.directory, revision: state.revision, lockDigest: String(installed.lockDigest) };
+      directory: installed.directory, revision: state.revision, lockDigest: String(installed.lockDigest),
+      version: installed.runtimeVersion };
   } finally { registry.close(); }
 }
 
@@ -64,9 +67,12 @@ export function withDesktopRuntime<T>(workspace: string, reader: RuntimeReader, 
   const runtime = desktopRuntimeFromReader(workspace, reader);
   checkSandbox = validateDesktopCheckSandbox(checkSandbox);
   const checkTools = checkSandbox === undefined ? {} : desktopCheckTools(toolEnvironment);
-  return invocation.run({ reader: { ...reader, registry: runtime.registry, directory: runtime.directory }, runtime, checkSandbox, checkTools }, operation);
+  const resources = toolEnvironment.PROJECT_GOVERNANCE_HOST_RESOURCES ?? resourceRegistryPath();
+  if (!isAbsolute(resources) || /[\x00-\x1f]/u.test(resources)) throw new Error("desktop-resource-registry-path-invalid");
+  return invocation.run({ reader: { ...reader, registry: runtime.registry, directory: runtime.directory }, runtime, resources, checkSandbox, checkTools }, operation);
 }
 
+export function desktopRuntimeResources() { return invocation.getStore()?.resources ?? resourceRegistryPath(); }
 export function desktopRuntimeReader() { return invocation.getStore()?.reader; }
 export function desktopRuntimeCheckSandbox() { return invocation.getStore()?.checkSandbox; }
 export function desktopRuntimeCheckTools() { return invocation.getStore()?.checkTools ?? {}; }

@@ -1,0 +1,782 @@
+{
+  "schema": "illustrative-repair-graph/1",
+  "defaults": {
+    "origin": "example-installation",
+    "project": "editor-demo",
+    "visibility": "project-local",
+    "sharingClass": "shareable"
+  },
+  "notes": "Synthetic owner payloads are expanded for inspection. A deployed projection carries authorized refs and lookup fields. No real run, release or measured transfer is represented.",
+  "nodes": [
+    {
+      "id": "M1",
+      "revision": 1,
+      "kind": "SourceRecord",
+      "owner": "product",
+      "locator": "owner:product/M1/1",
+      "contentDigest": "sha256:7ff1f2f4872964d08975aea31b2b7aee5e46689aa8a8bf471e6a1efc0fcca53a",
+      "payload": {
+        "sourceType": "meeting-decision",
+        "excerpt": "Restored chats must respect current tool permissions.",
+        "decisionStatus": "approved"
+      }
+    },
+    {
+      "id": "R1",
+      "revision": 1,
+      "kind": "Requirement",
+      "owner": "product",
+      "locator": "owner:product/R1/1",
+      "contentDigest": "sha256:9b6286df236818bbce98f1650535ef05fcfc5968bd89489845a1a06237bba4da",
+      "payload": {
+        "text": "A restored chat exposes only allowed tools.",
+        "acceptance": "A revoked tool is absent after restore."
+      }
+    },
+    {
+      "id": "S2",
+      "revision": 1,
+      "kind": "Specification",
+      "owner": "product",
+      "locator": "owner:product/S2/1",
+      "contentDigest": "sha256:ab5de92d8f1c400eb031f8ff144ddebbef5d9b4928edb886e089729fd5253759",
+      "payload": {
+        "section": "Session restore",
+        "behavior": "Rebuild the provider session if its tool list is fixed at creation."
+      }
+    },
+    {
+      "id": "P3",
+      "revision": 1,
+      "kind": "Plan",
+      "owner": "product",
+      "locator": "owner:product/P3/1",
+      "contentDigest": "sha256:8c44aee0f06d21aa521c45d69dd832e3338ee93f545b1831127515d176c8d9f3",
+      "payload": {
+        "item": "Exercise fresh and restored sessions",
+        "stage": "verify",
+        "aggregation": "all-required",
+        "requiredReview": "none"
+      }
+    },
+    {
+      "id": "K4",
+      "revision": 1,
+      "kind": "Task",
+      "owner": "governance",
+      "locator": "owner:governance/K4/1",
+      "contentDigest": "sha256:63f281ed44b7c823eda960ace1ae72179d5dd2716c190602a247b9478a806049",
+      "payload": {
+        "item": "Honor tool revocation after restore",
+        "stage": "verify",
+        "projectClass": "editor"
+      }
+    },
+    {
+      "id": "A1",
+      "revision": 1,
+      "kind": "Attempt",
+      "owner": "host",
+      "locator": "owner:host/A1/1",
+      "contentDigest": "sha256:b4c7692ef08a80737cee63d586fd4dd2b29f4fc2fa35530fba8e5db6033350f2",
+      "payload": {
+        "worker": "local-debug",
+        "reason": "initial-route",
+        "policyRevision": "routes@4",
+        "status": "handed-off",
+        "inputStatus": "captured"
+      }
+    },
+    {
+      "id": "A2",
+      "revision": 1,
+      "kind": "Attempt",
+      "owner": "host",
+      "locator": "owner:host/A2/1",
+      "contentDigest": "sha256:7f1e430beccd2beb60febb6a7774f6c71199664233a392d63dce345a80616e4e",
+      "payload": {
+        "worker": "approved-frontier-debug",
+        "reason": "local repair allowance for this task exhausted",
+        "policyRevision": "routes@4",
+        "handoff": "H3",
+        "inputStatus": "captured",
+        "snapshotStatus": "complete",
+        "remainingRepairAllowance": 1,
+        "status": "settled"
+      }
+    },
+    {
+      "id": "C0",
+      "revision": 1,
+      "kind": "Candidate",
+      "owner": "governance",
+      "locator": "owner:governance/C0/1",
+      "contentDigest": "sha256:baa136344d1a0aee730fefc9d51247dfdc8c65b4ffeb3e5989160775088fa05c",
+      "payload": {
+        "label": "Original checkout",
+        "inputManifest": "example-manifest-0",
+        "retained": true
+      }
+    },
+    {
+      "id": "C1",
+      "revision": 1,
+      "kind": "Candidate",
+      "owner": "governance",
+      "locator": "owner:governance/C1/1",
+      "contentDigest": "sha256:13efc11f062ad18b44a974ba0bca035f331672cf650d8b2af1ae34763e0ad84e",
+      "payload": {
+        "label": "Partial fix",
+        "inputManifest": "example-manifest-1",
+        "retained": true
+      }
+    },
+    {
+      "id": "C2",
+      "revision": 1,
+      "kind": "Candidate",
+      "owner": "governance",
+      "locator": "owner:governance/C2/1",
+      "contentDigest": "sha256:9a9180215c3309a2e3f50afad4cb46734ad9f054e1afe5a96da09051cb90a7f1",
+      "payload": {
+        "label": "Repair with session refresh",
+        "inputManifest": "example-manifest-2",
+        "retained": true
+      }
+    },
+    {
+      "id": "B4",
+      "revision": 1,
+      "kind": "CheckDefinition",
+      "owner": "project-checks",
+      "locator": "owner:project-checks/B4/1",
+      "contentDigest": "sha256:259fc3465b8097480afd97d56f3975bf1efa6da875738c7fe76530b20391621e",
+      "payload": {
+        "kind": "compile",
+        "runner": "typescript",
+        "command": "tsc --noEmit",
+        "passWhen": "compiler completed successfully and checked the configured project",
+        "expectedTarget": "editor-ts-project"
+      }
+    },
+    {
+      "id": "T7",
+      "revision": 1,
+      "kind": "CheckDefinition",
+      "owner": "project-checks",
+      "locator": "owner:project-checks/T7/1",
+      "contentDigest": "sha256:6894883e6cf5919ec6c6971a9586f46712a7ffc6d492fdfa7c2c0da76782946b",
+      "payload": {
+        "kind": "integration-test",
+        "runner": "test-runner",
+        "selector": "restored-session-tool-list",
+        "passWhen": "the revoked tool is absent from restored sessions",
+        "expectedCases": [
+          "restore.revoked-tool"
+        ]
+      }
+    },
+    {
+      "id": "B1",
+      "revision": 1,
+      "kind": "CheckRun",
+      "owner": "runner",
+      "locator": "owner:runner/B1/1",
+      "contentDigest": "sha256:60709a4453c637edb3d47268912baa3c88e567a20a6d48a1f380362f5d008e10",
+      "payload": {
+        "execution": "B1",
+        "parentNativeRun": "native-01",
+        "nativeCommand": "B1",
+        "environment": "fixture:toolchain-v1",
+        "result": "passed",
+        "termination": "completed",
+        "nativeExit": 0,
+        "coverage": "183 files checked",
+        "diagnostic": null,
+        "failureSignature": null,
+        "evidenceLocator": "fixture:receipt/B1",
+        "observation": "B4 on C1"
+      }
+    },
+    {
+      "id": "E1",
+      "revision": 1,
+      "kind": "CheckRun",
+      "owner": "runner",
+      "locator": "owner:runner/E1/1",
+      "contentDigest": "sha256:2441f0a751d68ad759a8fe8a2976d64abf9c03c5ed3306697b4bd628b03db906",
+      "payload": {
+        "execution": "E1",
+        "parentNativeRun": "native-01",
+        "nativeCommand": "E1",
+        "environment": "fixture:toolchain-v1",
+        "result": "failed",
+        "termination": "completed",
+        "nativeExit": 1,
+        "coverage": "1 selected case ran",
+        "diagnostic": "restore.revoked-tool: revoked tool was still advertised",
+        "failureSignature": {
+          "definition": "T7@1",
+          "nativeAssertion": "restore.revoked-tool",
+          "target": "editor-restored-session"
+        },
+        "evidenceLocator": "fixture:receipt/E1",
+        "observation": "T7 on C1"
+      }
+    },
+    {
+      "id": "B2",
+      "revision": 1,
+      "kind": "CheckRun",
+      "owner": "runner",
+      "locator": "owner:runner/B2/1",
+      "contentDigest": "sha256:771e5aa6f6d54ed8eafd3a09707f16c3c1ea1564b0b2d2e64c742a4584f9d3f2",
+      "payload": {
+        "execution": "B2",
+        "parentNativeRun": "native-02",
+        "nativeCommand": "B2",
+        "environment": "fixture:toolchain-v1",
+        "result": "passed",
+        "termination": "completed",
+        "nativeExit": 0,
+        "coverage": "183 files checked",
+        "diagnostic": null,
+        "failureSignature": null,
+        "evidenceLocator": "fixture:receipt/B2",
+        "observation": "B4 on C2"
+      }
+    },
+    {
+      "id": "E2",
+      "revision": 1,
+      "kind": "CheckRun",
+      "owner": "runner",
+      "locator": "owner:runner/E2/1",
+      "contentDigest": "sha256:d40976a5db1333f0905b2d9c77ef048151106d09aa780a5a6e7e4a0522f1e11a",
+      "payload": {
+        "execution": "E2",
+        "parentNativeRun": "native-02",
+        "nativeCommand": "E2",
+        "environment": "fixture:toolchain-v1",
+        "result": "passed",
+        "termination": "completed",
+        "nativeExit": 0,
+        "coverage": "1 selected case ran",
+        "diagnostic": null,
+        "failureSignature": null,
+        "evidenceLocator": "fixture:receipt/E2",
+        "observation": "T7 on C2"
+      }
+    },
+    {
+      "id": "G1",
+      "revision": 1,
+      "kind": "StageVerdict",
+      "owner": "governance",
+      "locator": "owner:governance/G1/1",
+      "contentDigest": "sha256:4f287dbdc9bd7e55d3450fa74bb16867a90a2a681a6b75370bc93f5cd6c84c7e",
+      "payload": {
+        "stage": "verify",
+        "policyVersion": "P3@1",
+        "aggregation": "all-required",
+        "verdict": "failed"
+      }
+    },
+    {
+      "id": "G2",
+      "revision": 1,
+      "kind": "StageVerdict",
+      "owner": "governance",
+      "locator": "owner:governance/G2/1",
+      "contentDigest": "sha256:5025ca80307545cddf8746ba000b97eb8d43ac943a2410dcce89ae358b44a520",
+      "payload": {
+        "stage": "verify",
+        "policyVersion": "P3@1",
+        "aggregation": "all-required",
+        "verdict": "verified-for-stage"
+      }
+    },
+    {
+      "id": "L1",
+      "revision": 1,
+      "kind": "Lesson",
+      "owner": "governance",
+      "locator": "owner:governance/L1/1",
+      "contentDigest": "sha256:8c44040b1bfdc3c020fd68384538ac1ffc55e6b722e2261a8c33ed1bf2b8cd1d",
+      "payload": {
+        "trigger": "restored-session-tool-list",
+        "diagnostic": "Inspect a restored session after a permission change.",
+        "action": "If tools are fixed at creation, refresh the provider session.",
+        "exception": "Adapters supporting live updates can update in place.",
+        "verify": "Exercise the restored chat and inspect advertised tools.",
+        "consumerClass": "editor-debugger-v1",
+        "validityAnchor": "adapter-contract@1"
+      }
+    },
+    {
+      "id": "D9",
+      "revision": 1,
+      "kind": "Delivery",
+      "owner": "host",
+      "locator": "owner:host/D9/1",
+      "contentDigest": "sha256:bdc823c37b0cb24ce5dd5870fdf5e4d3bb81f1d52c32790c01248e345479013e",
+      "payload": {
+        "channel": "attempt-context",
+        "status": "sent",
+        "use": "unknown"
+      }
+    },
+    {
+      "id": "A9",
+      "revision": 1,
+      "kind": "Attempt",
+      "owner": "host",
+      "locator": "owner:host/A9/1",
+      "contentDigest": "sha256:0df75402b2b04c3fac03ba9c52b3d48b526ec6dad6b5fd2d2bbee800861e571a",
+      "payload": {
+        "worker": "local-debug",
+        "reason": "held-out treatment",
+        "caseGroup": "different-permission-change",
+        "status": "settled"
+      }
+    },
+    {
+      "id": "A10",
+      "revision": 1,
+      "kind": "Attempt",
+      "owner": "host",
+      "locator": "owner:host/A10/1",
+      "contentDigest": "sha256:34f97fbd306bc2aabc5e2dd2a201a291ee116e173cf37626b2bbe5f24b0ebf08",
+      "payload": {
+        "worker": "local-debug",
+        "reason": "held-out control",
+        "caseGroup": "different-permission-change",
+        "status": "settled"
+      }
+    },
+    {
+      "id": "K9",
+      "revision": 1,
+      "kind": "Task",
+      "owner": "governance",
+      "locator": "owner:governance/K9/1",
+      "contentDigest": "sha256:d0062990fc900d73e5833efcb6610c3d690b4fc109712598a77d14aafe0918b1",
+      "payload": {
+        "item": "Held-out permission change",
+        "stage": "verify"
+      }
+    },
+    {
+      "id": "V1",
+      "revision": 1,
+      "kind": "Comparison",
+      "owner": "evaluation",
+      "locator": "owner:evaluation/V1/1",
+      "contentDigest": "sha256:822e49cf8b8007e79bd2ecd3c70693202df4951e9c13bf5de7819a5a67f5bf9f",
+      "payload": {
+        "design": "paired, fresh sessions, same model/tools/budget",
+        "outcome": "unscored",
+        "transferClaim": "none"
+      }
+    },
+    {
+      "id": "Z1",
+      "revision": 1,
+      "kind": "Release",
+      "owner": "release",
+      "locator": "owner:release/Z1/1",
+      "contentDigest": "sha256:40f811a4dae247a054ddc26654c2235b26c10cf5876e80e285dc1a4de992d1ab",
+      "payload": {
+        "version": "example-1.2",
+        "releaseReceipt": "fixture:release/1"
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "e1",
+      "revision": 1,
+      "fromRef": "S2@1",
+      "relation": "refines",
+      "toRef": "R1@1",
+      "assertedBy": "product",
+      "assertionSource": "owner:product/assertions/e1/1"
+    },
+    {
+      "id": "e2",
+      "revision": 1,
+      "fromRef": "R1@1",
+      "relation": "citesSource",
+      "toRef": "M1@1",
+      "assertedBy": "product",
+      "assertionSource": "owner:product/assertions/e2/1"
+    },
+    {
+      "id": "e3",
+      "revision": 1,
+      "fromRef": "P3@1",
+      "relation": "implements",
+      "toRef": "S2@1",
+      "assertedBy": "product",
+      "assertionSource": "owner:product/assertions/e3/1"
+    },
+    {
+      "id": "e4",
+      "revision": 1,
+      "fromRef": "P3@1",
+      "relation": "requiresCheck",
+      "toRef": "B4@1",
+      "assertedBy": "product",
+      "assertionSource": "owner:product/assertions/e4/1",
+      "stage": "verify",
+      "obligation": "required"
+    },
+    {
+      "id": "e5",
+      "revision": 1,
+      "fromRef": "P3@1",
+      "relation": "requiresCheck",
+      "toRef": "T7@1",
+      "assertedBy": "product",
+      "assertionSource": "owner:product/assertions/e5/1",
+      "stage": "verify",
+      "obligation": "required"
+    },
+    {
+      "id": "e6",
+      "revision": 1,
+      "fromRef": "K4@1",
+      "relation": "executes",
+      "toRef": "P3@1",
+      "assertedBy": "governance",
+      "assertionSource": "owner:governance/assertions/e6/1"
+    },
+    {
+      "id": "e7",
+      "revision": 1,
+      "fromRef": "A1@1",
+      "relation": "addresses",
+      "toRef": "K4@1",
+      "assertedBy": "host",
+      "assertionSource": "owner:host/assertions/e7/1"
+    },
+    {
+      "id": "e8",
+      "revision": 1,
+      "fromRef": "A1@1",
+      "relation": "startsFrom",
+      "toRef": "C0@1",
+      "assertedBy": "host",
+      "assertionSource": "owner:host/assertions/e8/1"
+    },
+    {
+      "id": "e9",
+      "revision": 1,
+      "fromRef": "A1@1",
+      "relation": "produced",
+      "toRef": "C1@1",
+      "assertedBy": "host",
+      "assertionSource": "owner:host/assertions/e9/1"
+    },
+    {
+      "id": "e10",
+      "revision": 1,
+      "fromRef": "B1@1",
+      "relation": "runs",
+      "toRef": "B4@1",
+      "assertedBy": "runner",
+      "assertionSource": "owner:runner/assertions/e10/1"
+    },
+    {
+      "id": "e11",
+      "revision": 1,
+      "fromRef": "B1@1",
+      "relation": "checks",
+      "toRef": "C1@1",
+      "assertedBy": "runner",
+      "assertionSource": "owner:runner/assertions/e11/1"
+    },
+    {
+      "id": "e12",
+      "revision": 1,
+      "fromRef": "G1@1",
+      "relation": "usesRun",
+      "toRef": "B1@1",
+      "assertedBy": "governance",
+      "assertionSource": "owner:governance/assertions/e12/1"
+    },
+    {
+      "id": "e13",
+      "revision": 1,
+      "fromRef": "E1@1",
+      "relation": "runs",
+      "toRef": "T7@1",
+      "assertedBy": "runner",
+      "assertionSource": "owner:runner/assertions/e13/1"
+    },
+    {
+      "id": "e14",
+      "revision": 1,
+      "fromRef": "E1@1",
+      "relation": "checks",
+      "toRef": "C1@1",
+      "assertedBy": "runner",
+      "assertionSource": "owner:runner/assertions/e14/1"
+    },
+    {
+      "id": "e15",
+      "revision": 1,
+      "fromRef": "G1@1",
+      "relation": "usesRun",
+      "toRef": "E1@1",
+      "assertedBy": "governance",
+      "assertionSource": "owner:governance/assertions/e15/1"
+    },
+    {
+      "id": "e16",
+      "revision": 1,
+      "fromRef": "G1@1",
+      "relation": "forTask",
+      "toRef": "K4@1",
+      "assertedBy": "governance",
+      "assertionSource": "owner:governance/assertions/e16/1"
+    },
+    {
+      "id": "e17",
+      "revision": 1,
+      "fromRef": "G1@1",
+      "relation": "checksCandidate",
+      "toRef": "C1@1",
+      "assertedBy": "governance",
+      "assertionSource": "owner:governance/assertions/e17/1"
+    },
+    {
+      "id": "e18",
+      "revision": 1,
+      "fromRef": "A2@1",
+      "relation": "addresses",
+      "toRef": "K4@1",
+      "assertedBy": "host",
+      "assertionSource": "owner:host/assertions/e18/1"
+    },
+    {
+      "id": "e19",
+      "revision": 1,
+      "fromRef": "A2@1",
+      "relation": "startsFrom",
+      "toRef": "C1@1",
+      "assertedBy": "host",
+      "assertionSource": "owner:host/assertions/e19/1"
+    },
+    {
+      "id": "e20",
+      "revision": 1,
+      "fromRef": "A2@1",
+      "relation": "produced",
+      "toRef": "C2@1",
+      "assertedBy": "host",
+      "assertionSource": "owner:host/assertions/e20/1"
+    },
+    {
+      "id": "e21",
+      "revision": 1,
+      "fromRef": "B2@1",
+      "relation": "runs",
+      "toRef": "B4@1",
+      "assertedBy": "runner",
+      "assertionSource": "owner:runner/assertions/e21/1"
+    },
+    {
+      "id": "e22",
+      "revision": 1,
+      "fromRef": "B2@1",
+      "relation": "checks",
+      "toRef": "C2@1",
+      "assertedBy": "runner",
+      "assertionSource": "owner:runner/assertions/e22/1"
+    },
+    {
+      "id": "e23",
+      "revision": 1,
+      "fromRef": "G2@1",
+      "relation": "usesRun",
+      "toRef": "B2@1",
+      "assertedBy": "governance",
+      "assertionSource": "owner:governance/assertions/e23/1"
+    },
+    {
+      "id": "e24",
+      "revision": 1,
+      "fromRef": "E2@1",
+      "relation": "runs",
+      "toRef": "T7@1",
+      "assertedBy": "runner",
+      "assertionSource": "owner:runner/assertions/e24/1"
+    },
+    {
+      "id": "e25",
+      "revision": 1,
+      "fromRef": "E2@1",
+      "relation": "checks",
+      "toRef": "C2@1",
+      "assertedBy": "runner",
+      "assertionSource": "owner:runner/assertions/e25/1"
+    },
+    {
+      "id": "e26",
+      "revision": 1,
+      "fromRef": "G2@1",
+      "relation": "usesRun",
+      "toRef": "E2@1",
+      "assertedBy": "governance",
+      "assertionSource": "owner:governance/assertions/e26/1"
+    },
+    {
+      "id": "e27",
+      "revision": 1,
+      "fromRef": "G2@1",
+      "relation": "forTask",
+      "toRef": "K4@1",
+      "assertedBy": "governance",
+      "assertionSource": "owner:governance/assertions/e27/1"
+    },
+    {
+      "id": "e28",
+      "revision": 1,
+      "fromRef": "G2@1",
+      "relation": "checksCandidate",
+      "toRef": "C2@1",
+      "assertedBy": "governance",
+      "assertionSource": "owner:governance/assertions/e28/1"
+    },
+    {
+      "id": "e29",
+      "revision": 1,
+      "fromRef": "A2@1",
+      "relation": "continues",
+      "toRef": "A1@1",
+      "assertedBy": "host",
+      "assertionSource": "owner:host/assertions/e29/1"
+    },
+    {
+      "id": "e30",
+      "revision": 1,
+      "fromRef": "L1@1",
+      "relation": "derivedFrom",
+      "toRef": "A1@1",
+      "assertedBy": "governance",
+      "assertionSource": "owner:governance/assertions/e30/1"
+    },
+    {
+      "id": "e31",
+      "revision": 1,
+      "fromRef": "L1@1",
+      "relation": "derivedFrom",
+      "toRef": "A2@1",
+      "assertedBy": "governance",
+      "assertionSource": "owner:governance/assertions/e31/1"
+    },
+    {
+      "id": "e32",
+      "revision": 1,
+      "fromRef": "L1@1",
+      "relation": "derivedFrom",
+      "toRef": "E1@1",
+      "assertedBy": "governance",
+      "assertionSource": "owner:governance/assertions/e32/1"
+    },
+    {
+      "id": "e33",
+      "revision": 1,
+      "fromRef": "L1@1",
+      "relation": "derivedFrom",
+      "toRef": "E2@1",
+      "assertedBy": "governance",
+      "assertionSource": "owner:governance/assertions/e33/1"
+    },
+    {
+      "id": "e34",
+      "revision": 1,
+      "fromRef": "A9@1",
+      "relation": "addresses",
+      "toRef": "K9@1",
+      "assertedBy": "host",
+      "assertionSource": "owner:host/assertions/e34/1"
+    },
+    {
+      "id": "e35",
+      "revision": 1,
+      "fromRef": "A10@1",
+      "relation": "addresses",
+      "toRef": "K9@1",
+      "assertedBy": "host",
+      "assertionSource": "owner:host/assertions/e35/1"
+    },
+    {
+      "id": "e36",
+      "revision": 1,
+      "fromRef": "D9@1",
+      "relation": "cites",
+      "toRef": "L1@1",
+      "assertedBy": "host",
+      "assertionSource": "owner:host/assertions/e36/1"
+    },
+    {
+      "id": "e37",
+      "revision": 1,
+      "fromRef": "D9@1",
+      "relation": "belongsTo",
+      "toRef": "A9@1",
+      "assertedBy": "host",
+      "assertionSource": "owner:host/assertions/e37/1"
+    },
+    {
+      "id": "e38",
+      "revision": 1,
+      "fromRef": "V1@1",
+      "relation": "evaluates",
+      "toRef": "L1@1",
+      "assertedBy": "evaluation",
+      "assertionSource": "owner:evaluation/assertions/e38/1"
+    },
+    {
+      "id": "e39",
+      "revision": 1,
+      "fromRef": "V1@1",
+      "relation": "compares",
+      "toRef": "A9@1",
+      "assertedBy": "evaluation",
+      "assertionSource": "owner:evaluation/assertions/e39/1",
+      "role": "treatment"
+    },
+    {
+      "id": "e40",
+      "revision": 1,
+      "fromRef": "V1@1",
+      "relation": "compares",
+      "toRef": "A10@1",
+      "assertedBy": "evaluation",
+      "assertionSource": "owner:evaluation/assertions/e40/1",
+      "role": "control"
+    },
+    {
+      "id": "e41",
+      "revision": 1,
+      "fromRef": "Z1@1",
+      "relation": "includes",
+      "toRef": "C2@1",
+      "assertedBy": "release",
+      "assertionSource": "owner:release/assertions/e41/1"
+    }
+  ],
+  "dispositions": [
+    {
+      "lesson": "L1@1",
+      "action": "activate",
+      "approvedDigest": "sha256:8c44040b1bfdc3c020fd68384538ac1ffc55e6b722e2261a8c33ed1bf2b8cd1d",
+      "actor": "operator-example",
+      "consumerScope": "editor-debugger-v1",
+      "hostAcknowledged": true
+    }
+  ]
+}

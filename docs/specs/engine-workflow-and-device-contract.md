@@ -103,6 +103,35 @@ not cryptographic proof of human review or protection from direct database modif
 
 Engine ledger schema 2 adds action bindings. Existing schema-1 records are retained, but
 unbound work cannot start new ordinary stages until the host supplies the exact approval.
+
+### Desktop release workflow approval
+
+The task's approved batch supplies the workflow IDs for its device and build requirements.
+Ply asks the installed engine to resolve the selected ID in
+`config/governance/workflows/<id>.json`. The version-1 recipe contains stages, local resources,
+deadlines, claims and a list of additional input paths. It selects operations from the existing
+catalog. The recipe and catalog must match the managed checkout's recorded base. They can
+evolve through the project's normal policy change process before a new checkout uses them.
+
+The engine binds the task revision, candidate tree, plan and specification, catalog, recipe,
+changed files and additional inputs. The operator sees the staged tree, changed paths,
+effective commands, working directories, deadline and simulator before approving execution
+of project code. An iOS workflow selects one available simulator matching the approved OS
+version and build. The engine checks the inventory with the bound test operation's Xcode
+environment. If multiple available builds share the selected simulator's runtime ID, the
+engine refuses approval because the inventory cannot bind the device to an exact build.
+The recipe uses `ios-simulator:$SIMULATOR`. The catalog can use
+`$SIMULATOR` as an entire argument or in the exact Xcode destination argument. The recipe
+must declare a local cleanup stage. The engine checks simulator availability again at send.
+
+Approval retains one action and one operation ID in the canonical task store. The trusted
+host forwards the exact inspected identity. Before the first send, the engine checks that
+the identity still matches and binds it to the original workflow grant and task controller.
+The existing workflow owner runs and reconciles the operation. The desktop returns stage
+state, and marks it finished only after the controller's cleanup and evidence settlement.
+Reopening the task observes the same operation. A refusal before the controller records an
+intent closes the approval as unsent. A recorded intent keeps its original owner and identity.
+The release remains a separate approval.
 Already captured cleanup remains available; migration does not synthesize authorization.
 
 Approved operation definitions may declare `credentialEnv`, a bounded list of credential
@@ -240,6 +269,114 @@ observations with the claimed runner behavior. The existing dev loop is not pres
 Readiness probes and recovery are deterministic owner logic. Automatic recovery must be declared,
 limited and justified by observed state. No retry cascade, unconditional cache wipe, arbitrary kill,
 unrequested simulator erase or repeated model diagnosis of known lifecycle states.
+
+### Check evidence for the inspected candidate
+
+Checks and independent review must qualify the exact release candidate. When an inspected
+candidate is blocked by passing check records that cover different files, the release trace
+names the inspected commit and its selected-file digest. It cites the original run and
+selected-file digest for every required check, bound to the approved plan, task revision,
+runtime lock, archive and check policy. It prefers a recorded pass for the inspected files
+when one exists. The comparison requires a passing receipt for every check and no recorded
+failure for the inspected files. Plans with more than 32 checks use the ordinary release
+refusal. The trace retains identifiers and digests. The check owner retains the evidence.
+
+Repeating an identical inspection reuses the same refusal record. A refused inspection
+cannot approve a release or reserve delivery. To qualify a candidate, Governance still
+validates each required original check receipt and the independent verdict against it.
+
+### Simulator evidence at the release gate
+
+A batch's optional `release_targets` binds each requirement ID to an implementation item, a
+workflow ID, and its named simulator test stage. In the `ios-simulator-xctest` entry, `test` names
+one XCTest, and `os_version` and `os_build` identify its runtime. The workflow's
+`simulatorTestStage` uses the approved simulator lease and the same UUID in the native command's
+destination. Each implementation item and workflow pair names one required XCTest. Governance
+assigns fresh result, derived-data and package checkout paths under that
+stage. Xcode uses the resolved package versions when the project has packages.
+
+Before dispatch, Governance binds the plan and task revision, runtime lock, recipe, Xcode
+version and build, and the staged Git tree and its parent. The checkout must match the index and
+the changed files that still exist must appear in the approved workflow's input manifest. The
+staged tree covers removed paths. Once the original workflow and cleanup settle, Governance reads
+the native summary and named test from a private copy of the original result bundle. Xcode's
+reader can write indexes, so Governance compares the copy with the original and records the
+original content digest without giving the reader a writable path to it.
+The suite must report one passing execution on the approved destination. The native report
+remains the final check of the runtime build. An interrupted, skipped, repeated, missing or
+failed test leaves the release requirement open. When the original worker confirms cleanup
+and the unchanged report proves a destination mismatch or an unqualified test, Ply closes
+that operation as blocked and explains what to check. The blocked operation records no
+release evidence. A confirmed change to the staged tree, task revision, runtime lock or
+toolchain before qualification also closes the operation as blocked once its cleanup is
+confirmed. The operator can inspect and approve a new operation. A temporary tool read
+failure leaves the original operation available for observation.
+
+The release owner rechecks the current Xcode version, bundle contents and staged candidate at preview,
+approval and initial send. A later attempt for the same requirement and tree supersedes the
+earlier result when it is admitted. Existing release reconciliation keeps the original send
+identity. Device identity and original evidence stay with the local workflow records.
+
+### Product files at the release gate
+
+A batch can declare `release_artifacts`. Each entry names a `build-file` requirement, an
+implementation item, a workflow, its build stage and a file basename. The approved recipe
+declares the corresponding `releaseArtifact` stage and name. The producer writes the bytes
+to that stage's fresh `PROJECT_GOVERNANCE_WORKFLOW_ARTIFACT_DIR`. Governance seals the file
+after confirmed native command cleanup and records its SHA-256 digest and byte count in the
+original stage result. The preview supports up to four files per release, each at most 512 MiB.
+
+The same workflow ledger binds the build to the staged tree, its parent, the approved plan,
+the runtime and the original workflow operation. A newer same-tree build intent supersedes
+the previous build, even if the newer build fails. Preview, approval and initial send require
+the exact artifact manifest and current workflow proof. Evidence covers the approved recipe
+and its guarded inputs under the engine's trusted native workflow boundary.
+
+The local destination creates each copy in a fresh private directory. It verifies the
+bytes, seals each file read-only and moves the complete set into place together. It commits one
+receipt once the verified files are durable. A partial copy cannot occupy the final location.
+An interruption before the receipt leaves the original effect unresolved. After a lost reply,
+the controller uses the original receipt to establish delivery. The release view verifies the
+files against that receipt and reports current availability alongside the historical delivery.
+
+### Reuse after an approved documentation edit
+
+Build and device evidence normally applies to one exact staged tree. A plan batch with a
+release target or artifact can declare up to 16 exact `.md` paths under `docs/` in
+`release_reuse_docs`. The list excludes the `docs/specs/` and `docs/exec-plans/` directories.
+Use the list only for documents that the build and device checks do not depend on. Plans,
+specifications and approved worker interfaces cannot enter the list. If any listed path is
+already in the workflow's declared inputs, the workflow stays bound to the exact tree.
+
+Governance compares both staged trees against the same parent. It ignores only content edits
+to existing non-executable regular files on that list. Any other difference, including a rename, addition,
+deletion or file-mode change, requires fresh affected build and device evidence. Reuse stays
+within the same project, checkout, approved batch, task revision and installed runtime. The
+release gate considers the newest applicable attempt among the 64 newest intents in that
+scope. A newer applicable attempt supersedes older proof even if the new attempt failed or
+cannot qualify for reuse. If Governance cannot establish which proof applies, release blocks.
+
+Preview names the original run for each reused requirement. Approval and initial delivery
+revalidate that run, its cleanup and its evidence. The regular checks, feature review and
+release approval still name the exact new candidate. The task trace cites the original run
+and the reason for reuse without counting a second workflow invocation.
+
+### Named local rehearsal destinations
+
+An approved batch can declare `release_destinations` with one to eight unique names.
+Each name starts with a lowercase letter and uses lowercase letters, digits or hyphens.
+Names are at most 64 characters. Ply presents them as local rehearsal destinations.
+Plans that omit the list use the reserved `desktop-rehearsal` destination.
+
+Preview binds the selected name into the release evidence. The saved approval binds
+that evidence, the task revision, the candidate and the destination. Selecting a
+different destination clears the preview. Starting an approved release rechecks the
+current staged candidate. Changing the plan requires fresh approval for a new send.
+
+Once a send starts, reconciliation takes the original operation ID. It reads the
+approval's original destination and settles only against that receipt. A changed
+candidate, plan or destination selection leaves the original observation available.
+While that result is unknown, the same task cannot approve another local release.
 
 ## Command evidence destinations
 

@@ -21,6 +21,15 @@ shows existing project-owned checks; it does not require a check after every edi
 
 ## Active
 
+- [Verified repair feedback](active/2026-11-25-learning-feedback.md) tracks repair recall,
+  recurring failure review, and the remaining qualification for a historical holdout.
+
+- [Work batch admission](active/2026-10-17-work-batch-admission.md) covers native host
+  feasibility, implementation readiness, and coordinated proof.
+
+- [Shared local runtime](active/2026-10-15-shared-local-runtime.md) covers shared installations,
+  native host bindings, and cold-clone qualification.
+
 - [Desktop governance component](active/2026-11-15-desktop-governance-interface.md) adds the versioned desktop entry over canonical task and check owners.
 
 - [Batched immutable secret scans](active/2026-11-10-batched-secret-scan.md)
@@ -135,6 +144,9 @@ shows existing project-owned checks; it does not require a check after every edi
   Gemini, Claude, and Codex wrappers independently of later implementation-plan improvements.
 
 ## Completed
+
+- [Development harness 5.0](completed/2026-11-21-development-harness.md) records the local
+  task, verification, learning, and release rehearsal checkpoints.
 
 - [Multilingual source extraction](completed/2026-11-14-multilingual-source-extraction.md) adds six-language syntax, KMP clues and build-file discovery.
 

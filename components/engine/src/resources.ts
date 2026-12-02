@@ -8,6 +8,9 @@ import { workspaceClaimsConflict } from "./workspace-claims.ts";
 
 export interface Lease { resource: string; owner: string; operation: string; generation: number }
 interface HeldRow extends Lease { state: "held" | "released"; observation: string | null }
+const simulatorClaim = (name: string) => /^ios-simulator:[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/iu.test(name)
+  ? name.toLowerCase() : null;
+
 
 /** The host registry has one location across repository and package versions. */
 export function resourceRegistryPath(): string {
@@ -85,6 +88,8 @@ export class ResourceRegistry {
     text(owner, "owner"); text(operation, "operation");
     if (!resources.length || resources.length > 64) throw new Error("claim requires 1..64 resources");
     const names = [...new Set(resources.map(r => text(r, "resource", 65536)))].sort();
+    const targets = names.map(simulatorClaim).filter(value => value !== null);
+    if (new Set(targets).size !== targets.length) throw new Error("Duplicate physical simulator claim");
     return this.#atomic(() => {
       const prior = this.#db.prepare("SELECT * FROM requests WHERE operation=?").get(operation);
       if (prior) {
@@ -98,7 +103,10 @@ export class ResourceRegistry {
       for (const resource of names) {
         // Parsing even an otherwise empty registry prevents malformed reserved claims from entering it.
         workspaceClaimsConflict(resource, resource);
+        const simulator = simulatorClaim(resource);
         for (const row of held) {
+          if (simulator && simulator === simulatorClaim(String(row.resource)))
+            throw new Error(`RESOURCE_BUSY: simulator held by ${row.owner}; observe original owner before retry`);
           if (workspaceClaimsConflict(resource, String(row.resource))) throw new Error(`WORKSPACE_BUSY: held by ${row.owner}; observe original owner before retry`);
         }
       }
@@ -117,8 +125,9 @@ export class ResourceRegistry {
   }
 
   /** Recovery reads the original acquisition, never reacquires or infers a generation from current rows. */
-  originalLeases(operation: string, owner: string): Lease[] {
+  originalLeases(operation: string, owner: string, allowMissing = false): Lease[] {
     const row = this.#db.prepare("SELECT owner,resources,leases FROM requests WHERE operation=?").get(operation);
+    if (!row && allowMissing) return [];
     if (!row || row.owner !== owner) throw new Error("Original resource acquisition owner differs");
     const leases = JSON.parse(String(row.leases)) as Lease[];
     if (!Array.isArray(leases) || !leases.length || leases.length > 64 || leases.some(lease =>

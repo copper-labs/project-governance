@@ -2,7 +2,7 @@ import { assertAndroidAppSession } from "./android-app-session.ts";
 import { observeAndroidCapacity } from "./android-emulator.ts";
 import { workflowOperation } from "./workflow-operation.ts";
 import { settleWorkflowCommandCleanup } from "./workflow-command-cleanup.ts";
-import { mkdirSync } from "node:fs";
+import { lstatSync, mkdirSync, readdirSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { digest, durableJson } from "./core.ts";
 import { randomUUID } from "node:crypto";
@@ -10,6 +10,7 @@ import { cancelCommand, submitCommand, waitCommand, processFingerprint } from ".
 import { ResourceRegistry, type Lease } from "./resources.ts";
 import { WorkflowStore, type WorkflowRun } from "./workflow-store.ts";
 import { validateInputs, type StageResult } from "./workflow-types.ts";
+import { readReleaseArtifact } from "./release-artifact-file.ts";
 
 export interface CleanupObservation { digest: string; assertCurrent(): void; close(): Promise<void> }
 
@@ -93,6 +94,13 @@ export async function executeWorkflow(store: WorkflowStore, id: string, options:
           store.stage(id, owner, stage.id, result.state, result); failed = true; continue;
         }
       }
+      const releaseArtifact = recipe.releaseArtifact?.stage === stage.id ? recipe.releaseArtifact : undefined;
+      if (recipe.simulatorTestStage === stage.id || releaseArtifact) {
+        const artifacts = lstatSync(artifactDirectory);
+        if (!artifacts.isDirectory() || artifacts.uid !== process.getuid?.() || (artifacts.mode & 0o077) !== 0 ||
+            realpathSync(artifactDirectory) !== artifactDirectory || readdirSync(artifactDirectory).length)
+          throw new Error("Workflow evidence directory must be fresh and private");
+      }
       const operation = workflowOperation(recipe, id, stage, options.commandsDirectory);
       const command = submitCommand(directory, { id: `${id}:${stage.id}`, operation,
         deadlineMs: stage.cleanup ? stage.deadlineMs : Math.max(1, Math.min(stage.deadlineMs, deadline - Date.now())),
@@ -114,6 +122,16 @@ export async function executeWorkflow(store: WorkflowStore, id: string, options:
         log: receipt.log, inputValidity, detail: receipt.reason, ...(settled?.recovery ? { cleanupRecovery: settled.recovery } : {}) } : {
         state: "unknown", exitCode: null, cleanup: "unknown", startedAt, endedAt: new Date().toISOString(),
         log: join(directory, "output.log"), inputValidity, detail: "command outcome unresolved; observe original submission" };
+      if (releaseArtifact && result.state === "succeeded" && result.cleanup === "confirmed") {
+        try {
+          result.releaseArtifact = readReleaseArtifact(join(artifactDirectory, releaseArtifact.name), releaseArtifact.name, {
+            startedAt: result.startedAt, endedAt: result.endedAt, deadline,
+          });
+        } catch {
+          result.state = "failed";
+          result.detail = "release-artifact-unavailable";
+        }
+      }
     } catch {
       result = { state: "unknown", exitCode: null, cleanup: "unknown", startedAt, endedAt: new Date().toISOString(),
         log: "", inputValidity: "unknown", detail: "execution interrupted; effects require reconciliation" };

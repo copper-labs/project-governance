@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { parseDocument } from "yaml";
-import { safeSubjectPath, type ValidationSubject } from "./change-subject.ts";
+import { safeSubjectPath } from "./change-subject.ts";
 import type { Finding } from "./checker-results.ts";
 import { normalizedDeliveryNotes } from "./delivery-notes.ts";
 
@@ -71,7 +71,10 @@ export function parseSpecificationDeclaration(bytes: Buffer | string): Specifica
 }
 
 /** Structural traceability is not a judgment that a mapped check proves the criterion. */
-export function validateSpecificationReferences(subject: ValidationSubject, declaration: SpecificationReferences): Finding[] {
+export function validateSpecificationReferences(subject: {
+  source(path: string): { file_type: string } | null;
+  read(path: string): Buffer;
+}, declaration: SpecificationReferences): Finding[] {
   const findings: Finding[] = [];
   const add = (rule: string, path: string, message: string, detail: Record<string, unknown> = {}) =>
     findings.push({ rule_id: `specification.${rule}`, severity: "blocking", path, message, ...detail });

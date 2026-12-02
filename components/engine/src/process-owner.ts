@@ -3,7 +3,7 @@
 import { processObservation } from "./process-observer.ts";
 import { desktopRuntimeFromReader } from "./desktop-runtime.ts";
 import { finalizeCoworkCommit, rejectedCoworkCommit, type CoworkCommitBinding } from "./cowork-commit-binding.ts";
-import {requireMachineIdentity} from "./machine-identity.ts";
+import { localMachineIdentity, requireMachineIdentity } from "./machine-identity.ts";
 import { commandProcesses, recordedCommandMembers } from "./command-owner-recovery.ts";
 import { startCommandGuardian } from "./command-guardian.ts";
 import { deliverCommandCompletion, type CompletionTarget } from "./completion-delivery.ts";
@@ -17,9 +17,11 @@ import type { ProviderAssignment } from "./provider-assignment.ts";
 import { providerRuntime } from "./provider-runtime.ts";
 import { retainRuntimeReader, releaseRuntimeReader, type RuntimeReader } from "./runtime-reader.ts";
 import { spawn, execFileSync } from "node:child_process";
-import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, statSync, writeSync, type BigIntStats } from "node:fs";
+import { closeSync, existsSync, fsyncSync, fstatSync, mkdirSync, openSync, readFileSync, statSync, writeSync, type BigIntStats } from "node:fs";
 import { join, resolve } from "node:path";
+import { createHash } from "node:crypto";
 import { hostname } from "node:os";
+import { threadId } from "node:worker_threads";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { digest, durableJson, fileDigest, object, text } from "./core.ts";
 import { processHasExited } from "./process-state.ts";
@@ -34,6 +36,7 @@ export interface CommandRequest {
   commitBinding?: CoworkCommitBinding;
   executionIdentity?: RuntimeExecutionIdentity;
   idleTimeoutMs?: number;
+  retainStdoutDigest?: true;
   completion?: CompletionTarget;
   coordination?: { registry: string; resources: string[] };
   assignment?: ProviderAssignment;
@@ -54,6 +57,7 @@ export interface CommandReceipt {
   exitCode: number | null; signal: string | null; reason: string; cleanup: "confirmed" | "unknown";
   startedAt: string; endedAt: string; durationMs: number; log: string; logBytes: number; stdout?: string; stderr?: string; providerResult?: string; providerResultDigest?: string; providerEvents?: string;
   checkLogIdentities?: string[];
+  stdoutDigest?: string;
 }
 export interface CommandObservation { state: "pending" | "unknown" | "terminal"; receipt: CommandReceipt | null }
 const OWNER = fileURLToPath(import.meta.url);
@@ -96,6 +100,24 @@ function processSnapshot(pid: number): { fingerprint: string; state: string } | 
 
 export function processFingerprint(pid: number): string | null {
   return processSnapshot(pid)?.fingerprint ?? null;
+}
+
+export type SynchronousEffectOwner = { pid: number; thread: number; fingerprint: string; machine: string };
+
+export function synchronousEffectOwner(): SynchronousEffectOwner | null {
+  const fingerprint = processFingerprint(process.pid), machine = localMachineIdentity();
+  return fingerprint && machine ? { pid: process.pid, thread: threadId, fingerprint, machine } : null;
+}
+
+export function canObserveSynchronousEffect(owner: SynchronousEffectOwner) {
+  if (owner.machine !== localMachineIdentity() || !Number.isSafeInteger(owner.pid) || owner.pid < 2 ||
+      owner.pid > 2 ** 31 - 1) return false;
+  // Recovery on the same thread follows exit from the original synchronous effect.
+  if (owner.pid === process.pid && owner.thread === threadId && owner.fingerprint === processFingerprint(process.pid)) return true;
+  try { process.kill(owner.pid, 0); }
+  catch (error) { return (error as NodeJS.ErrnoException).code === "ESRCH"; }
+  const observed = processFingerprint(owner.pid);
+  return Boolean(observed && observed !== owner.fingerprint);
 }
 
 /** Live identity is required before treating a recorded PID as an active owner. */
@@ -195,6 +217,8 @@ export async function waitCommand(directory: string, requestDigest: string, mill
 }
 
 export function validateCommandRequest(request: CommandRequest): void {
+  if (request.retainStdoutDigest !== undefined && (request.retainStdoutDigest !== true || request.provider))
+    throw new Error("invalid command stdout digest request");
   nativeOperationEnvironment(request);
   credentialNames(request.operation.credentialEnv);
   if (request.executionIdentity !== undefined) {
@@ -294,6 +318,8 @@ async function execute(directory: string, expectedDigest: string): Promise<void>
   }
   const fd = openSync(log, "wx", 0o600), stdout = join(directory, "stdout.log"), stderr = join(directory, "stderr.log");
   const stdoutFd = openSync(stdout, "wx", 0o600), stderrFd = openSync(stderr, "wx", 0o600);
+  const stdoutHash = request.retainStdoutDigest ? createHash("sha256") : null;
+  let stdoutDigest: string | undefined;
   const providerEvents = request.provider ? join(directory, "provider-events.jsonl") : undefined;
   const eventsFd = providerEvents ? openSync(providerEvents, "wx", 0o600) : null;
   let eventBytes = 0, eventSequence = 0;
@@ -340,7 +366,14 @@ async function execute(directory: string, expectedDigest: string): Promise<void>
     if (closed) return;
     if (chunk.length) lastActivity = performance.now();
     const remaining = request.outputLimit - bytes;
-    try { if (remaining > 0) { const part = chunk.subarray(0, remaining); writeSync(fd, part); writeSync(stream, part); bytes += part.length; } }
+    try {
+      if (remaining > 0) {
+        const part = chunk.subarray(0, remaining);
+        if (writeSync(fd, part) !== part.length || writeSync(stream, part) !== part.length) throw new Error("short command log write");
+        if (stream === stdoutFd) stdoutHash?.update(part);
+        bytes += part.length;
+      }
+    }
     catch { stop("log-write-failed"); }
     if (chunk.length > remaining) stop("output-limit");
   };
@@ -402,6 +435,10 @@ async function execute(directory: string, expectedDigest: string): Promise<void>
       try { checkLogIdentities = [fd, stdoutFd, stderrFd].map(stream => checkPayloadFileIdentity(fstatSync(stream, { bigint: true }))); }
       catch { /* An unidentified log remains protected from retirement. */ }
     }
+    if (stdoutHash && !requestedStop && reason === "exit") {
+      try { fsyncSync(stdoutFd); stdoutDigest = `sha256:${stdoutHash.digest("hex")}`; }
+      catch { reason = "log-write-failed"; }
+    }
     process.off("SIGTERM", onSignal); process.off("SIGINT", onSignal); closeSync(fd); closeSync(stdoutFd); closeSync(stderrFd); if (eventsFd !== null) closeSync(eventsFd);
   }
   let providerResult: string | undefined;
@@ -432,6 +469,7 @@ async function execute(directory: string, expectedDigest: string): Promise<void>
   const receipt: CommandReceipt = { version: 1, ...request.executionIdentity, requestDigest: expectedDigest,
     state: cleanup === "unknown" ? "unknown" : reason === "cancelled" ? "cancelled" : success ? "succeeded" : "failed",
     exitCode, signal: exitSignal, reason, cleanup, startedAt, endedAt: new Date().toISOString(), durationMs: Date.now() - started, log, logBytes: bytes, stdout, stderr,
+    ...(stdoutDigest ? { stdoutDigest } : {}),
     ...(checkLogIdentities ? { checkLogIdentities } : {}), ...(providerEvents ? { providerEvents } : {}), ...(providerResult ? { providerResult, providerResultDigest: fileDigest(providerResult) } : {}) };
   if (request.commitBinding) {
     try {

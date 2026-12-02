@@ -10,7 +10,8 @@ import { withinScope } from "../../harness/src/ops/authority.ts";
 import type { TaskItem } from "../../harness/src/model/types.ts";
 import { safeSubjectPath } from "./change-subject.ts";
 
-export function coworkTaskStart(workspace: string, input: { outcome: string; scope: string[]; acceptance: string[]; constraints: string[] }, host: "cowork" | "desktop" = "cowork") {
+export function coworkTaskStart(workspace: string, input: { outcome: string; scope: string[]; acceptance: string[]; constraints: string[] },
+    host: "cowork" | "desktop" = "cowork", attachmentReceipt?: string) {
   const context = workContext(workspace), session = `${host}:${randomUUID()}`;
   const store = new Store(defaultDbPath(workspace));
   try {
@@ -29,20 +30,28 @@ export function coworkTaskStart(workspace: string, input: { outcome: string; sco
       const task = store.createTask(input.outcome, items, { ...context, session });
       const workspaceId = store.workspace(context.locator, context.worktree);
       const attempt = store.bind(task.taskId, session, workspaceId, context.worktree);
+      if (attachmentReceipt) store.appendEvent(task.taskId, "desktop-task-intake-attachments", { attachmentReceipt });
       return { ok: true, session, task, attempt, provenance: "host-reported intent" };
     });
   } finally { store.close(); }
 }
 
-export function coworkTaskResume(workspace: string, input: { task_id: string; session?: string; after?: number; budget?: number }, host: "cowork" | "desktop" = "cowork") {
+export function coworkTaskResume(workspace: string, input: { task_id: string; session?: string; after?: number; budget?: number },
+  host: "cowork" | "desktop" = "cowork", allowRelocation = false) {
   const context = workContext(workspace), session = input.session ?? `${host}:${randomUUID()}`;
   if (!new RegExp(`^${host}:[a-f0-9-]{36}$`, "u").test(session)) throw new Error("cowork-session-invalid");
   const store = new Store(defaultDbPath(workspace));
   try {
-    const task = store.readTask(input.task_id);
-    if (!task || task.worktree !== context.worktree) throw new Error("cowork-task-workspace-mismatch");
-    const workspaceId = store.workspace(context.locator, context.worktree);
-    const attempt = store.bind(task.taskId, session, workspaceId, context.worktree);
+    const { task, attempt } = store.atomic(() => {
+      let task = store.readTask(input.task_id);
+      if (task && task.worktree !== context.worktree && allowRelocation)
+        task = store.relocateDesktopTask(task.taskId, context.locator, context.worktree, context.branch);
+      if (!task || task.worktree !== context.worktree) throw new Error("cowork-task-workspace-mismatch");
+      const workspaceId = store.workspace(context.locator, context.worktree);
+      if (allowRelocation && task.session && task.session !== session && store.boundAttempt(task.session, workspaceId)?.worktree !== context.worktree)
+        store.bind(task.taskId, task.session, workspaceId, context.worktree);
+      return { task, attempt: store.bind(task.taskId, session, workspaceId, context.worktree) };
+    });
     const packet = resume(store, task.taskId, input.after ?? 0, input.budget ?? 16_000, attempt, context.worktree);
     // A task scoped to one file still belongs to this worktree; file access remains scope-checked.
     const scopes = task.items.filter(item => !item.revoked && item.kind === "scope").map(item => item.body);

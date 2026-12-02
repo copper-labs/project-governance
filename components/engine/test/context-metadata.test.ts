@@ -334,16 +334,41 @@ test("unfittable items do not stop later batches and large wire descriptions fal
   assert.equal(fallback.coverage.complete, true); assert.deepEqual(fallback.sourceIndex.descriptionOmissions, [path]);
 });
 
+test("expired metadata deadlines skip provider calls and unspent invocations need no budget cleanup", async t => {
+  const root = mkdtempSync(join(tmpdir(), "context-invocation-deadline-")); t.after(() => rmSync(root, { recursive: true, force: true }));
+  const catalog = contextMetadataCatalog(["src/0.ts"], "find", [], [], new Set());
+  const scope = { workspace: root, taskId: "expired-cli", taskRevision: "1" };
+  let calls = 0;
+  const runtime = new DecisionRuntime(settings(), root, { coordinationRoot: root, token: "fixture", fetch: async () => {
+    calls++;
+    throw new Error("An expired selection must not call its provider");
+  } });
+  const result = await selectContextMetadata(subject, catalog, "find", runtime,
+    scope, digest("source"), "cli", undefined, performance.now() - 1);
+  assert.equal(result.reason, "deadline");
+  assert.equal(calls, 0);
+  assert.equal(readDecisionBudget(root, scope), null);
+  assert.equal(result.budgetFinalized, null);
+});
+
 test("every metadata caller has one overall deadline even without a prompt hook signal", async t => {
   const root = mkdtempSync(join(tmpdir(), "context-invocation-deadline-")); t.after(() => rmSync(root, { recursive: true, force: true }));
-  const paths = Array.from({ length: 150 }, (_, i) => `src/${i}.ts`), scope = { workspace: root, taskId: "cli", taskRevision: "1" };
+  const catalog = contextMetadataCatalog(["src/0.ts"], "find", [], [], new Set());
+  const scope = { workspace: root, taskId: "cli", taskRevision: "1" };
+  let calls = 0;
+  const runtime = new DecisionRuntime(settings({ deadline_ms: 1000 }), root, {
+    coordinationRoot: root, token: "fixture", fetch: async () => {
+      calls++;
+      return new Promise(() => {});
+    },
+  });
   const started = performance.now();
-  const result = await selectContextMetadata(subject, contextMetadataCatalog(paths, "find", [], [], new Set()), "find",
-    new DecisionRuntime(settings({ deadline_ms: 1000 }), root, { coordinationRoot: root, token: "fixture", fetch: async () => new Promise(() => {}) }),
-    scope, digest("source"), "cli", undefined, started + 50);
-  assert.ok(performance.now() - started < 500); assert.equal(result.reason, "deadline");
+  const result = await selectContextMetadata(subject, catalog, "find", runtime,
+    scope, digest("source"), "cli", undefined, started + 250);
+  assert.equal(calls, 1, "The provider must start for this test to exercise in-flight cleanup");
+  assert.ok(performance.now() - started < 800); assert.equal(result.reason, "deadline");
   assert.equal(readDecisionBudget(root, scope), null); assert.equal(result.budgetFinalized, true);
-  const next = await selectContextMetadata(subject, contextMetadataCatalog(["src/0.ts"], "find", [], [], new Set()), "find",
+  const next = await selectContextMetadata(subject, contextMetadataCatalog(["src/1.ts"], "find", [], [], new Set()), "find",
     new DecisionRuntime(settings(), root, { coordinationRoot: root, token: "fixture", fetch: async () => Response.json({ model: "jev-1.13.0", answers: { "file-0": { type: "noul", noul: 0.9 } } }) }),
     scope, digest("source"), "next-turn");
   assert.equal(next.reason, "answered", "A normal retrieval cutoff must not put the provider into cooldown");

@@ -509,3 +509,290 @@ dispositions:
     evidence context; streaming file inspection already has its own owner. Public refusal fixtures exercise
     changed evidence before release. Further extraction would distribute that snapshot and reader-release
     boundary through parameter plumbing without improving responsibility or testability.
+- finding: quality.large-function
+  path: components/engine/src/codex-repair-native.ts
+  symbol: runCodexTurn
+  disposition: temporary-waiver
+  owner: project-governance-maintainers
+  reviewer: Codex reconciliation of Claude Opus 5.5 High focused maintainability review
+  approved_on: '2026-12-02'
+  responsibility: 'One sandboxed Codex app-server turn: spawn, JSON-RPC session, answer capture, kill'
+  rationale: Preserve the reviewed implementation for the source checkpoint. The refactor needs its owning
+    behavior or installed scenario verified before replacing these bytes.
+  current_value: 130
+  source_fingerprint: sha256:5ad9d6dc46ff737b160d5a3c44e4b8b4c07797c4ded46a25b2f0da7915ab6810
+  expires: '2027-01-02'
+  remediation_plan: Extract and directly test the deterministic sandbox profile and launch arguments.
+    Replay the native login and approval scenarios with the same permitted paths and process behavior.
+- finding: quality.large-function
+  path: components/engine/src/desktop-design-document.ts
+  symbol: applyDesignDocument
+  disposition: cohesion-accepted
+  owner: project-governance-maintainers
+  reviewer: Codex reconciliation of Claude Opus 5.5 High focused maintainability review
+  approved_on: '2026-12-02'
+  responsibility: "Crash-recoverable write of one design document: replay \u2192 intent \u2192 lease \u2192\
+    \ effect \u2192 observe/finish \u2192 release"
+  rationale: A single idempotent write lifetime. The closures (original, final, finish, observe, release)
+    share identity, finalId, owner and lease, and recovery branches need all of them. Admission is only
+    2 lines. Splitting would scatter the intent/outcome fence invariants.
+- finding: quality.large-function
+  path: components/engine/src/desktop-feature-review-packet.ts
+  symbol: captureFeatureReviewPacket
+  disposition: temporary-waiver
+  owner: project-governance-maintainers
+  reviewer: Codex reconciliation of Claude Opus 5.5 High focused maintainability review
+  approved_on: '2026-12-02'
+  responsibility: Capture a bounded independent-review packet (read-only observation with a final staleness
+    fence)
+  rationale: Preserve the reviewed implementation for the source checkpoint. The refactor needs its owning
+    behavior or installed scenario verified before replacing these bytes.
+  current_value: 124
+  source_fingerprint: sha256:67bfc930ed2e3d36a61345b567d9918d88bfd3ed3fb5a76dff672a04e933de3e
+  expires: '2027-01-02'
+  remediation_plan: Separate captured receipt requalification from packet assembly. Test stale receipts,
+    changed result bytes, redaction and candidate identity against the existing feature and release gates.
+- finding: quality.large-function
+  path: components/engine/src/desktop-feature-review.ts
+  symbol: driveDesktopFeatureReview
+  disposition: temporary-waiver
+  owner: project-governance-maintainers
+  reviewer: Codex reconciliation of Claude Opus 5.5 High focused maintainability review
+  approved_on: '2026-12-02'
+  responsibility: "Drive one independent feature review: approve/seal/admit/prepare \u2192 dispatch \u2192\
+    \ qualify result \u2192 record"
+  rationale: Preserve the reviewed implementation for the source checkpoint. The refactor needs its owning
+    behavior or installed scenario verified before replacing these bytes.
+  current_value: 148
+  source_fingerprint: sha256:5ea1d2c0bb7f4c22651a69c432be39bb97d4ae8caf3d932b2f1baf807c5724b6
+  expires: '2027-01-02'
+  remediation_plan: Compare sealed-packet equivalence with the other provider drivers, then extract shared
+    sealing and admission where the invariants match. Exercise competing writers and original completion
+    qualification.
+- finding: quality.large-function
+  path: components/engine/src/desktop-lesson-review.ts
+  symbol: drive
+  disposition: temporary-waiver
+  owner: project-governance-maintainers
+  reviewer: Codex reconciliation of Claude Opus 5.5 High focused maintainability review
+  approved_on: '2026-12-02'
+  responsibility: "Drive one advisory lesson review: approve/seal/admit/prepare \u2192 dispatch (race-tolerant)\
+    \ \u2192 qualify \u2192 record"
+  rationale: Preserve the reviewed implementation for the source checkpoint. The refactor needs its owning
+    behavior or installed scenario verified before replacing these bytes.
+  current_value: 154
+  source_fingerprint: sha256:1faaa0e17f24fdf732f41828e25df81d7f5cc26f9fc852e4d64cacb776b8d7aa
+  expires: '2027-01-02'
+  remediation_plan: Preserve exact sealed-request digest comparison when extracting shared admission.
+    Exercise concurrent admission, replays and explicit lesson activation after an advisory result.
+- finding: quality.large-function
+  path: components/engine/src/desktop-local-proposal-application.ts
+  symbol: applyApprovedLocalProposal
+  disposition: temporary-waiver
+  owner: project-governance-maintainers
+  reviewer: Codex reconciliation of Claude Opus 5.5 High focused maintainability review
+  approved_on: '2026-12-02'
+  responsibility: "Apply an approved local/remote proposal: resolve receipt source \u2192 saga (intent/claim/defer\
+    \ \u2192 lease \u2192 write \u2192 readback)"
+  rationale: Preserve the reviewed implementation for the source checkpoint. The refactor needs its owning
+    behavior or installed scenario verified before replacing these bytes.
+  current_value: 175
+  source_fingerprint: sha256:7a7617d53c028d6c988a47b8c1be6b2531a3a1a17da00779530a368600ce9118
+  expires: '2027-01-02'
+  remediation_plan: Extract receipt selection and artifact digest qualification from the one-write recovery
+    sequence. Replay local and hosted receipt application plus both interruption points.
+- finding: quality.large-function
+  path: components/engine/src/desktop-local-proposal.ts
+  symbol: driveApprovedLocalProposal
+  disposition: temporary-waiver
+  owner: project-governance-maintainers
+  reviewer: Codex reconciliation of Claude Opus 5.5 High focused maintainability review
+  approved_on: '2026-12-02'
+  responsibility: "Drive one local-model proposal: build packet (+lesson/recall) \u2192 routing-policy\
+    \ admission \u2192 dispatch \u2192 receipt + lesson-delivery record"
+  rationale: Preserve the reviewed implementation for the source checkpoint. The refactor needs its owning
+    behavior or installed scenario verified before replacing these bytes.
+  current_value: 217
+  source_fingerprint: sha256:03e31a90e945557fd319ded0e98b8515715ad30050588ef10d55a0c2f617a197
+  expires: '2027-01-02'
+  remediation_plan: Separate receipt rendering and delivery accounting from local dispatch. Replay recovery,
+    retry with thinking, first-brief recall and the idempotent authorization writes.
+- finding: quality.large-function
+  path: components/engine/src/desktop-release-rehearsal.ts
+  symbol: currentReleaseProof
+  disposition: temporary-waiver
+  owner: project-governance-maintainers
+  reviewer: Codex reconciliation of Claude Opus 5.5 High focused maintainability review
+  approved_on: '2026-12-02'
+  responsibility: 'Compute current release proof: validate request, seal check, scope reconciliation,
+    re-verify stages, target evidence, publication'
+  rationale: Preserve the reviewed implementation for the source checkpoint. The refactor needs its owning
+    behavior or installed scenario verified before replacing these bytes.
+  current_value: 106
+  source_fingerprint: sha256:ecdbe3d7b5318c04113c47cb60d91d22048f3cd2943b3a49f41f57d9e66b4fc6
+  expires: '2027-01-02'
+  remediation_plan: Make inspection-time check mismatch recording an explicit preview responsibility.
+    Preserve exact candidate fencing and verify preview, rerun and release qualification against installed
+    receipts.
+- finding: quality.large-function
+  path: components/engine/src/desktop-remote-repair.ts
+  symbol: driveApprovedDesktopRemoteRepair
+  disposition: temporary-waiver
+  owner: project-governance-maintainers
+  reviewer: Codex reconciliation of Claude Opus 5.5 High focused maintainability review
+  approved_on: '2026-12-02'
+  responsibility: "Drive one hosted/Codex repair: validate \u2192 build job (two shapes) \u2192 seal/admit\
+    \ \u2192 prepare \u2192 dispatch \u2192 artifact record"
+  rationale: Preserve the reviewed implementation for the source checkpoint. The refactor needs its owning
+    behavior or installed scenario verified before replacing these bytes.
+  current_value: 163
+  source_fingerprint: sha256:c2e3901349b6981d048cafc7dddf3e4d53834e48201f123b72238367223df7d7
+  expires: '2027-01-02'
+  remediation_plan: Separate provider-specific packet construction and reviewed common sealing from the
+    remote repair dispatch. Replay hosted approval, duplicate admission and settlement on the original
+    candidate.
+- finding: quality.large-function
+  path: components/engine/src/desktop-task-lesson.ts
+  symbol: desktopTaskLessonCommand
+  disposition: cohesion-accepted
+  owner: project-governance-maintainers
+  reviewer: Codex reconciliation of Claude Opus 5.5 High focused maintainability review
+  approved_on: '2026-12-02'
+  responsibility: Thin command router for task lessons sharing one scope guard and one projection view
+  rationale: 'Each branch is short and delegates to its owning module (draft/decide/acknowledge/recall).
+    The shared guard, read and view closures are the reason for co-location. Minor: read(guard) calls
+    guard twice (harmless). Optional later: lift saved() pagination to module scope.'
+- finding: quality.large-function
+  path: components/engine/src/desktop-task-trace.ts
+  symbol: desktopTaskTrace
+  disposition: temporary-waiver
+  owner: project-governance-maintainers
+  reviewer: Codex reconciliation of Claude Opus 5.5 High focused maintainability review
+  approved_on: '2026-12-02'
+  responsibility: Pure trace projection over the ledger plus check-run files
+  rationale: Preserve the reviewed implementation for the source checkpoint. The refactor needs its owning
+    behavior or installed scenario verified before replacing these bytes.
+  current_value: 288
+  source_fingerprint: sha256:d14776574d6653f3daf0d44f3f084e842ebb3b7405a97f56eca3d3122a1b18e0
+  expires: '2027-01-02'
+  remediation_plan: Use the existing stage owner for every span and extract check-run observations from
+    the ledger fold. Compare spans and usage rollups for live, incomplete and settled tasks.
+- finding: quality.large-function
+  path: components/engine/src/desktop-workflow-controller.ts
+  symbol: driveApprovedDesktopWorkflow
+  disposition: cohesion-accepted
+  owner: project-governance-maintainers
+  reviewer: Codex reconciliation of Claude Opus 5.5 High focused maintainability review
+  approved_on: '2026-12-02'
+  responsibility: Admit and drive one approved workflow dispatch, then record its observation
+  rationale: 'Sequential single lifetime. The validate closure is reused for admission and live re-check
+    in assertGrant. There is no packet sealing or formatting bulk, and phases are short and share run/intent/target.
+    Optional: extract the observation record (133-143) if a second caller appears.'
+- finding: quality.large-function
+  path: components/engine/src/mnemos-learning-graph.ts
+  symbol: MnemosLearningGraph.projectBatch
+  disposition: cohesion-accepted
+  owner: project-governance-maintainers
+  reviewer: Codex reconciliation of Claude Opus 5.5 High focused maintainability review
+  approved_on: '2026-12-02'
+  responsibility: Project one owner-event batch as a single commit unit-of-work
+  rationale: Admission, replay verification and an event fold into one draft overlay are committed atomically.
+    The helper closures (read/write/assertNew/retireEdge) are the overlay API and must share drafts/removals.
+    The per-operation switch is small. Splitting would leak the overlay.
+- finding: quality.large-function
+  path: components/engine/src/provider-dispatch-adapter.ts
+  symbol: guardedProviderDispatchWorker
+  disposition: cohesion-accepted
+  owner: project-governance-maintainers
+  reviewer: Codex reconciliation of Claude Opus 5.5 High focused maintainability review
+  approved_on: '2026-12-02'
+  responsibility: Factory for one guarded provider worker (assertGrant/send/observe/recordTrace)
+  rationale: 'A closure-based adapter object. Size is the sum of four small methods that are already separated
+    by lifecycle phase (preflight, send, observe, trace) and share one validated binding. Optional: lift
+    span formatting (110-123) into a pure function.'
+- finding: quality.large-file
+  path: components/engine/test/desktop-application-project.test.ts
+  symbol: <file>
+  disposition: temporary-waiver
+  owner: project-governance-maintainers
+  reviewer: Codex reconciliation of Claude Opus 5.5 High focused maintainability review
+  approved_on: '2026-12-02'
+  responsibility: Two installed-archive journeys; the second is parametrized over 5 lanes plus env flags
+  rationale: Preserve the reviewed implementation for the source checkpoint. The refactor needs its owning
+    behavior or installed scenario verified before replacing these bytes.
+  current_value: 1484
+  source_fingerprint: sha256:a41c725b4a5387ee2301dd11222ba78691a5d8de73eb0b1aa7a44a11712f8798
+  expires: '2027-01-02'
+  remediation_plan: Extract installed archive setup and the shared proposal project fixture. Rerun the
+    existing application pipeline and each installed repair, recovery and learning lane.
+- finding: quality.large-function
+  path: components/engine/test/fixtures/withdrawn-lesson-graph.mjs
+  symbol: replayWithdrawnLesson
+  disposition: temporary-waiver
+  owner: project-governance-maintainers
+  reviewer: Codex reconciliation of Claude Opus 5.5 High focused maintainability review
+  approved_on: '2026-12-02'
+  responsibility: Replay a withdrawn lesson and verify recovery, usage and audit evidence against a native
+    graph.
+  rationale: The replay and rebuild scenarios share a large evidence prelude. Retain the reviewed replay
+    for this source checkpoint until the extraction can be verified across the installed graph scenarios.
+  current_value: 128
+  source_fingerprint: sha256:8f1ac568d11bac0896fcc24d9ee37d309ab9a50b75fb79767e44a17187195081
+  expires: '2027-01-02'
+  remediation_plan: Extract the verified withdrawal evidence loader. Rerun graph sync, delayed delivery,
+    withdrawal and rebuild scenarios against the native graph adapter.
+- finding: quality.large-function
+  path: components/engine/test/fixtures/withdrawn-lesson-graph.mjs
+  symbol: rebuildProjection
+  disposition: cohesion-accepted
+  owner: project-governance-maintainers
+  reviewer: Codex reconciliation of Claude Opus 5.5 High focused maintainability review
+  approved_on: '2026-12-02'
+  responsibility: "One rebuild scenario: neighbor setup \u2192 sync \u2192 replay/conflict refusals \u2192\
+    \ resumable rebuild \u2192 post-rebuild isolation"
+  rationale: A sequential scenario. Phases are already delimited by withGraph blocks and share lookup/lineage
+    builders and positions. Further splitting would only move assertions apart.
+- finding: quality.large-function
+  path: tests/governed-journey/installed-controller-checkpoint.test.mjs
+  symbol: controllerCheckpoint
+  disposition: temporary-waiver
+  owner: project-governance-maintainers
+  reviewer: Codex reconciliation of Claude Opus 5.5 High focused maintainability review
+  approved_on: '2026-12-02'
+  responsibility: One controller checkpoint journey across 7 lanes (green, offline, stale, inconclusive,
+    commit-failure, seal-settle, lost-owner)
+  rationale: Preserve the reviewed implementation for the source checkpoint. The refactor needs its owning
+    behavior or installed scenario verified before replacing these bytes.
+  current_value: 607
+  source_fingerprint: sha256:862355bc67bf6dab087744f4180498cf8f51d71b056da757463d046f193a3e5d
+  expires: '2027-01-02'
+  remediation_plan: Extract the controller project fixture and the interruption scenario logic. Rerun
+    all installed controller lanes, including commit failure, owner loss and reconciliation.
+- finding: quality.large-file
+  path: tests/governed-journey/installed-release-rehearsal.test.mjs
+  symbol: <file>
+  disposition: temporary-waiver
+  owner: project-governance-maintainers
+  reviewer: Codex reconciliation of Claude Opus 5.5 High focused maintainability review
+  approved_on: '2026-12-02'
+  responsibility: "One 1620-line test body parametrized over 16+ lanes with derived flags (whole, learning,\
+    \ artifact, independent, device, docs, scripted\u2026)"
+  rationale: Preserve the reviewed implementation for the source checkpoint. The refactor needs its owning
+    behavior or installed scenario verified before replacing these bytes.
+  current_value: 1726
+  source_fingerprint: sha256:fccf294f22cb3aa0fabe965ea40082cfd3c5c5c186b226f8c8cd1d58c68d0f1f
+  expires: '2027-01-02'
+  remediation_plan: Separate project and publication fixture construction from installed release scenario
+    assertions. Run each release lane with its original destinations and optional providers as applicable.
+- finding: quality.large-function
+  path: tests/governed-journey/scripted-release-provider.mjs
+  symbol: scriptedReleaseProvider
+  disposition: cohesion-accepted
+  owner: project-governance-maintainers
+  reviewer: Codex reconciliation of Claude Opus 5.5 High focused maintainability review
+  approved_on: '2026-12-02'
+  responsibility: "Provision one qualified scripted provider route: write the fake executable \u2192 qualify\
+    \ through the installed transport \u2192 publish the route policy"
+  rationale: One provisioning lifetime. ~75 of the lines are the generated worker script (data, not this
+    function's control flow). Interpolated values are JSON-stringified or validated (reviewModel regex).
+    If a fifth role is added, move the worker to a static file that reads a JSON options file.

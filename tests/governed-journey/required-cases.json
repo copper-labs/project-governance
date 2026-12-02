@@ -1,0 +1,201 @@
+[
+  {
+    "batch": 1,
+    "entry": "installed-archive",
+    "requires": "reference archives for I1 and coexistence, pinned macOS application archive for the scripted journey",
+    "cases": [
+      "I1",
+      "registration/installed-coexistence",
+      "loop/pipeline/scripted-installed"
+    ]
+  },
+  {
+    "batch": 1,
+    "entry": "source",
+    "requires": "current workflow executor and continuity store",
+    "cases": [
+      "journey/addRegression",
+      "journey/changeAssertion",
+      "journey/replaceAssertion",
+      "journey/green",
+      "journey/reviseDuringDelivery",
+      "journey/repairAfterReview",
+      "journey/syntax",
+      "journey/duplicate",
+      "journey/dropsDistinct",
+      "journey/reversed",
+      "journey/bypass",
+      "journey/runnerOffline",
+      "journey/swapCandidate",
+      "journey/amendAfterReview",
+      "journey/destinationRefuses",
+      "journey/replaySubmit",
+      "journey/swapBeforeReview",
+      "journey/competingWriter",
+      "journey/conflictingKey",
+      "journey/changeBeforeStart",
+      "journey/stalePolicy",
+      "journey/outsideScope",
+      "journey/staleTask",
+      "journey/remoteDestination"
+    ]
+  },
+  {
+    "batch": 1,
+    "entry": "component",
+    "requires": "a task store and structurally declared local specifications",
+    "cases": ["approval/linked-specification"]
+  },
+  {
+    "batch": 1,
+    "entry": "controller",
+    "requires": "approved local project binding",
+    "cases": [
+      "loop/pipeline/green",
+      "registration/fresh",
+      "registration/existing-enrollment",
+      "loop/controller/graph-offline",
+      "loop/controller/recover-real-workflow"
+    ]
+  },
+  {
+    "batch": 2,
+    "entry": "installed-archive",
+    "requires": "pinned macOS application archive and a pinned local inference model",
+    "cases": ["loop/pipeline/local-proposal-installed", "loop/pipeline/local-proposal-recovery", "design/installed-guarded-assignments"]
+  },
+  {
+    "batch": 2,
+    "entry": "component",
+    "requires": "local continuity store and approved task",
+    "cases": ["steering/operator-amendment", "steering/informal-followup-inbox", "routing/comparable-defects", "routing/matched-horizons", "routing/matched-policy-fixtures"]
+  },
+  {
+    "batch": 2,
+    "entry": "controller",
+    "requires": "local task and native/direct fixture adapters",
+    "cases": [
+      "loop/pipeline/escalate",
+      "loop/pipeline/lost-ack",
+      "loop/pipeline/control-race",
+      "loop/pipeline/stale-input",
+      "loop/pipeline/resource-scope",
+      "loop/pipeline/commit-failure",
+      "loop/pipeline/inconclusive",
+      "loop/pipeline/seal-settle",
+      "loop/pipeline/follow-up",
+      "loop/pipeline/whole-feature",
+      "routing/retained-defect-withdrawn-criterion",
+      "routing/retained-defect-superseded",
+      "routing/retained-defect-single-failure",
+      "loop/controller/expired-grant",
+      "loop/controller/changed-session",
+      "loop/controller/dispatch-recovery",
+      "design/controller-scope",
+      "design/controller-recovery",
+      "design/controller-renewal",
+      "design/controller-renewal-expiry"
+    ]
+  },
+  {
+    "batch": 3,
+    "entry": "component",
+    "requires": "local receipt projection, Groundkeeper counts, original repair evidence and synthetic recall corpus",
+    "cases": ["groundkeeper/usage-receipts", "groundkeeper/lesson-evidence", "learning/recall-replay", "groundkeeper/recurring-hotspots"]
+  },
+  {
+    "batch": 3,
+    "entry": "adapter",
+    "requires": "qualified local graph owner",
+    "cases": [
+      "graph/contract-replay",
+      "graph/rebuild-generation",
+      "graph/recover-lost-projection",
+      "learning/repair-pair",
+      "learning/transfer",
+      "groundkeeper/use-gap",
+      "groundkeeper/integrity",
+      "pipeline/learn-after-repair"
+    ]
+  },
+  {
+    "batch": 4,
+    "entry": "component",
+    "requires": "local recording destination and disposable continuity store",
+    "cases": ["release/rehearsal-recovery"]
+  },
+  {
+    "batch": 4,
+    "entry": "installed-archive",
+    "requires": "compatible desktop application archives and isolated fixture registries",
+    "cases": ["update/installed-reader-and-rollback", "update/installed-workflow-renewal", "pipeline/installed-release-rehearsal", "pipeline/release-artifact", "release/reuse-independent-document", "release/reuse-declared-workflow-input", "release/target-inputs-changed-after-run", "surface/installed-intake-replay"]
+  },
+  {
+    "batch": 4,
+    "entry": "installed",
+    "requires": "packaged desktop and disposable destinations",
+    "cases": [
+      "E01",
+      "E02",
+      "E03",
+      "E04",
+      "E05",
+      "E06",
+      "E07",
+      "E08",
+      "E09",
+      "E10",
+      "E11",
+      "E12",
+      "E13",
+      "E14",
+      "E15",
+      "E16",
+      "E17",
+      "E18",
+      "E19",
+      "E20",
+      "E21",
+      "E22",
+      "E23",
+      "E24",
+      "E25",
+      "U1",
+      "U2",
+      "U3",
+      "U4",
+      "U5",
+      "U6",
+      "U7",
+      "U8",
+      "U9",
+      "U10",
+      "U11",
+      "U12",
+      "surface/composer-reconnect",
+      "surface/design-assignments",
+      "pipeline/requirements-to-release",
+      "pipeline/review-finding",
+      "release/unknown-delivery",
+      "registration/installed-existing-enrollment"
+    ]
+  },
+  {
+    "batch": 4,
+    "entry": "live",
+    "requires": "qualified provider or actual target for each claimed capability",
+    "cases": [
+      "live/subscription-reader", "live/subscription-prompt-only", "live/feature-review", "live/design-claude", "live/design-codex",
+      "surface/design-codex",
+      "live/repair-handoff-auto", "live/repair-handoff-pin", "live/repair-handoff-codex",
+      "live/route-capabilities", "live/simulator-ownership", "live/simulator-mobile-restore", "live/simulator-installed",
+      "pipeline/target-evidence",
+      "pipeline/repair-with-device",
+      "live/simulator-release-artifact",
+      "surface/device-release-reconnect",
+      "surface/whole-development-journey",
+      "live/simulator-operator-workflow",
+      "live/simulator-rejected-result"
+    ]
+  }
+]

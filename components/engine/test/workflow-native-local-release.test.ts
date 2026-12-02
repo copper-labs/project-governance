@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync, unlinkSync, copyFileSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { api, moduleUrl, ownerReleaseFixture } from "./fixtures/workflow-owner-release.ts";
+import { api, moduleUrl, observedProducer, ownerReleaseFixture } from "./fixtures/workflow-owner-release.ts";
 const { workflowResourceRelease } = await import(moduleUrl("workflow-resource-release"));
 const { processFingerprint } = await import(moduleUrl("process-owner"));
 const { recoverCommandOwner } = await import(moduleUrl("command-owner-recovery"));
@@ -13,7 +13,7 @@ const { workflowResourceEvidence } = await import(moduleUrl("workflow-resource-e
 const cli=process.env.GOVERNANCE_HOST_TEST_PACKAGE ? join(process.env.GOVERNANCE_HOST_TEST_PACKAGE,"dist/engine/src/cli.js") : fileURLToPath(new URL("../src/cli.ts",import.meta.url));
 
 async function fixture(resources=["local:fixture-build","local:fixture-manifest"],exitCode=0) {
- const f=await ownerReleaseFixture(resources,false,exitCode,{producer:()=>`import{writeFileSync}from'node:fs';await new Promise(r=>setTimeout(r,400));writeFileSync(process.argv[2],JSON.stringify([{name:'synthetic-build',exitCode:${exitCode}}]));process.exit(${exitCode});`});
+ const f=await ownerReleaseFixture(resources,false,exitCode,{producer:()=>`import{writeFileSync}from'node:fs';${observedProducer}writeFileSync(process.argv[2],JSON.stringify([{name:'synthetic-build',exitCode:${exitCode}}]));process.exit(${exitCode});`});
  assert.equal(existsSync(join(f.command,"group-members.json")),true,"Synthetic fixture must retain sampled process membership");
  const native=join(f.command,"result.json"),args=[...f.args];
  args[args.indexOf("--evidence")+1]=native;args[args.indexOf("--evidence-digest")+1]=api.fileDigest(native);
@@ -99,7 +99,7 @@ test("a caller alias may select the same canonical original receipt",async()=>{
 });
 
 test("multiple settled local commands cannot select native-only cleanup",async()=>{
- const f=await ownerReleaseFixture(["local:fixture-build"],false,0,{stages:[{id:"native",operation:"check",deadlineMs:5000},{id:"second",operation:"check",deadlineMs:5000,dependsOn:["native"]}]});
+ const f=await ownerReleaseFixture(["local:fixture-build"],false,0,{stages:[{id:"native",operation:"check",deadlineMs:15000},{id:"second",operation:"check",deadlineMs:15000,dependsOn:["native"]}]});
  try{
   const path=join(f.command,"result.json"),args=[...f.args];args[args.indexOf("--evidence")+1]=path;args[args.indexOf("--evidence-digest")+1]=api.fileDigest(path);
   assert.equal(f.store.stages(f.run.id).every((stage:any)=>stage.state==="succeeded"),true);

@@ -1,0 +1,20 @@
+{
+  "replay": {
+    "path": "candidate.mjs",
+    "goal": "{\"outcome\":\"Replay distinct queued edits once and preserve order\",\"criteria\":[\"Duplicate IDs do not apply twice\",\"All distinct IDs still apply\"]}",
+    "interfaces": "[{\"path\":\"contract.md\",\"contents\":\"store.ids is a Set of persisted IDs. store.apply(edit) persists its ID and is the only allowed mutator. Each edit has a string id.\"}]",
+    "diagnostic": "A duplicate edit was applied during the second call. Multiple distinct edits must all apply.",
+    "source": "export function replay(store, edits) { for(const e of edits) store.apply(e) }",
+    "lesson": "Verified repair lesson for this interface: before calling store.apply(e), check store.ids.has(e.id). The key is the string e.id. store.apply records the ID, so this also works for repeated IDs in the same call.",
+    "assertions": "import assert from 'node:assert/strict';\nimport { replay } from './candidate.mjs';\nconst seen=[]; const store={ids:new Set(),apply(e){this.ids.add(e.id);seen.push(e.id)}};\nconst a={id:'a'}, b={id:'b'};\nreplay(store,[a,a,b]); replay(store,[a,b]); assert.deepEqual(seen,['a','b']);"
+  },
+  "adjacent-replay": {
+    "path": "flush.mjs",
+    "goal": "On repeated delivery, acknowledge each shipment at most once and preserve the order of distinct shipments.",
+    "interfaces": "ledger.sent is a Set of shipment references (strings). ledger.ack(shipment) is the only mutator and records shipment.ref in ledger.sent. The operator can hand in the same shipment again within a batch or in a later batch.",
+    "diagnostic": "The direct implementation acknowledged a repeated shipment twice. A different shipment must still be acknowledged.",
+    "source": "export function flush(ledger, shipments) { for (const shipment of shipments) ledger.ack(shipment); }",
+    "lesson": "Verified repair for a comparable persisted-ID interface: check the persisted Set with the item's stable scalar key before calling the mutator. Let the mutator persist the key. This covers repeats in the current batch and later batches.",
+    "assertions": "import assert from 'node:assert/strict';\nimport { flush } from './candidate.mjs';\nconst observed=[]; const ledger={sent:new Set(['known']),ack(shipment){this.sent.add(shipment.ref);observed.push(shipment.ref)}};\nflush(ledger,[{ref:'known'},{ref:'zeta'},{ref:'alpha'},{ref:'zeta'}]); flush(ledger,[{ref:'alpha'},{ref:'omega'}]); assert.deepEqual(observed,['zeta','alpha','omega']);"
+  }
+}

@@ -1,4 +1,5 @@
 import { localBuild, type LocalBuild } from "./local-build-cleanup.ts";
+import { releaseArtifactName, type ReleaseArtifactFile } from "./release-artifact-file.ts";
 import { androidAppSession, assertAndroidAppSession, type AndroidAppSession } from "./android-app-session.ts";
 import { androidEmulatorAdapter, type AndroidEmulatorAdapter } from "./android-emulator.ts";
 import { credentialNames, nonCredentialEnvironment } from "./credential-environment.ts";
@@ -21,6 +22,8 @@ export interface Recipe {
   operations: Record<string, CommandOperation>; stages: Stage[]; deadlineMs: number;
   policyRevision: string; claims: string[];
   localBuild?: LocalBuild;
+  simulatorTestStage?: string;
+  releaseArtifact?: { stage: string; name: string };
   androidEmulator?: AndroidEmulatorAdapter;
   androidAppSession?: AndroidAppSession;
 }
@@ -34,6 +37,7 @@ export interface StageResult {
   detail: string;
   commandOutcome?: "unknown";
   cleanupRecovery?: { receiptDigest: string; recoveryDigest: string };
+  releaseArtifact?: ReleaseArtifactFile;
 }
 
 function strings(value: unknown, label: string, max: number): string[] {
@@ -51,7 +55,7 @@ function fields(value: Record<string, unknown>, allowed: string[], label: string
 /** Recipes select host-reviewed operations; input text cannot introduce a new executable. */
 export function parseRecipe(raw: unknown): Recipe {
   const value = object(raw, "recipe");
-  fields(value, ["version", "id", "workspace", "inputs", "resources", "operations", "stages", "deadlineMs", "policyRevision", "claims", "androidEmulator", "androidAppSession", "localBuild"], "recipe");
+  fields(value, ["version", "id", "workspace", "inputs", "resources", "operations", "stages", "deadlineMs", "policyRevision", "claims", "androidEmulator", "androidAppSession", "localBuild", "simulatorTestStage", "releaseArtifact"], "recipe");
   if (value["version"] !== 1) throw new Error("unsupported recipe version");
   const workspace = realpathSync(text(value["workspace"], "workspace"));
   const operations: Record<string, CommandOperation> = Object.create(null) as Record<string, CommandOperation>;
@@ -86,6 +90,33 @@ export function parseRecipe(raw: unknown): Recipe {
     seen.add(id);
     return { id, operation, dependsOn, cleanup: stage["cleanup"] === true, deadlineMs: positive(stage["deadlineMs"], "stage deadline") };
   });
+  const simulatorTestStage = value.simulatorTestStage === undefined ? undefined : text(value.simulatorTestStage, "simulator test stage", 128);
+  if (simulatorTestStage !== undefined) {
+    const stage = stages.find(row => row.id === simulatorTestStage);
+    const operation = stage && operations[stage.operation]!;
+    const devices = Array.isArray(value.resources) ? value.resources.filter(row => typeof row === "string" &&
+      /^ios-simulator:[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/iu.test(row)) : [];
+    if (!stage || stage.cleanup || !operation || operation.effect !== "local" ||
+        operation.argv[0] !== "/usr/bin/xcodebuild" || operation.argv[1] !== "test" ||
+        operation.expectedExitCodes.length !== 1 || operation.expectedExitCodes[0] !== 0 ||
+        devices.length !== 1 || operation.argv.filter(arg => /^-destination(?:=|$)/iu.test(arg)).length !== 1 ||
+        operation.argv[operation.argv.indexOf("-destination") + 1]?.toLowerCase() !== `platform=ios simulator,id=${devices[0].slice(14).toLowerCase()}` ||
+        operation.argv.some(arg => /^-(?:resultBundlePath|derivedDataPath|clonedSourcePackagesDirPath|xctestrun)(?:=|$)/iu.test(arg)))
+      throw new Error("Simulator test stage requires native xcodebuild and its reserved destination");
+  }
+  let releaseArtifact: Recipe["releaseArtifact"];
+  if (value.releaseArtifact !== undefined) {
+    const output = object(value.releaseArtifact, "release artifact");
+    fields(output, ["stage", "name"], "release artifact");
+    const stageId = text(output.stage, "release artifact stage", 128);
+    const stage = stages.find(row => row.id === stageId);
+    const producer = stage && operations[stage.operation];
+    if (!stage || stage.cleanup || !producer || producer.effect !== "local" ||
+        producer.expectedExitCodes.length !== 1 || producer.expectedExitCodes[0] !== 0 ||
+        stageId === simulatorTestStage || value.androidEmulator !== undefined || value.androidAppSession !== undefined)
+      throw new Error("Release artifact requires a local build stage with exit code zero");
+    releaseArtifact = { stage: stageId, name: releaseArtifactName(output.name) };
+  }
   if (!Array.isArray(value["inputs"]) || value["inputs"].length > 100_000) throw new Error("bounded input manifest required");
   const paths = new Set<string>();
   const inputs = value["inputs"].map(rawInput => {
@@ -103,6 +134,8 @@ export function parseRecipe(raw: unknown): Recipe {
   const recipe:Recipe = { ...(value.localBuild === undefined ? {} : {localBuild:localBuild(value.localBuild)}), version: 1, id: text(value["id"], "recipe id"), workspace, inputs,
     ...(value.androidAppSession === undefined ? {} : {androidAppSession:androidAppSession(value.androidAppSession,workspace)}),
     ...(androidEmulator ? { androidEmulator } : {}),
+    ...(simulatorTestStage ? { simulatorTestStage } : {}),
+    ...(releaseArtifact ? { releaseArtifact } : {}),
     resources: strings(value["resources"] ?? [], "resources", 64), operations, stages,
     deadlineMs: positive(value["deadlineMs"], "workflow deadline"),
     policyRevision: text(value["policyRevision"], "policy revision"), claims: strings(value["claims"], "claims", 128) };

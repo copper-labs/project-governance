@@ -6,7 +6,9 @@
  * deployment change atomic, which is why Action carries prepared / in-progress /
  * outcome-unknown regardless.
  */
-export const SCHEMA_VERSION = 6;
+export const SCHEMA_VERSION = 7;
+export const READABLE_STORE_SCHEMAS: readonly number[] = [6, SCHEMA_VERSION];
+export const MIGRATABLE_STORE_SCHEMAS: readonly number[] = [4, 5, ...READABLE_STORE_SCHEMAS];
 export const SCHEMA = `
 CREATE TABLE IF NOT EXISTS meta (
   key   TEXT PRIMARY KEY,
@@ -153,3 +155,6 @@ CREATE TABLE imported_bundle (digest TEXT PRIMARY KEY, source_repository TEXT NO
  payload TEXT NOT NULL, created_at TEXT NOT NULL) STRICT;
 `;
 export const V6 = `ALTER TABLE task_item ADD COLUMN origin TEXT; DROP TABLE IF EXISTS task_path;`;
+
+/** Version 7 gives the migration guard a small index over release intents. */
+export const V7 = `CREATE INDEX ledger_release_intents ON ledger(task_id,seq) WHERE kind='release-rehearsal-intent';`;

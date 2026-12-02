@@ -14,15 +14,125 @@ import { PackagedCheckerAssets } from "../src/checker-assets.ts";
 import { digest, durableJson } from "../src/core.ts";
 import { checkStructuredPlans } from "../src/structured-plan-check.ts";
 import { qualifyPlanCheck } from "../src/plan-proof.ts";
+import { assertionCheckDefinition } from "../src/desktop-task-plan.ts";
+import { mergePacks } from "../src/pack-configuration.ts";
 import { claimCheckPayload, CheckPayloadBusy } from "../src/check-payload.ts";
 import { commandExecutable } from "../src/native-check-command.ts";
 import { RUFF_STARTER } from "../src/lint-setup.ts";
 import { path, resources, template, fixture, runFixtureCheck, replaceDeclaration } from "./fixtures/plan-progress.ts";
 
+test("a release target names a native test and a unique implementation workflow", () => {
+  const target = { id: "restore", kind: "ios-simulator-xctest" as const, item: "B1.I", workflow: "simulator",
+    stage: "test", test: "Restore/testReplay()", os_version: "27.0", os_build: "24A434" };
+  const parse = (...release_targets: typeof target[]) =>
+    parseImplementationPlan(path, replaceDeclaration(template(), declaration => { declaration.batches[0]!.release_targets = release_targets; }));
+  assert.deepEqual(parse(target).declaration.batches[0]?.release_targets, [target]);
+  assert.throws(() => parse({ ...target, item: "B1.V" }), /implementation item/);
+  assert.throws(() => parse({ ...target, test: "Restore/../*" }), /target identity/);
+  assert.throws(() => parse(target, { ...target, id: "another", test: "Restore/testSave()" }), /duplicate/i);
+});
+
+test("release artifact names use one stage basename without filesystem aliases", () => {
+  const artifact = { id: "application", kind: "build-file" as const, item: "B1.I", workflow: "package",
+    stage: "archive", name: "product.zip" };
+  const parse = (...release_artifacts: typeof artifact[]) =>
+    parseImplementationPlan(path, replaceDeclaration(template(), declaration => { declaration.batches[0]!.release_artifacts = release_artifacts; }));
+  assert.deepEqual(parse(artifact).declaration.batches[0]?.release_artifacts, [artifact]);
+  assert.throws(() => parse({ ...artifact, name: "../product.zip" }), /artifact name/);
+  assert.throws(() => parse(artifact, { ...artifact, id: "other", workflow: "other", name: "PRODUCT.zip" }), /duplicate/i);
+});
+
+test("a batch can declare only a bounded list of distinct local rehearsal destinations", () => {
+  const parse = (value: unknown) => parseImplementationPlan(path, replaceDeclaration(template(), declaration => {
+    Reflect.set(declaration.batches[0]!, "release_destinations", value);
+  }));
+  assert.equal(parse(undefined).declaration.batches[0]?.release_destinations, undefined);
+  assert.deepEqual(parse(["staging", "production"]).declaration.batches[0]?.release_destinations, ["staging", "production"]);
+  const maximum = Array.from({ length: 8 }, (_, index) => `lane-${index}` + "a".repeat(58));
+  assert.deepEqual(parse(maximum).declaration.batches[0]?.release_destinations, maximum);
+  assert.throws(() => parse("staging"), /Invalid local release destinations/u);
+  assert.throws(() => parse(["staging", "staging"]), /Duplicate plan reference/u);
+  for (const invalid of [[], ["desktop-rehearsal"], ["Staging"], ["local:staging"], ["../staging"], [3],
+    ["a".repeat(65)], Array.from({ length: 9 }, (_, index) => `lane-${index}`)]) {
+    assert.throws(() => parse(invalid), /Invalid local release destinations/u);
+  }
+});
+
+test("a verification item names the exact bytes of its independent assertion files", () => {
+  const assertion = { path: "tests/replay.test.mjs", digest: "sha256:" + "a".repeat(64) };
+  const parse = (assertion_inputs: unknown) => parseImplementationPlan(path, replaceDeclaration(template(), declaration => {
+    const item = declaration.batches[0]!.items.find(item => item.kind === "verification")!;
+    Reflect.set(item.check!, "assertion_inputs", assertion_inputs);
+  }));
+  assert.deepEqual(parse([assertion]).declaration.batches[0]?.items[1]?.check?.assertion_inputs, [assertion]);
+  assert.throws(() => parse([]), /one to 32 assertion inputs/u);
+  assert.throws(() => parse([{ ...assertion, digest: "latest" }]), /Invalid assertion input digest/u);
+  assert.throws(() => parse([assertion, { ...assertion, path: "TESTS/replay.test.mjs" }]), /Duplicate plan reference/u);
+  assert.throws(() => parse([{ ...assertion, path: "../replay.test.mjs" }]));
+});
+
+test("release reuse accepts a bounded declaration outside normative and interface inputs", () => {
+  const parse = (docs: unknown, requirement = true) => parseImplementationPlan(path, replaceDeclaration(template(), declaration => {
+    const batch = declaration.batches[0]!;
+    if (requirement)
+      batch.release_artifacts = [{ id: "package", kind: "build-file", item: "B1.I", workflow: "package", stage: "build", name: "product.zip" }];
+    batch.items.find(item => item.id === "B1.I")!.worker = {
+      candidate: "src/replay.mjs", interfaces: [{ path: "docs/worker.md", digest: digest("worker contract") }],
+    };
+    Reflect.set(batch, "release_reuse_docs", docs);
+  }));
+  assert.deepEqual(parse(["docs/ops/setup.md", "docs/notes.md"]).declaration.batches[0]?.release_reuse_docs,
+    ["docs/notes.md", "docs/ops/setup.md"]);
+  for (const invalid of [["docs/SPECs/candidate.md"], ["docs/exec-plans/active/foo.md"], ["src/input.md"], ["docs/../input.md"], []])
+    assert.throws(() => parse(invalid));
+  assert.throws(() => parse(["docs/notes.md", "docs/Notes.md"]), /Duplicate plan reference/u);
+  assert.throws(() => parse(["docs/Worker.md"]), /outside plan, specification and worker interface/u);
+  assert.throws(() => parse(Array.from({ length: 17 }, (_, index) => `docs/note-${index}.md`)), /one to 16 documents/u);
+  assert.throws(() => parse(["docs/notes.md"], false), /device or artifact requirement/u);
+});
+
+test("assertion check approval binds selected packs and their dependencies", () => {
+  const definition = (dependency: string, unrelated: string) => {
+    const document = (id: string, command: string, depends_on: string[] = []) => ({
+      source: "package:" + id + ".yaml", origin: "builtin" as const,
+      value: { id, enforcement: "blocking", stages: ["batch"], depends_on, commands: [{ run: ["node", command] }] },
+    });
+    const packs = mergePacks([
+      document("assertions", "run.mjs", ["setup"]), document("setup", dependency), document("other", unrelated),
+    ]);
+    return assertionCheckDefinition(".", { stage: "batch", packs: ["assertions"] }, packs);
+  };
+  const original = definition("prepare.mjs", "one.mjs");
+  assert.equal(definition("prepare.mjs", "two.mjs"), original);
+  assert.notEqual(definition("changed.mjs", "one.mjs"), original);
+});
+
 function configureCustomCheck(f: ReturnType<typeof fixture>) {
   writeFileSync(join(f.root, "checker.mjs"), `import {readFileSync} from 'node:fs';\nimport {createHash} from 'node:crypto';\nconst files=['code.txt','clean.txt','checker.mjs'].map(path=>({path,sha256:createHash('sha256').update(readFileSync(path)).digest('hex')}));\nconst passed=readFileSync('code.txt','utf8')==='implemented\\n'&&readFileSync('clean.txt','utf8')==='unchanged prerequisite\\n';\nconsole.log(JSON.stringify({status:passed?'passed':'failed',findings:passed?[]:[{rule_id:'fixture.behavior',severity:'blocking',message:'fixture input differs'}],input_manifest:{version:1,status:'complete',files}}));\n`);
   writeFileSync(join(f.builtin, "format.yaml"), JSON.stringify({ id: "fixture-format", enforcement: "blocking", stages: ["batch"], path_globs: ["**"], commands: [{ run: [process.execPath, "checker.mjs"] }] }));
 }
+
+test("green native output must cite the approved assertion input", async () => {
+  const f = fixture();
+  try {
+    configureCustomCheck(f);
+    const checker = join(f.root, "checker.mjs"), original = readFileSync(checker, "utf8");
+    const assertion = { path: "clean.txt", digest: planBytesDigest(readFileSync(join(f.root, "clean.txt"))) };
+    writeFileSync(join(f.root, path), replaceDeclaration(f.current().content, declaration => {
+      declaration.batches[0]!.items[1]!.check!.assertion_inputs = [assertion];
+    }));
+    writeFileSync(checker, original.replace("'code.txt','clean.txt','checker.mjs'", "'code.txt','checker.mjs'"));
+    const proof = async () => {
+      const captured = f.capture(), plan = f.current(), result = await runFixtureCheck(f, "batch", undefined, captured);
+      assert.equal(result.status, "passed");
+      return () => qualifyPlanCheck({ ...captured, plan, item: plan.slots.get("B1.V")!.item, runId: result.run_id,
+        runsRoot: join(f.directory, "runs") });
+    };
+    assert.throws(await proof(), /Approved assertion inputs are missing from the native check evidence/u);
+    writeFileSync(checker, original);
+    assert.match((await proof())().run_id, /^[a-f0-9-]{36}$/u);
+  } finally { rmSync(f.directory, { recursive: true, force: true }); }
+});
 
 test("custom and built-in not-applicable commands cannot complete verification", async () => {
   for (const kind of ["custom", "builtin"]) {

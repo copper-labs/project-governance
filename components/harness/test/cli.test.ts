@@ -96,6 +96,34 @@ test('schema5 migration adds item provenance without changing old history', asyn
     s.close();
 });
 
+test('opening a legacy schema6 store leaves its version intact until an explicit upgrade', async () => {
+    const { DatabaseSync } = await import('node:sqlite');
+    const { SCHEMA, V5, V6, SCHEMA_VERSION } = await import('../src/store/schema.ts');
+    const { Store } = await import('../src/store/store.ts');
+    const f = fixture();
+    f.store.close();
+    const path = join(f.root, 'v6.db');
+    const db = new DatabaseSync(path);
+    db.exec(SCHEMA);
+    db.exec(V5);
+    db.exec(V6);
+    db.prepare("INSERT INTO meta VALUES('schema_version','6')").run();
+    db.prepare("INSERT INTO task(task_id,version,outcome,status,created_at) VALUES('old',1,'retained','open','2026-09-19')").run();
+    db.close();
+    const reader = new Store(path, { readOnly: true });
+    assert.equal(reader.readTask('old')?.outcome, 'retained');
+    reader.close();
+    const writer = new Store(path);
+    writer.appendEvent('old', 'legacy-write', { recorded: true });
+    const { exportedAt: _originalExportTime, ...original } = writer.exportJson();
+    assert.equal(original.schemaVersion, 6);
+    writer.close();
+    const upgraded = new Store(path, { upgradeSchema: true });
+    const { exportedAt: _upgradedExportTime, ...converted } = upgraded.exportJson();
+    assert.deepEqual(converted, { ...original, schemaVersion: SCHEMA_VERSION });
+    upgraded.close();
+});
+
 test('CLI pairs plan flags and refuses standalone or unrelated operations before creating state', () => {
     const f = fixture(), db = join(f.root, 'uncreated.db');
     f.store.close();

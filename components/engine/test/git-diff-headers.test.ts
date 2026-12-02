@@ -30,3 +30,9 @@ test("short lines and final headers preserve only metadata", () => {
   assert.deepEqual([...f.push("+\na\n+++ /dev"), ...f.push("/null\n@@ -1 +0,0 @@"), ...f.push("\n")],
     ["+++ /dev/null\n", "@@ -1 +0,0 @@\n"]);
 });
+
+test("file headers remain complete across several pipe chunks", () => {
+  const filter = new DiffHeaderFilter(true);
+  const chunks = ["di", "ff", " --git a/", "mode b/mode\nold mode 100644\nnew mode 100755\n"];
+  assert.deepEqual(chunks.flatMap(chunk => filter.push(chunk)), ["diff --git a/mode b/mode\n"]);
+});

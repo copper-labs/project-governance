@@ -258,6 +258,18 @@ export function observeDesktopHookLauncher(projectId: string, workspace: string,
   return { node: registration.node };
 }
 
+/** Existing desktop receipts or hook configuration identify a legacy desktop enrollment. */
+export function hasLegacyDesktopEnrollment(root: string, commonDirectory: string, linked: boolean): boolean {
+  const state = join(commonDirectory, "harness");
+  if ([join(state, "desktop-check-policy.json"), join(state, "desktop-requests")].some(path =>
+    lstatSync(path, { throwIfNoEntry: false }) !== undefined)) return true;
+  for (const checkout of linked ? [root, dirname(commonDirectory)] : [root]) {
+    const path = configured(checkout, false, true);
+    if (path && isAbsolute(path) && existsDesktopRegistration(path)) return true;
+  }
+  return false;
+}
+
 /** A direct API caller cannot fall back to the legacy path for a policy-enrolled repository. */
 export function registeredDesktopCheckPolicy(binding: DesktopEnrollment): string | undefined {
   const policy = repositoryCheckPolicy(binding);

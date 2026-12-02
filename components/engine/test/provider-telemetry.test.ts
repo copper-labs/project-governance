@@ -28,6 +28,16 @@ test("provider telemetry binds receipts, preserves native accounting and never s
     assert.deepEqual(report.samples[1]!.reportedUsage, { "last.inputTokens": 30, "total.inputTokens": 300 });
     assert.equal(report.samples[2]!.usagePresent, false); assert.deepEqual(report.samples[2]!.reportedUsage, {});
     assert.equal(JSON.stringify(report).includes("private-canary"), false); assert.equal(report.avoidedTokens, null);
+    const first = jobs[0]!, providerResult = join(first.directory, "provider-result.json");
+    durableJson(providerResult, { version: 1, requestDigest: first.requestDigest, usage: {
+      usage: { input_tokens: 88, output_tokens: 11 }, models: { "unexpected name": { inputTokens: 88 } },
+    } });
+    durableJson(join(first.directory, "result.json"), { version: 1, requestDigest: first.requestDigest, state: "succeeded",
+      cleanup: "confirmed", durationMs: 100, providerResult, providerResultDigest: fileDigest(providerResult) });
+    const preserved = providerTelemetry([first]).samples[0];
+    assert.deepEqual(preserved?.reportedUsage, { "usage.input_tokens": 88, "usage.output_tokens": 11 });
+    assert.equal(preserved?.reportedModels, null);
+    assert.equal(preserved?.modelBreakdownIncomplete, true);
     appendFileSync(join(jobs[0]!.directory, "provider-result.json"), "\n");
     assert.equal(providerTelemetry(jobs).counts.invalid, 1);
     assert.throws(() => providerTelemetry(Array(1001).fill(jobs[0])), /at most 1000/);

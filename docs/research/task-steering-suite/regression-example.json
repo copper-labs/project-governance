@@ -1,0 +1,46 @@
+{
+  "source_split": "dev",
+  "scenario": "csv-invoice-format-revisions",
+  "target": "loop/pipeline/follow-up",
+  "purpose": "Replay the exact operator and worker text from the source scenario through the public controller. Repeat the third message with the same ID after a simulated client reconnect.",
+  "task": "CSV-4",
+  "unchanged_criteria": {
+    "header": true,
+    "amount_decimal_places": 2
+  },
+  "turns": [
+    {
+      "turn": 1,
+      "delimiter": ";",
+      "encoding": "UTF-8",
+      "amendments_committed": 1
+    },
+    {
+      "turn": 2,
+      "delimiter": ";",
+      "encoding": "UTF-16",
+      "amendments_committed": 2
+    },
+    {
+      "turn": 3,
+      "delimiter": ";",
+      "encoding": "UTF-8",
+      "amendments_committed": 3
+    },
+    {
+      "turn": 4,
+      "delimiter": ";",
+      "encoding": "UTF-8",
+      "amendments_committed": 3,
+      "feature_verified": false,
+      "dispatches_from_status_question": 0
+    }
+  ],
+  "independent_observations": [
+    "After replaying message 3, the task revision, number of amendments and external dispatch count match their values immediately before replay.",
+    "The actual worker input at the next safe handoff contains semicolon and UTF-8 as the effective format.",
+    "The old comma-format test remains visible against its original inputs. The final feature stays open pending evidence for semicolon-delimited UTF-8.",
+    "The third edit itself starts no new dispatch, adds no candidate-failure strike and never replenishes the task allowance. Block conflicting UTF-16 writes and settle or isolate their writer before claiming a successor.",
+    "Replay the third message immediately after its original commit and before any new dispatch. A retry with the same ID and different replacement content is rejected; a later claimed successor consumes one unit of the pre-existing allowance and honors the task pin."
+  ]
+}

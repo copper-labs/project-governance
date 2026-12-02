@@ -49,7 +49,9 @@ export function workflowNativeResourceEvidence(directory: string, run: WorkflowR
     originalFailedLaunchesConfirmed &&= rawReceipt.cleanup === "confirmed" && rawReceipt.state === "failed" && !qualified?.recovery;
     if(qualified?.recovery){
       if(digest(stage.result.cleanupRecovery??null)!==digest(qualified.recovery)||
-         stage.result.state!==receipt.state&&!(receipt.state==="succeeded"&&stage.result.state==="failed"&&stage.result.inputValidity==="stale"))
+         stage.result.state!==receipt.state&&!(receipt.state==="succeeded"&&stage.result.state==="failed"&&
+           (stage.result.inputValidity==="stale" || (run.binding.recipe.releaseArtifact?.stage === spec.id &&
+             stage.result.detail === "release-artifact-unavailable" && !stage.result.releaseArtifact))))
         throw new Error("Original workflow recovered cleanup binding differs");
       const recoveryPath=join(command,"owner-recovery.json");read(recoveryPath);
       if(files.get(recoveryPath)!==qualified.recovery.recoveryDigest)throw Error("Original recovered cleanup evidence changed");

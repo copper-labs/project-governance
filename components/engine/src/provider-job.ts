@@ -21,7 +21,12 @@ import { resolveTaskContext, taskBindingReceipt } from "./decision-task-binding.
 
 export type ProviderJobRequest = Parameters<typeof providerCommand>[0] & {
   decision?: DecisionTaskContext; admission?: string; dataDestination?: "cloud-allowed" | "local-only";
+  provenance?: { workspace: string; paths: string[] };
 };
+
+export function providerJobIdentity(request: Readonly<ProviderJobRequest>, completion?: CompletionTarget) {
+  return digest({ request, completion: completion ?? null });
+}
 
 /** Explicit parent submission, never a governance check or automatic model selection. */
 export async function submitProviderJob(directory: string, request: ProviderJobRequest, completion?: CompletionTarget) {
@@ -37,7 +42,7 @@ export async function submitProviderJob(directory: string, request: ProviderJobR
   const settings = loadProfileDecisionSettings(request.workspace);
   if (!admission && settings.modelRouting.providers[request.provider]?.require_governed_entry)
     throw new Error(`Provider ${request.provider} requires trusted guarded admission under require_governed_entry`);
-  const submissionDigest = digest({ request, completion: completion ?? null });
+  const submissionDigest = providerJobIdentity(request, completion);
   if (existsSync(directory)) {
     if (!existsSync(join(directory, "request.json"))) throw new Error("Provider submission unresolved; request persistence was interrupted");
     const retained = JSON.parse(narrativeFile(directory, "request.json")) as CommandRequest;
@@ -53,7 +58,10 @@ export async function submitProviderJob(directory: string, request: ProviderJobR
   // Replays use captured intent, including null. Ambient session changes cannot retarget an old job.
   const taskResolution = resolveTaskContext(request.workspace, request.decision ? { context: request.decision } : {});
   const task = taskResolution.context ?? undefined;
-  const packet = await providerContext(request.workspace, task);
+  const packet = request.promptOnly
+    ? { text: "", delivery: { status: "not-delivered", reason: "fixed-assignment-only", used: null,
+      scope: task ? { taskId: task.taskId, revision: task.revision } : null } }
+    : await providerContext(request.workspace, task);
   const routing = admission && task ? await routeProviderModel(admission, task) : null;
   if (loadProfileDecisionSettings(request.workspace).configDigest !== settings.configDigest) throw new Error("Decision policy changed during provider preparation");
   if (admission && digest(readProviderAdmission(request, directory)) !== digest(admission)) throw new Error("Provider authority changed before dispatch");

@@ -1,0 +1,85 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="710" viewBox="0 0 1200 710" role="img" aria-labelledby="title description">
+  <title id="title">Groundkeeper architecture</title>
+  <desc id="description">Governance authorizes dispatch against the current lesson. The harness sends it to a worker. Owner records, the local graph, and dispatch, action and check receipts feed Groundkeeper. Local changes and a rotating sweep wake the checker. It keeps checkpoints with the harness and findings with governance. Owners review findings and can correct lessons through governance.</desc>
+  <style>
+    text {font-family:Arial,Helvetica,sans-serif;fill:#173336}
+    .title {font-size:35px;font-weight:bold}
+    .label {font-size:15px;letter-spacing:1.3px;font-weight:bold;fill:#395d56}
+    .heading {font-size:21px;font-weight:bold}
+    .body {font-size:17px;fill:#304d4b}
+    .line,.back {fill:none;stroke:#4a6460;stroke-width:2}
+    .back {stroke-dasharray:6 4}
+    .tip {fill:#4a6460}
+  </style>
+  <rect x="0" y="0" width="1200" height="710" rx="0" fill="#fafbf8" stroke="none"/>
+  <text x="32" y="47" class="title">Groundkeeper architecture</text>
+  <text x="33" y="77" class="body">Local harness service on the developer’s machine</text>
+  <rect x="26" y="96" width="1148" height="185" rx="14" fill="#f0f4f5" stroke="#c3cece"/>
+  <rect x="26" y="292" width="1148" height="391" rx="14" fill="#edf4ee" stroke="#bfd0c5"/>
+  <text x="66" y="128" class="label">AT EACH DISPATCH</text>
+  <text x="250" y="323" class="label">CONTINUOUS BACKGROUND REVIEW</text>
+  <path d="M227 246 V340" class="line"/>
+  <path d="M222 332l5 9 5 -9z" class="tip"/>
+  <path d="M603 246 V340" class="line"/>
+  <path d="M598 332l5 9 5 -9z" class="tip"/>
+  <path d="M973 246 V340" class="line"/>
+  <path d="M968 332l5 9 5 -9z" class="tip"/>
+  <rect x="65" y="150" width="325" height="95" rx="10" fill="#ffffff" stroke="#adc1ba"/>
+  <text x="82" y="180" class="heading">Governance</text>
+  <text x="82" y="207" class="body">Owns approved lesson revisions.</text>
+  <text x="82" y="229" class="body">Orders dispatches and withdrawals.</text>
+  <rect x="441" y="150" width="325" height="95" rx="10" fill="#ffffff" stroke="#adc1ba"/>
+  <text x="458" y="180" class="heading">Harness dispatch</text>
+  <text x="458" y="207" class="body">Obtains committed authorization.</text>
+  <text x="458" y="229" class="body">Records the revision it supplied.</text>
+  <rect x="813" y="150" width="325" height="95" rx="10" fill="#ffffff" stroke="#adc1ba"/>
+  <text x="830" y="180" class="heading">Worker and check runner</text>
+  <text x="830" y="207" class="body">Work on the receiving task and</text>
+  <text x="830" y="229" class="body">record observable actions and results.</text>
+  <path d="M391 197 H435" class="line"/>
+  <path d="M427 192l9 5 -9 5z" class="tip"/>
+  <path d="M767 197 H807" class="line"/>
+  <path d="M799 192l9 5 -9 5z" class="tip"/>
+  <rect x="65" y="346" width="325" height="88" rx="10" fill="#ffffff" stroke="#adc1ba"/>
+  <text x="82" y="376" class="heading">Original records and graph</text>
+  <text x="82" y="403" class="body">Compare the owner’s records with</text>
+  <text x="82" y="425" class="body">the local adapter’s view.</text>
+  <rect x="441" y="346" width="325" height="88" rx="10" fill="#ffffff" stroke="#adc1ba"/>
+  <text x="458" y="376" class="heading">Dispatch receipts</text>
+  <text x="458" y="403" class="body">Identify the task, attempt, lesson</text>
+  <text x="458" y="425" class="body">revision and authorization.</text>
+  <rect x="813" y="346" width="325" height="88" rx="10" fill="#ffffff" stroke="#adc1ba"/>
+  <text x="830" y="376" class="heading">Action and check receipts</text>
+  <text x="830" y="403" class="body">Show observed use, candidate</text>
+  <text x="830" y="425" class="body">and independent outcome.</text>
+  <path d="M227 435 V456 H974 V435" class="line"/>
+  <path d="M603 435 V494" class="line"/>
+  <path d="M598 486l5 9 5 -9z" class="tip"/>
+  <rect x="441" y="501" width="325" height="133" rx="10" fill="#205444" stroke="#205444"/>
+  <text x="458" y="531" class="heading" style="fill:white">Groundkeeper</text>
+  <text x="458" y="558" class="body" style="fill:white">Compares evidence and counts use.</text>
+  <text x="458" y="580" class="body" style="fill:white">Saves findings in governance.</text>
+  <text x="458" y="602" class="body" style="fill:white">Rechecks after a correction.</text>
+  <rect x="813" y="501" width="325" height="133" rx="10" fill="#ffffff" stroke="#adc1ba"/>
+  <text x="830" y="531" class="heading">Local harness service</text>
+  <text x="830" y="558" class="body">Wakes the loop on changes.</text>
+  <text x="830" y="580" class="body">Schedules a rotating sweep.</text>
+  <text x="830" y="602" class="body">Stores its checkpoints and retries.</text>
+  <path d="M812 567 H772" class="line"/>
+  <path d="M780 562l-9 5 9 5z" class="tip"/>
+  <rect x="65" y="501" width="325" height="133" rx="10" fill="#ffffff" stroke="#adc1ba"/>
+  <text x="82" y="531" class="heading">Owner review</text>
+  <text x="82" y="558" class="body">Reads authorized findings.</text>
+  <text x="82" y="580" class="body">Can correct a source or change</text>
+  <text x="82" y="602" class="body">a lesson through governance.</text>
+  <path d="M440 567 H396" class="line"/>
+  <path d="M404 562l-9 5 9 5z" class="tip"/>
+  <path d="M65 569 H44 V213 H60" class="back"/>
+  <path d="M52 208l9 5 -9 5z" class="tip"/>
+  <text x="399" y="184" class="body" style="font-size:13px">sync</text>
+  <path d="M767 603 H807" class="back"/>
+  <path d="M799 598l9 5 -9 5z" class="tip"/>
+  <path d="M498 635 V663 H15 V177 H60" class="back"/>
+  <path d="M52 172l9 5 -9 5z" class="tip"/>
+  <text x="75" y="655" class="body" style="font-size:15px">Findings to local governance</text>
+</svg>

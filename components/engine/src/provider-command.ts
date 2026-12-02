@@ -1,4 +1,4 @@
-import { realpathSync, statSync } from "node:fs";
+import { lstatSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 import { text } from "./core.ts";
 import { providerBinding, type NativeProvider } from "./provider-binding.ts";
@@ -23,6 +23,9 @@ export function providerOutputRetention(outputLimit?: number) {
 export function providerCommand(request: {
   id: string; provider: NativeProvider; workspace: string; additionalRoots?: string[];
   prompt: string; model?: string; effort?: string; executable?: string; config?: string;
+  promptOnly?: true;
+  subscriptionIdentity?: string;
+  approvalFile?: { path: string; digest: string };
   conversationId?: string; requiredTools?: string[]; deadlineMs: number; outputLimit?: number;
   access?: "reader" | "writer" | "exclusive"; registry?: string;
   idleTimeoutMs?: number;
@@ -45,12 +48,23 @@ export function providerCommand(request: {
   const requiredTools = request.requiredTools ?? [];
   if (!Array.isArray(requiredTools) || requiredTools.length > 128) throw new Error("Invalid required provider tools");
   for (const tool of requiredTools) text(tool, "required provider tool", 256);
+  if (request.promptOnly !== undefined) {
+    const folder = lstatSync(request.workspace);
+    if (request.promptOnly !== true || !guard || request.provider !== "claude" || request.access !== "reader" ||
+        request.conversationId || additionalRoots.length || requiredTools.length || !request.assignment ||
+        request.workspace !== workspace || !folder.isDirectory() || folder.uid !== process.getuid?.() ||
+        (folder.mode & 0o077) !== 0 || readdirSync(workspace).length)
+      throw new Error("A prompt-only assignment requires an empty private worker workspace and no tools or session");
+  }
+  if (request.subscriptionIdentity !== undefined &&
+      (request.promptOnly !== true || !/^sha256:[a-f0-9]{64}$/u.test(request.subscriptionIdentity)))
+    throw new Error("A stable subscription identity requires guarded prompt-only work");
   const binding = providerBinding(request.provider, request);
   const session = request.conversationId === undefined ? {} : { conversationId: text(request.conversationId, "provider conversation", 256) };
   if (session.conversationId?.startsWith("-")) throw new Error("Invalid provider conversation");
   if (guard && (request.provider !== "claude" || request.access !== "reader" || requiredTools.some(tool =>
     !guard.tools.includes(tool === "read" ? "Read" : tool)))) throw new Error("Assignment is incompatible with guarded read tools");
-  const common = { executable: binding.backend, model: binding.model, effort: binding.effort, additionalRoots, ...session, ...(guard ? { guard } : {}) };
+  const common = { executable: binding.backend, ...(request.promptOnly ? { promptOnly: true as const } : {}), model: binding.model, effort: binding.effort, additionalRoots, ...session, ...(guard ? { guard } : {}) };
   // Codex's full-access session receives authorized roots in its assignment, not a native CLI flag.
   if (request.provider === "codex" && additionalRoots.length && !request.assignment) throw new Error("Codex additional roots require a structured assignment");
   const argv = request.provider === "claude" ? claudeCommand(common)
@@ -58,7 +72,11 @@ export function providerCommand(request: {
     : [binding.backend, "app-server", "--stdio"];
   const assignment: ProviderAssignment | undefined = request.assignment ? { ...request.assignment,
     task: request.prompt, workspace, additionalRoots, requiredTools: [...new Set(requiredTools)], access: request.access ?? "exclusive" } : undefined;
-  const prompt = assignment ? providerAssignment(assignment) : request.prompt;
+  const prompt = request.promptOnly && assignment
+    ? JSON.stringify({ task: assignment.task, role: text(assignment.role, "role", 256), constraints: assignment.constraints, evidence: assignment.context })
+    : assignment ? providerAssignment(assignment) : request.prompt;
+  if (request.promptOnly && (typeof assignment?.constraints !== "string" || typeof assignment?.context !== "string" ||
+      Buffer.byteLength(prompt) > 64 * 1024)) throw new Error("Prompt-only input exceeds the approved packet envelope");
   return {
     id: request.id, operation: { argv, cwd: workspace, env: { ...guard?.environment }, expectedExitCodes: [0], effect: "local" },
     deadlineMs: request.deadlineMs, outputLimit: outputRetention.limitBytes,

@@ -139,6 +139,26 @@ invalidating the item releases its former hold. Completing every item, including
 closeout, releases the plan's acceptance holds. Operator and release holds have independent
 lifecycles.
 
+An approved verification item may also declare `check.repair_guidance`. This is a short description of the behavior the check expects and what a repair needs to preserve. The hosted handoff includes guidance only from the exact item whose native defect was qualified. Native output, logs and raw chats remain local. `check.lesson_witness: true` declares that an independently run check exercises a distinctive step that a saved lesson teaches. Groundkeeper still requires a matching failure and exact subsequent application before counting observed use.
+
+Use `check.assertion_inputs` for independent test files that an approved check must
+preserve. Each entry names a repository-relative `path` and the SHA-256 `digest` of its
+approved bytes. Include the project-owned test program and any helper files it loads
+to evaluate those assertions. The desktop checks these files when it inspects and uses the plan.
+At approval it also records the effective pack and dependency definitions. Dispatch and
+verification require those same definitions. A native pass or actionable failure must
+cite the approved files in its input manifest. An omitted file or changed digest leaves
+verification open.
+
+For a new regression, add its file to `check.assertion_inputs` alongside the protected
+files. Set `check.regression` to its `path`, the selected `pack`, and the expected failing
+`rule`. Approve that revision. Run it against the earlier candidate before running the
+repair. Ply verifies the stage only after the same approved check produces the named
+failure and then a pass on different candidate bytes. Both observations must cite the
+regression input in the selected pack. Earlier approvals that lack a pack fingerprint
+require a new approval when they declare protected assertions.
+
+
 Reopening that plan reestablishes the requested holds on completed items. If the originals have
 expired or belong to another checkout, invalidate the affected verification and run it again. A
 plan without a closeout can end the requirement by explicitly invalidating or replacing that

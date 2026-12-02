@@ -1,8 +1,8 @@
 import { DatabaseSync } from "node:sqlite";
 import { randomUUID, createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync, openSync, fsyncSync, closeSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { SCHEMA, SCHEMA_VERSION, V5, V6 } from "./schema.ts";
+import { dirname, isAbsolute, join, relative } from "node:path";
+import { MIGRATABLE_STORE_SCHEMAS, READABLE_STORE_SCHEMAS, SCHEMA, SCHEMA_VERSION, V5, V6, V7 } from "./schema.ts";
 import { ExecutionStateUnavailable, RevisionConflict, type Action, type ActionStatus, type Artifact, type Evidence, type Task, type TaskItem, type TaskMode, type TaskStatus, type Usage, type Attempt, type Checkpoint, type LedgerEvent, type ExecutionBinding, } from "../model/types.ts";
 import { parsePlanReference } from "../model/plan-reference.ts";
 import type { ProjectInstructionChange } from "../model/project-instructions.ts";
@@ -23,7 +23,7 @@ export class Store {
     #db: DatabaseSync;
     readonly directory: string | null;
     #depth = 0;
-    constructor(path: string, options: { readOnly?: boolean; busyTimeoutMs?: number } = {}) {
+    constructor(path: string, options: { readOnly?: boolean; busyTimeoutMs?: number; upgradeSchema?: boolean } = {}) {
         this.directory = path === ":memory:" ? null : dirname(path);
         if (this.directory && !options.readOnly)
             mkdirSync(this.directory, { recursive: true, mode: 0o700 });
@@ -37,10 +37,10 @@ export class Store {
                 value: string;
             } | undefined : undefined;
             if (options.readOnly) {
-                if (Number(old?.value) !== SCHEMA_VERSION) throw new StoreSchemaMismatch();
+                if (!READABLE_STORE_SCHEMAS.includes(Number(old?.value))) throw new StoreSchemaMismatch();
                 return;
             }
-            if (old && ![4, 5, SCHEMA_VERSION].includes(Number(old.value)))
+            if (old && !MIGRATABLE_STORE_SCHEMAS.includes(Number(old.value)))
                 throw new Error(`unsupported schema ${old.value}; preserve this store`);
             this.#db.exec("PRAGMA journal_mode = WAL");
             this.atomic(() => {
@@ -49,11 +49,17 @@ export class Store {
                 const row = this.#db.prepare("SELECT value FROM meta WHERE key='schema_version'").get() as {
                     value: string;
                 } | undefined;
+                if (row && !MIGRATABLE_STORE_SCHEMAS.includes(Number(row.value)))
+                    throw new Error(`unsupported schema ${row.value}; preserve this store`);
+                // Existing stores stay at the old supported format until their owner authorizes conversion.
+                const target = row && Number(row.value) <= 6 && !options.upgradeSchema ? 6 : SCHEMA_VERSION;
                 if (!row || Number(row.value) === 4)
                     this.#db.exec(V5);
                 if (!row || Number(row.value) < 6)
                     this.#db.exec(V6);
-                this.#db.prepare("INSERT OR REPLACE INTO meta(key,value) VALUES('schema_version',?)").run(String(SCHEMA_VERSION));
+                if (target >= 7 && (!row || Number(row.value) < 7))
+                    this.#db.exec(V7);
+                this.#db.prepare("INSERT OR REPLACE INTO meta(key,value) VALUES('schema_version',?)").run(String(target));
                 this.#db.prepare("INSERT OR IGNORE INTO meta(key,value) VALUES('repository_id',?)").run(randomUUID());
             });
         }
@@ -179,7 +185,32 @@ export class Store {
             }));
             const items = [...carried, ...added.map((a) => ({ ...a, revoked: false }))];
             validateItems(items);
-            return this.#writeTaskVersion(taskId, current.version + 1, current.version, opts.outcome ?? current.outcome, opts.status ?? current.status, items, { worktree: current.worktree ?? undefined, branch: current.branch, parentTask: current.parentTask ?? undefined, parentVersion: current.parentVersion ?? undefined, parentCheckpoint: current.parentCheckpoint ?? undefined, authorityRef: opts.authorityRef, session: opts.session, mode: current.mode });
+            const contentPreserved = !added.length && !revoke.size && (opts.outcome ?? current.outcome) === current.outcome;
+            return this.#writeTaskVersion(taskId, current.version + 1, current.version, opts.outcome ?? current.outcome, opts.status ?? current.status, items, { worktree: current.worktree ?? undefined, branch: current.branch, parentTask: current.parentTask ?? undefined, parentVersion: current.parentVersion ?? undefined, parentCheckpoint: current.parentCheckpoint ?? undefined, authorityRef: opts.authorityRef, session: opts.session, mode: current.mode, contentPreserved });
+        });
+    }
+    /** Rebind a quiescent task to the same Git worktree at its new path, preserving every older revision. */
+    relocateDesktopTask(taskId: string, locator: string, worktree: string, branch: string | null): Task {
+        return this.atomic(() => {
+            const task = this.readTask(taskId), workspaceId = this.workspaceId(locator);
+            const prior = task?.session && workspaceId ? this.boundAttempt(task.session, workspaceId) : null;
+            if (!task?.worktree || !task.session || !workspaceId || !prior || prior.taskId !== taskId ||
+                prior.worktree !== task.worktree || task.branch !== branch || !isAbsolute(worktree))
+                throw new Error("desktop-task-move-unverified");
+            if (this.intents(workspaceId).length || this.listUnresolvedActions().some(action => action.taskId === taskId))
+                throw new Error("desktop-task-move-workspace-busy");
+            const items = task.items.map(({ seq: _seq, ...item }) => {
+                if (item.kind !== "scope" || item.revoked) return item;
+                const path = relative(task.worktree!, item.body);
+                if (!isAbsolute(item.body) || path === ".." || path.startsWith("../") || path.startsWith("..\\") || isAbsolute(path))
+                    throw new Error("desktop-task-move-scope-unverified");
+                return { ...item, body: join(worktree, path) };
+            });
+            validateItems(items);
+            return this.#writeTaskVersion(taskId, task.version + 1, task.version, task.outcome, task.status, items,
+                { worktree, branch, session: task.session, parentTask: task.parentTask ?? undefined,
+                    parentVersion: task.parentVersion ?? undefined, parentCheckpoint: task.parentCheckpoint ?? undefined,
+                    authorityRef: "desktop:verified-worktree-relocation", mode: task.mode });
         });
     }
     #writeTaskVersion(taskId: string, version: number, supersedes: number | null, outcome: string, status: Task["status"], items: (Omit<TaskItem, "seq" | "revoked"> & {
@@ -192,6 +223,7 @@ export class Store {
         parentVersion?: number | undefined;
         parentCheckpoint?: string | undefined;
         authorityRef?: string | undefined;
+        contentPreserved?: boolean;
         mode?: TaskMode | undefined;
     } = {}): Task {
         const createdAt = now();
@@ -203,7 +235,8 @@ export class Store {
                     .run(taskId, version, supersedes, outcome, status, createdAt, meta.worktree ?? null, meta.branch ?? null, meta.parentTask ?? null, meta.session ?? null, meta.mode ?? "implement", meta.parentVersion ?? null, meta.parentCheckpoint ?? null);
                 const ins = this.#db.prepare("INSERT INTO task_item (task_id, version, seq, kind, provenance, body, revoked, origin) VALUES (?,?,?,?,?,?,?,?)");
                 items.forEach((item, i) => ins.run(taskId, version, i, item.kind, item.provenance, item.body, item.revoked ? 1 : 0, item.origin ?? null));
-                this.appendEvent(taskId, "task-revision", { version, supersedes, status, session: meta.session ?? null, authorityRef: meta.authorityRef ?? null });
+                this.appendEvent(taskId, "task-revision", { version, supersedes, status, session: meta.session ?? null,
+                    authorityRef: meta.authorityRef ?? null, ...(meta.contentPreserved ? { contentPreserved: true } : {}) });
                 return this.readTask(taskId, version)!;
             });
         }
@@ -251,6 +284,13 @@ export class Store {
             task_id: string;
         }[];
         return ids.map((r) => this.readTask(r.task_id)!);
+    }
+    /** A later revision can retain the same status, for example after relocating a closed task. */
+    taskStatusSince(task: Pick<Task, "taskId" | "version" | "status">): string | null {
+        const row = this.#db.prepare(`SELECT created_at FROM task WHERE task_id=? AND version<=? AND status=?
+            AND version>COALESCE((SELECT MAX(version) FROM task WHERE task_id=? AND version<=? AND status<>?),0)
+            ORDER BY version LIMIT 1`).get(task.taskId, task.version, task.status, task.taskId, task.version, task.status);
+        return typeof row?.created_at === "string" ? row.created_at : null;
     }
     /** Bounded, read-only history projection. Latest versions stay with the operational owner. */
     recentTaskReferences(limit = 32) {
@@ -576,16 +616,175 @@ export class Store {
             return this.budget(taskId)!;
         });
     }
-    appendEvent(taskId: string, kind: string, detail: unknown): LedgerEvent {
-        const eventId = randomUUID(), createdAt = now();
+    appendEvent(taskId: string, kind: string, detail: unknown, eventId: string = randomUUID()): LedgerEvent {
+        const createdAt = now();
         const r = this.#db.prepare("INSERT INTO ledger(event_id,task_id,kind,detail,created_at) VALUES(?,?,?,?,?)").run(eventId, taskId, kind, JSON.stringify(detail), createdAt);
         return { seq: Number(r.lastInsertRowid), eventId, taskId, kind, detail, createdAt };
+    }
+    latestEvent(taskId: string, kind: string): LedgerEvent | null {
+        const row = this.#db.prepare("SELECT * FROM ledger WHERE task_id=? AND kind=? ORDER BY seq DESC LIMIT 1").get(taskId, kind);
+        return row ? { seq: Number(row.seq), eventId: String(row.event_id), taskId, kind,
+            detail: JSON.parse(String(row.detail)), createdAt: String(row.created_at) } : null;
+    }
+    latestEvents(taskId: string, kinds: readonly string[], limit: number, matching: Readonly<Record<string, string>> = {}, at?: number): LedgerEvent[] {
+        if (!kinds.length || kinds.length > 16 || !Number.isSafeInteger(limit) || limit < 1 || limit > 256)
+            throw new Error("invalid latest event window");
+        const fields = Object.entries(matching);
+        if (fields.length > 8 || fields.some(([path]) => !/^\$(?:\.[A-Za-z_][\w]*){1,3}$/.test(path)))
+            throw new Error("invalid event detail selection");
+        const predicates = fields.map(() => " AND json_extract(detail,?)=?").join("");
+        if (at !== undefined && (!Number.isSafeInteger(at) || at < 0)) throw new Error("invalid event position");
+        const query = `SELECT * FROM ledger WHERE task_id=? AND kind IN (${kinds.map(() => "?").join(",")})${predicates}${at === undefined ? "" : " AND seq<=?"} ORDER BY seq DESC LIMIT ?`;
+        return (this.#db.prepare(query).all(taskId, ...kinds, ...fields.flat(), ...(at === undefined ? [] : [at]), limit) as Record<string, unknown>[])
+            .map(row => ({ seq: Number(row.seq), eventId: String(row.event_id), taskId, kind: String(row.kind),
+                detail: JSON.parse(String(row.detail)), createdAt: String(row.created_at) }));
+    }
+    /** Latest state of each owner-local object, scoped before the bounded read. */
+    latestProjectObjectEvents(project: string, kind: string, maximum: number,
+            matching: Readonly<Record<string, string>> = {}): LedgerEvent[] {
+        if (!project || !kind || !Number.isSafeInteger(maximum) || maximum < 1 || maximum > 256)
+            throw new Error("invalid project object event selection");
+        const filters = Object.entries(matching);
+        if (filters.length > 8 || filters.some(([path]) => !/^\$(?:\.[A-Za-z_][\w]*){1,3}$/.test(path)))
+            throw new Error("invalid project object event fields");
+        const predicates = filters.map(() => " AND json_extract(selected.detail,?)=?").join("");
+        return this.#db.prepare(`SELECT selected.* FROM ledger AS selected JOIN (
+            SELECT MAX(seq) AS latest FROM ledger
+            WHERE kind=? AND json_extract(detail,'$.project')=?
+            GROUP BY task_id
+        ) ON selected.seq=latest WHERE 1=1${predicates} ORDER BY selected.task_id LIMIT ?`)
+            .all(kind, project, ...filters.flat(), maximum + 1)
+            .map(row => ({ seq: Number(row.seq), eventId: String(row.event_id), taskId: String(row.task_id), kind,
+                detail: JSON.parse(String(row.detail)), createdAt: String(row.created_at) }));
+    }
+    readEvent(eventId: string): LedgerEvent | null {
+        const row = this.#db.prepare("SELECT * FROM ledger WHERE event_id=?").get(eventId);
+        return row ? { seq: Number(row.seq), eventId, taskId: String(row.task_id), kind: String(row.kind),
+            detail: JSON.parse(String(row.detail)), createdAt: String(row.created_at) } : null;
+    }
+    hasOutstandingDesignDispatch(taskId: string): boolean {
+        return Boolean(this.#db.prepare(`SELECT 1 FROM ledger lane
+            WHERE lane.task_id=? AND lane.kind GLOB 'design-dispatch-control:*'
+                AND json_extract(lane.detail,'$.dispatch.id') IS NOT NULL
+                AND COALESCE(json_extract(lane.detail,'$.dispatch.state'),'unknown') NOT IN ('settled','withdrawn')
+                AND NOT EXISTS (SELECT 1 FROM ledger later
+                    WHERE later.task_id=lane.task_id AND later.kind=lane.kind AND later.seq>lane.seq)
+            LIMIT 1`).get(taskId));
+    }
+    /** Applications can outlive the current task revision and dispatch. */
+    pendingDesktopProposalApplication(taskId: string): LedgerEvent | null {
+        const row = this.#db.prepare(`SELECT i.* FROM ledger i
+            WHERE i.task_id=? AND i.kind='local-proposal-apply-intent'
+              AND NOT EXISTS (SELECT 1 FROM ledger result WHERE result.task_id=i.task_id
+                AND result.kind='local-proposal-applied' AND result.seq>i.seq
+                AND json_extract(result.detail,'$.proposal')=json_extract(i.detail,'$.proposalOperation'))
+              AND COALESCE((SELECT phase.kind FROM ledger phase WHERE phase.task_id=i.task_id AND phase.seq>i.seq
+                AND phase.kind IN ('local-proposal-apply-claim','local-proposal-apply-deferred')
+                AND json_extract(phase.detail,'$.operation')=i.event_id ORDER BY phase.seq DESC LIMIT 1),'')
+                != 'local-proposal-apply-deferred'
+            ORDER BY i.seq LIMIT 1`).get(taskId);
+        return row ? { seq: Number(row.seq), eventId: String(row.event_id), taskId, kind: String(row.kind),
+            detail: JSON.parse(String(row.detail)), createdAt: String(row.created_at) } : null;
+    }
+    /** Keep unresolved design operations visible even after newer drafts fill the history window. */
+    desktopDesignIntents(taskId: string): LedgerEvent[] {
+        const rows = this.#db.prepare(`WITH recent AS (
+            SELECT seq FROM ledger WHERE task_id=? AND kind='desktop-design-intent' ORDER BY seq DESC LIMIT 8
+        ) SELECT i.* FROM ledger i WHERE i.task_id=? AND i.kind='desktop-design-intent' AND (
+            i.seq IN (SELECT seq FROM recent) OR NOT EXISTS (
+                SELECT 1 FROM ledger terminal
+                WHERE terminal.task_id=i.task_id AND terminal.seq>i.seq
+                    AND terminal.kind IN ('design-dispatch-settled','dispatch-withdrawn')
+                    AND json_extract(terminal.detail,'$.id')=json_extract(i.detail,'$.request.operationId')
+            )
+        ) ORDER BY i.seq DESC LIMIT 73`).all(taskId, taskId);
+        if (rows.length > 72) throw new Error("desktop-design-history-too-many-unresolved-assignments");
+        return rows.map(row => ({ seq: Number(row.seq), eventId: String(row.event_id), taskId, kind: String(row.kind),
+            detail: JSON.parse(String(row.detail)), createdAt: String(row.created_at) }));
     }
     events(taskId: string, after = 0, limit = 20): LedgerEvent[] {
         if (!Number.isSafeInteger(after) || after < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 100)
             throw new Error("invalid event cursor/limit");
         return (this.#db.prepare("SELECT * FROM ledger WHERE task_id=? AND seq>? ORDER BY seq LIMIT ?").all(taskId, after, limit) as Record<string, unknown>[])
             .map(r => ({ seq: Number(r["seq"]), eventId: String(r["event_id"]), taskId, kind: String(r["kind"]), detail: JSON.parse(String(r["detail"])), createdAt: String(r["created_at"]) }));
+    }
+    ledgerPosition(): number {
+        return Number(this.#db.prepare("SELECT IFNULL(MAX(seq),0) AS position FROM ledger").get()!.position);
+    }
+    /** Read one reporting cohort and its owner events from the same bounded SQLite snapshot. */
+    projectEventWindow(window: { start: string; end: string; asOf: string }, activityKinds: readonly string[],
+            evidenceKinds: readonly string[], options?: {
+                includeOlderOpen?: true; position?: number; afterTask?: string; priorityKind?: string;
+            }) {
+        const { start, end, asOf } = window;
+        const valid = (value: string) => Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value;
+        if (![start, end, asOf].every(valid) || start >= end || end > asOf ||
+                !activityKinds.length || activityKinds.length > 16 || !evidenceKinds.length || evidenceKinds.length > 32 ||
+                options?.priorityKind !== undefined && !evidenceKinds.includes(options.priorityKind))
+            throw new Error("invalid project event window");
+        const taskLimit = 64, eventLimit = 256, recordLimit = 64 * 1024;
+        let remainingBytes = 8 * 1024 * 1024;
+        const placeholders = (values: readonly string[]) => values.map(() => "?").join(",");
+        this.#db.exec("BEGIN");
+        try {
+            const latest = Number(options?.includeOlderOpen
+                ? this.#db.prepare(`SELECT COALESCE(MAX(seq),0) AS position FROM ledger
+                    WHERE created_at<=? AND kind IN (${placeholders(evidenceKinds)})`).get(asOf, ...evidenceKinds)!.position
+                : this.#db.prepare("SELECT COALESCE(MAX(seq),0) AS position FROM ledger WHERE created_at<=?").get(asOf)!.position);
+            const position = options?.position ?? latest;
+            if (!Number.isSafeInteger(position) || position < 0 || position > latest ||
+                options?.afterTask !== undefined && !options.includeOlderOpen)
+                throw new Error("invalid project event position");
+            const active = `SELECT task_id, MIN(seq) AS first FROM ledger
+                WHERE created_at>=? AND created_at<? AND seq<=? AND kind IN (${placeholders(activityKinds)})
+                GROUP BY task_id`;
+            const candidates = options?.includeOlderOpen
+                ? this.#db.prepare(`SELECT task_id FROM (
+                    ${active}
+                    UNION ALL
+                    SELECT task_id, seq AS first FROM ledger AS disposition
+                    WHERE seq<=? AND created_at<=? AND kind='task-revision'
+                    AND json_extract(detail,'$.status') IN ('open','needs-input')
+                    AND NOT EXISTS (SELECT 1 FROM ledger AS later WHERE later.task_id=disposition.task_id
+                        AND later.kind='task-revision' AND later.seq>disposition.seq AND later.seq<=? AND later.created_at<=?)
+                ) WHERE task_id>? GROUP BY task_id ORDER BY task_id LIMIT ?`)
+                    .all(start, end, position, ...activityKinds, position, asOf, position, asOf, options.afterTask ?? "", taskLimit + 1)
+                : this.#db.prepare(`${active} ORDER BY first, task_id LIMIT ?`).all(start, end, position, ...activityKinds, taskLimit + 1);
+            const priorityKind = options?.priorityKind;
+            const evidence = this.#db.prepare(`SELECT seq,event_id,kind,created_at,
+                CASE WHEN length(CAST(detail AS BLOB))<=? THEN detail END AS detail
+                FROM ledger WHERE task_id=? AND kind IN (${placeholders(evidenceKinds)}) AND created_at<=? AND seq<=?
+                ORDER BY ${priorityKind ? "CASE WHEN kind=? THEN 0 ELSE 1 END, " : ""}seq LIMIT ?`);
+            const tasks = candidates.slice(0, taskLimit).map(({ task_id }) => {
+                const taskId = String(task_id);
+                let partial = false;
+                const events: LedgerEvent[] = [];
+                for (const row of evidence.iterate(recordLimit, taskId, ...evidenceKinds, asOf, position,
+                    ...(priorityKind ? [priorityKind] : []), eventLimit + 1)) {
+                    if (events.length === eventLimit || remainingBytes <= 0) { partial = true; break; }
+                    let detail: unknown = null;
+                    if (typeof row.detail === "string") {
+                        remainingBytes -= Buffer.byteLength(row.detail);
+                        try { if (remainingBytes >= 0) detail = JSON.parse(row.detail); } catch { /* Mark unreadable evidence below. */ }
+                    }
+                    if (detail === null) partial = true;
+                    events.push({ taskId, seq: Number(row.seq), eventId: String(row.event_id), kind: String(row.kind),
+                        createdAt: String(row.created_at), detail });
+                }
+                return { taskId, events, partial };
+            });
+            const partial = candidates.length > taskLimit;
+            return { position, tasks, partial, ...(options?.includeOlderOpen ?
+                { nextTask: partial ? tasks.at(-1)!.taskId : null } : {}) };
+        }
+        finally { this.#db.exec("ROLLBACK"); }
+    }
+    eventsAtOrBefore(taskId: string, position: number, limit: number): LedgerEvent[] {
+        if (!Number.isSafeInteger(position) || position < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 100)
+            throw new Error("invalid historical event window");
+        return (this.#db.prepare("SELECT * FROM ledger WHERE task_id=? AND seq<=? ORDER BY seq DESC LIMIT ?").all(taskId, position, limit) as Record<string, unknown>[])
+            .map(r => ({ seq: Number(r.seq), eventId: String(r.event_id), taskId, kind: String(r.kind),
+                detail: JSON.parse(String(r.detail)), createdAt: String(r.created_at) }));
     }
     /** Exact revision provenance without exporting unrelated action or conversation events. */
     taskRevisionEvent(taskId: string, version: number): LedgerEvent | null {
@@ -781,7 +980,8 @@ export class Store {
     exportJson(): Record<string, unknown> {
         return this.atomic(() => {
             const tables = ["task", "task_item", "action", "artifact", "evidence", "usage", "workspace", "attempt", "checkpoint", "ledger", "execution"];
-            const out: Record<string, unknown> = { schemaVersion: SCHEMA_VERSION, repositoryId: this.repositoryId(), exportedAt: now() };
+            const schemaVersion = Number(this.#db.prepare("SELECT value FROM meta WHERE key='schema_version'").get()?.value);
+            const out: Record<string, unknown> = { schemaVersion, repositoryId: this.repositoryId(), exportedAt: now() };
             for (const t of tables)
                 out[t] = this.#db.prepare(`SELECT * FROM ${t}`).all();
             return out;

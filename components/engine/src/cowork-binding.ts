@@ -9,7 +9,8 @@ export interface CoworkBinding { session: string; task_id: string; expected_vers
 
 /** Read-only calls cannot silently create a workspace or refresh a stale task binding. */
 export function withCoworkBinding<T>(workspace: string, request: CoworkBinding, mutation: boolean,
-  operation: (binding: { store: Store; attemptId: string; recordWrites: (paths: string[]) => void; assertPaths: (paths: string[]) => void }) => T): T {
+  operation: (binding: { store: Store; attemptId: string; taskVersion: number; recordWrites: (paths: string[]) => void; assertPaths: (paths: string[]) => void }) => T,
+  freshness?: "current"): T {
   if (!/^(?:cowork|desktop):[a-f0-9-]{36}$/u.test(request.session) || !request.task_id)
     throw new Error("cowork-task-binding-invalid");
   const context = workContext(workspace);
@@ -20,13 +21,14 @@ export function withCoworkBinding<T>(workspace: string, request: CoworkBinding, 
     const task = store.readTask(request.task_id);
     if (!task || !attempt || attempt.taskId !== task.taskId || attempt.worktree !== context.worktree ||
         task.worktree !== context.worktree) throw new Error("cowork-task-binding-mismatch");
-    if (mutation && (task.status !== "open" || request.expected_version !== task.version || attempt.taskVersion !== task.version))
+    if ((mutation || freshness === "current") &&
+        (task.status !== "open" || request.expected_version !== task.version || attempt.taskVersion !== task.version))
       throw new Error("cowork-task-version-conflict");
     const assertPaths = (paths: string[]) => {
       const scope = task.items.filter(item => item.kind === "scope" && !item.revoked).map(item => item.body);
       if (!paths.length || paths.some(path => !withinScope(path, scope, context.worktree))) throw new Error("cowork-path-outside-task");
     };
-    return operation({ store, attemptId: attempt.attemptId, assertPaths, recordWrites: paths => {
+    return operation({ store, attemptId: attempt.attemptId, taskVersion: attempt.taskVersion, assertPaths, recordWrites: paths => {
       if (!mutation) throw new Error("cowork-read-cannot-record-write");
       assertPaths(paths);
       recordPaths(store, { session: request.session, workspaceId: workspaceId!, taskId: task.taskId,

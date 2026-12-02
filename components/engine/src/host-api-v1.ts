@@ -19,6 +19,7 @@ export { diagnosticEpisodeId, diagnosticOperationId, resolveDiagnosticManifest }
 export type { DiagnosticManifest } from "./diagnostic-manifest.ts";
 export { authorizeProviderAssignment } from "./provider-admission.ts";
 export { authorizeProviderContinuation } from "./provider-continuation.ts";
+export { guardedProviderDispatchWorker, guardedProviderPacketDigest } from "./provider-dispatch-adapter.ts";
 export { observeAndroidCapacity, observeAndroidEmulatorCleanup } from "./android-emulator.ts";
 
 // Exact human API decisions retain their existing repository ledger and native adapter.

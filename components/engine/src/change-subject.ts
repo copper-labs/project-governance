@@ -33,7 +33,8 @@ const hash = (bytes: Buffer | string) => `sha256:${createHash("sha256").update(b
 
 /** No shell, external diff driver or implicit alternate comparison base participates in identity. */
 function git(root: string, args: string[], maxBuffer = 32 * 1024 * 1024): Buffer {
-  try { return execFileSync("git", args, { cwd: root, timeout: 30_000, maxBuffer, stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, GIT_OPTIONAL_LOCKS: "0", GIT_NO_REPLACE_OBJECTS: "1" } }); }
+  // Git diff can refresh the real index even with optional locks disabled.
+  try { return execFileSync("git", ["-c", "diff.autoRefreshIndex=false", ...args], { cwd: root, timeout: 30_000, maxBuffer, stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, GIT_OPTIONAL_LOCKS: "0", GIT_NO_REPLACE_OBJECTS: "1" } }); }
   catch { throw new Error(`Git comparison failed: ${args[0]}; the requested subject is unavailable or exceeds its budget`); }
 }
 function decode(bytes: Buffer): string { return new TextDecoder("utf-8", { fatal: true }).decode(bytes); }
@@ -209,6 +210,16 @@ export function subjectDigest(records: ChangeRecord[]): string {
   return hash(canonical(logical).replace(/[\u007f-\uffff]/g, c => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`));
 }
 
+function patchPath(prefix: string, name: string) {
+  // Git emits C escapes only for these bytes when core.quotePath is false.
+  const path = prefix + name;
+  const escaped = path.replace(/[\x00-\x1f\x7f"\\]/gu, character => {
+    const short: Record<string, string> = { "\x07": "a", "\x08": "b", "\t": "t", "\n": "n", "\x0b": "v", "\x0c": "f", "\r": "r", '"': '"', "\\": "\\" };
+    return "\\" + (short[character] ?? character.charCodeAt(0).toString(8).padStart(3, "0"));
+  });
+  return escaped === path ? path : '"' + escaped + '"';
+}
+
 /** Resolve status, ranges and source identities twice so concurrent edits cannot form a mixed packet. */
 export function resolveChangeScope(root: string, options: { staged?: boolean; all?: boolean; paths?: string[]; baseRef?: string; candidateRef?: string } = {}): ChangeScope {
   const candidate = options.candidateRef;
@@ -246,16 +257,28 @@ export function resolveChangeScope(root: string, options: { staged?: boolean; al
         records.set(path, { status: present ? before ? "modified" : "added" : "deleted", path, previous_path: null, before: null, after: null, changed_ranges: [] });
       }
     }
-    let current: string | null = null;
-    const lines = gitDiffHeaders(root, ["-c", "core.quotePath=false", "diff", "--unified=0", "--no-color", "--no-ext-diff", "--no-textconv", "-M", "--diff-filter=ACMR", ...diff]).split("\n");
+    const live = !options.staged && !candidate;
+    const fileHeaders = new Set<string>();
+    let current: string | null = null, fileHeader = false;
+    const lines = gitDiffHeaders(root, ["-c", "core.quotePath=false", "diff", "--unified=0", "--no-color", "--no-ext-diff",
+      "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/", "-M", "--diff-filter=ACMRT", ...diff], true).split("\n");
     for (const line of lines) {
-      if (line.startsWith("+++ b/")) { current = safeSubjectPath(line.slice(6)); continue; }
-      if (line.startsWith("+++ ")) { current = null; if (line !== "+++ /dev/null") throw new Error("unsupported quoted Git hunk path"); continue; }
-      if (!current || !line.startsWith("@@")) continue;
+      if (line.startsWith("diff --git ")) { if (live) fileHeaders.add(line); current = null; fileHeader = true; continue; }
+      if (fileHeader && line.startsWith("+++ b/")) { current = safeSubjectPath(line.slice(6).replace(/\t$/u, "")); continue; }
+      if (fileHeader && line.startsWith("+++ ")) { current = null; if (line !== "+++ /dev/null") throw new Error("unsupported quoted Git hunk path"); continue; }
+      if (!line.startsWith("@@")) continue;
+      fileHeader = false;
+      if (!current) continue;
       const match = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/.exec(line);
       if (!match) throw new Error("invalid Git hunk header");
       const count = Number(match[2] ?? 1), start = Math.max(Number(match[1]), 1);
       if (count) records.get(current)?.changed_ranges.push({ start, end: start + count - 1 });
+    }
+    if (live && !paths.length) for (const record of records.values()) {
+      if (record.status !== "modified" || record.changed_ranges.length) continue;
+      // Stat-only files have a raw status but no patch. Compare paths with Git's header quoting.
+      const expected = `diff --git ${patchPath("a/", record.path)} ${patchPath("b/", record.path)}`;
+      if (!fileHeaders.has(expected)) records.delete(record.path);
     }
     const afterPaths = [...records.values()].filter(record => record.status !== "deleted").map(record => record.path);
     const afterEntry = options.staged ? entries(root, "index", afterPaths) : candidate ? entries(root, "git", afterPaths, candidate) : null;

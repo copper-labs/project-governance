@@ -2,7 +2,7 @@ import type { DiagnosticEpisode, DiagnosticOwner, DiagnosticAttempt, DiagnosticP
 import { DatabaseSync } from "node:sqlite";
 import { randomUUID } from "node:crypto";
 import { Store } from "../../harness/src/store/store.ts";
-import { SCHEMA_VERSION } from "../../harness/src/store/schema.ts";
+import { READABLE_STORE_SCHEMAS } from "../../harness/src/store/schema.ts";
 import { withinScope } from "../../harness/src/ops/authority.ts";
 import { lstatSync, realpathSync } from "node:fs";
 import { resolve } from "node:path";
@@ -43,7 +43,7 @@ export function readWorkflowFacts(path: string, selected: { workspace: string; t
     if (!stat.isFile() || stat.isSymbolicLink() || realpathSync(path) !== path) throw new Error("Workflow store is not canonical");
     db = new DatabaseSync(path, { readOnly: true });
     db.exec("PRAGMA busy_timeout=100; BEGIN");
-    if (Number(db.prepare("SELECT value FROM meta WHERE key='schema_version'").get()?.value) !== SCHEMA_VERSION ||
+    if (!READABLE_STORE_SCHEMAS.includes(Number(db.prepare("SELECT value FROM meta WHERE key='schema_version'").get()?.value)) ||
       !["1", "2", "3"].includes(String(db.prepare("SELECT value FROM meta WHERE key='engine_schema'").get()?.value))) {
       facts.unavailable.push("workflow-schema-unavailable"); return facts;
     }
@@ -298,6 +298,11 @@ export class WorkflowStore {
       for (const stage of binding.recipe.stages) this.#db.prepare("INSERT INTO engine_stage VALUES(?,?,'pending',NULL)").run(id, stage.id);
       this.#event(id, "submitted", { recipeDigest: binding.recipeDigest, actionId: binding.actionId });
       return this.read(id);
+  }
+
+  readByOperation(operationId: string): WorkflowRun | null {
+    const row = this.#db.prepare("SELECT id FROM engine_run WHERE operation_id=?").get(operationId);
+    return row ? this.read(String(row.id)) : null;
   }
 
   read(id: string): WorkflowRun {

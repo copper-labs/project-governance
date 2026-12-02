@@ -68,7 +68,7 @@ import { checkRunRoot } from "./check-run.ts";
 import { requestCheckCancellation } from "./check-cancellation.ts";
 import { inspectCheckRun } from "./check-status.ts";
 import { CheckRecoveryRefusal, reconcileCheckRun } from "./check-recovery.ts";
-import { dispatchChecks } from "./check-worker.ts";
+import { dispatchChecks, type DesktopVerificationBinding, type DesktopCheckReservation } from "./check-worker.ts";
 import { narrativeInputs } from "./narrative-inputs.ts";
 import { PackagedCheckerAssets } from "./checker-assets.ts";
 import { checkDecisionAdvice, type CheckAdviceOptions } from "./decision-check-advice.ts";
@@ -86,7 +86,7 @@ import { installLintSetup } from "./lint-installation.ts";
 import { readReleaseEvaluation, releaseEvaluationMarkdown } from "./release-evaluation.ts";
 
 /** Public argument parsing rejects conflicting subjects before reading a candidate. */
-export function prepareCommand(args: string[], root: string, builtinDirectory: string, command: "plan" | "check" = "plan", capture?: { session: string; candidate: Array<{ path: string; expected: string }> }) {
+export function prepareCommand(args: string[], root: string, builtinDirectory: string, command: "plan" | "check" = "plan", capture?: { session: string; candidate: Array<{ path: string; expected: string }>; verificationItem?: string }) {
   const { values, positionals } = parseArgs({ args, strict: true, allowPositionals: false, options: {
     stage: { type: "string" }, mode: { type: "string", default: "impacted" }, staged: { type: "boolean" },
     "changed-path": { type: "string", multiple: true }, "base-ref": { type: "string" }, "candidate-ref": { type: "string" }, pack: { type: "string", multiple: true },
@@ -162,20 +162,23 @@ export function prepareCommand(args: string[], root: string, builtinDirectory: s
     const path = values["implementation-plan"], parsed = parseImplementationPlan(path, worktreeBytes(root, path).bytes.toString("utf8"));
     const batch = parsed.declaration.batches.find(batch => batch.id === values.batch);
     if (!batch || implementationPlanFindings(subject, path, registry).length) throw new Error("Declared implementation batch is unresolved");
-    const items = batch.items.filter(item => item.check?.stage === stage);
+    const items = batch.items.filter(item => item.check?.stage === stage &&
+      (capture?.verificationItem === undefined || item.id === capture.verificationItem));
     if (!items.length || items.some(item => item.check!.packs.some(id => !plan.selected_packs.includes(id)))) throw new Error("Check selection does not fulfill the batch's declared verification");
     progress = { path, batch: batch.id, digest: parsed.digest, items: items.map(item => item.id) };
   }
   return { plan, progress, scope, subject, registry, narrative, workId, decisionOptions, deadlineMs, ...observation, jsonOutput: typeof jsonOutput === "string" ? jsonOutput : null, summary: values.summary === true, detach: values["detach"] === true };
 }
 
-export function dispatchPreparedChecks(prepared: ReturnType<typeof prepareCommand>, retention?: "desktop-check") {
+export function dispatchPreparedChecks(prepared: ReturnType<typeof prepareCommand>, retention?: "desktop-check", desktopVerification?: DesktopVerificationBinding, desktopReservation?: DesktopCheckReservation) {
   return dispatchChecks(prepared.registry, prepared.plan, {
       subject: prepared.subject, scope: prepared.scope, assets: new PackagedCheckerAssets(), packIds: new Set(Object.keys(prepared.registry)),
       stage: prepared.plan.stage ?? "", asOf: new Date().toISOString(), workId: prepared.workId, ...prepared.narrative,
     }, { deadlineMs: prepared.deadlineMs, ...(prepared.decisionOptions.context ? { decisionContext: prepared.decisionOptions.context } : {}),
       ...(prepared.decisionOptions.binding ? { taskBinding: prepared.decisionOptions.binding } : {}),
       ...(retention ? { retention } : {}),
+      ...(desktopVerification ? { desktopVerification } : {}),
+      ...(desktopReservation ? { desktopReservation } : {}),
       ...checkObservationContext(prepared.trigger, prepared.expectedStatus) });
 }
 

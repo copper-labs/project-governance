@@ -17,10 +17,13 @@ import type { BuiltinCheckRequest } from "./builtin-checks.ts";
 import { retainRuntimeReader, releaseRuntimeReader, type RuntimeReader } from "./runtime-reader.ts";
 import type { DecisionTaskContext } from "./decision-task-context.ts";
 import type { TaskBindingReceipt } from "./decision-task-binding.ts";
-import { desktopRuntimeCheckSandbox, desktopRuntimeCheckTools, desktopWorktreeIdentity } from "./desktop-runtime.ts";
+import { desktopRuntimeCheckSandbox, desktopRuntimeCheckTools, desktopWorktreeIdentity, desktopRuntimeFromReader } from "./desktop-runtime.ts";
 import { desktopGitEnvironment } from "./desktop-git-configuration.ts";
 import { checkRetentionRegistryIdentity } from "./check-payload.ts";
 const WORKER = fileURLToPath(import.meta.url);
+export interface DesktopVerificationBinding { item: string; planDigest: string; policyDigest: string; archiveDigest: string; lessonWitness?: true }
+import { withdrawDesktopQueuedCheck, type DesktopCheckReservation } from "./desktop-check-claim.ts";
+export type { DesktopCheckReservation } from "./desktop-check-claim.ts";
 interface CheckWork extends CheckObservationContext {
   version: 1; trigger?: "manual" | "hook" | "test"; id: string; root: string; runsRoot: string; assetsRoot: string; workerDigest: string;
   packs: Packs; plan: ValidationPlan; scope: ChangeScope; stage: string; asOf: string; deadlineMs: number; deadlineAt: number;
@@ -30,6 +33,8 @@ interface CheckWork extends CheckObservationContext {
   checkTools?: Record<string, string>;
   decisionContext?: DecisionTaskContext;
   taskBinding?: TaskBindingReceipt;
+  desktopVerification?: DesktopVerificationBinding;
+  desktopReservation?: DesktopCheckReservation;
   retention?: { owner: "desktop-check"; registryIdentity: string | null; worktreeLocator: string | null };
 }
 function selectedCredentialEnvironment(packs: Packs, plan: ValidationPlan): Record<string, string> {
@@ -47,12 +52,14 @@ function selectedCredentialEnvironment(packs: Packs, plan: ValidationPlan): Reco
   return environment;
 }
 /** Reserve a single detached owner before launching. Reconnection only observes the returned run ID. */
-export function dispatchChecks(packs: Packs, plan: ValidationPlan, request: Omit<BuiltinCheckRequest, "id" | "assets"> & { assets: PackagedCheckerAssets }, options: { root?: string; deadlineMs?: number; decisionContext?: DecisionTaskContext; taskBinding?: TaskBindingReceipt; retention?: "desktop-check" } & CheckObservationContext = {}) {
+export function dispatchChecks(packs: Packs, plan: ValidationPlan, request: Omit<BuiltinCheckRequest, "id" | "assets"> & { assets: PackagedCheckerAssets }, options: { root?: string; deadlineMs?: number; decisionContext?: DecisionTaskContext; taskBinding?: TaskBindingReceipt; desktopVerification?: DesktopVerificationBinding; desktopReservation?: DesktopCheckReservation; retention?: "desktop-check" } & CheckObservationContext = {}) {
   const observation = checkObservationContext(options.trigger, options.expectedStatus);
   const checkSandbox = desktopRuntimeCheckSandbox();
   const environment = { ...commandEnvironment({}), ...selectedCredentialEnvironment(packs, plan) };
   const root = options.root ?? checkRunRoot(); mkdirSync(root, { recursive: true, mode: 0o700 });
-  const runsRoot = realpathSync(root), id = randomUUID(), directory = join(runsRoot, id); mkdirSync(directory, { mode: 0o700 });
+  const runsRoot = realpathSync(root), id = options.desktopReservation?.id ?? randomUUID();
+  if (!/^[a-f0-9-]{36}$/u.test(id)) throw new Error("Invalid check reservation");
+  const directory = join(runsRoot, id); mkdirSync(directory, { mode: 0o700 });
   const generation = retainRuntimeReader(`check:${id}`, { workspace: request.subject.root, stage: request.stage });
   let retention: CheckWork["retention"];
   if (generation?.kind === "desktop" && checkSandbox !== undefined && options.retention) {
@@ -67,18 +74,45 @@ export function dispatchChecks(packs: Packs, plan: ValidationPlan, request: Omit
     ...(checkSandbox === undefined ? {} : { checkSandbox, checkTools: desktopRuntimeCheckTools() }),
     ...(options.decisionContext ? { decisionContext: options.decisionContext } : {}),
     ...(options.taskBinding ? { taskBinding: options.taskBinding } : {}),
+    ...(options.desktopVerification ? { desktopVerification: options.desktopVerification } : {}),
+    ...(options.desktopReservation ? { desktopReservation: options.desktopReservation } : {}),
     deadlineAt: Date.now() + (options.deadlineMs ?? 300000),
     packs, plan, scope: request.scope, stage: request.stage, asOf: request.asOf, deadlineMs: options.deadlineMs ?? 300000,
     managedPaths: [...(request.managedPaths ?? [])], runFixtureProof: request.runFixtureProof ?? false, workId: request.workId ?? "",
     narrative: { ...(request.commit ? { commit: request.commit } : {}), ...(request.pullRequest ? { pullRequest: request.pullRequest } : {}) } };
-  durableJson(join(directory, "dispatch.json"), work);
   durableJson(join(directory, "run.json"), { version: 1, id, root: work.root, state: "queued", ...(work.trigger ? { trigger: work.trigger } : {}), ...(work.expectedStatus ? { expected_status: work.expectedStatus } : {}), started_at: new Date().toISOString(), plan, scope: work.scope, owner: null });
-  const child = spawn(process.execPath, [WORKER, "--worker", directory, digest(work)], {
-    detached: true, stdio: "ignore", env: checkSandbox === undefined ? environment : desktopGitEnvironment(environment),
-  });
-  child.on("error", () => { /* Reservation remains unresolved; never launch a replacement on missing acknowledgment. */ });
-  child.unref();
+  // A complete dispatch record is the first state from which a check worker can start.
+  durableJson(join(directory, "dispatch.json"), work);
+  launchCheckWorker(directory, work, environment);
   return { run_id: id, run_directory: directory };
+}
+
+function launchCheckWorker(directory: string, work: CheckWork, environment: Record<string, string>) {
+  const child = spawn(process.execPath, [WORKER, "--worker", directory, digest(work)], {
+    detached: true, stdio: "ignore", env: work.checkSandbox === undefined ? environment : desktopGitEnvironment(environment),
+  });
+  child.on("error", () => {
+    // Node supplies no PID when spawn itself failed. A competing worker may still own the claim.
+    if (child.pid === undefined && work.desktopReservation) {
+      try { withdrawDesktopQueuedCheck(directory, work.desktopReservation); }
+      catch { /* The original persisted request remains unresolved. */ }
+    }
+  });
+  child.unref();
+}
+
+/** Recovery can start the identical queued worker. Its exclusive claim still owns all effects. */
+export function resumeDesktopQueuedCheck(directory: string, reservation: DesktopCheckReservation) {
+  const work = JSON.parse(readFileSync(join(directory, "dispatch.json"), "utf8")) as CheckWork;
+  if (digest(work.desktopReservation) !== digest(reservation) || work.id !== reservation.id ||
+      resolve(directory) !== join(work.runsRoot, work.id) || realpathSync(directory) !== directory ||
+      work.workerDigest !== fileDigest(WORKER) || !work.generation || work.generation.kind !== "desktop" ||
+      work.checkSandbox === undefined || work.checkSandbox !== desktopRuntimeCheckSandbox())
+    throw new Error("desktop-queued-check-binding-changed");
+  if (["worker.claim", "result.json", "failure.json"].some(name => existsSync(join(directory, name)))) return;
+  desktopRuntimeFromReader(work.root, work.generation, WORKER);
+  const environment = { ...commandEnvironment({}), ...selectedCredentialEnvironment(work.packs, work.plan) };
+  launchCheckWorker(directory, work, environment);
 }
 async function worker(directory: string, expectedDigest: string) {
   const work = JSON.parse(readFileSync(join(directory, "dispatch.json"), "utf8")) as CheckWork;

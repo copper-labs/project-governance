@@ -47,6 +47,17 @@ function managedDigest() {
   if (existsSync(fragments)) paths.push(...readdirSync(fragments).filter(name => name.endsWith(".json")).sort().map(name => join(fragments, name)));
   return digest(paths.map(path => ({ path, digest: existsSync(path) ? fileDigest(path) : null })));
 }
+/** Confirm the local subscription owner without retaining its address or credentials in a receipt. */
+export function nativeSubscriptionIdentity(executable: string) {
+  const environment = { PATH: process.env.PATH, HOME: process.env.HOME, LOGNAME: process.env.LOGNAME, USER: process.env.USER, TMPDIR: process.env.TMPDIR };
+  const status = JSON.parse(execFileSync(executable, ["auth", "status"], { encoding: "utf8", timeout: 5000,
+    maxBuffer: 8192, env: environment, stdio: ["ignore", "pipe", "ignore"] }));
+  if (status.loggedIn !== true || status.authMethod !== "claude.ai" || typeof status.email !== "string" || !status.email ||
+      typeof status.orgId !== "string" || !status.orgId)
+    throw new Error("Native subscription is unavailable");
+  return digest({ provider: status.apiProvider ?? null, owner: status.email, organization: status.orgId });
+}
+
 export function captureProviderGuard(executable: string): ProviderGuard {
   const hostVersion = execFileSync(executable, ["--version"], { encoding: "utf8", timeout: 10000, maxBuffer: 8192 }).trim();
   const match = /^(\d+)\.(\d+)\.(\d+) \(Claude Code\)$/u.exec(hostVersion);

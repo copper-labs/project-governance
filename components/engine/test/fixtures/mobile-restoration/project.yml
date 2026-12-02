@@ -1,0 +1,35 @@
+name: GovernanceMobileRestore
+settings:
+  base:
+    CODE_SIGNING_ALLOWED: NO
+    GENERATE_INFOPLIST_FILE: YES
+targets:
+  GovernanceMobileRestore:
+    type: application
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - App
+      - path: replay.mjs
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: invalid.governance.fixture.mobile-restore
+  GovernanceMobileRestoreUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources: [UITests]
+    dependencies:
+      - target: GovernanceMobileRestore
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: invalid.governance.fixture.mobile-restore-tests
+        TEST_TARGET_NAME: GovernanceMobileRestore
+schemes:
+  GovernanceMobileRestore:
+    build:
+      targets:
+        GovernanceMobileRestore: all
+    test:
+      targets: [GovernanceMobileRestoreUITests]

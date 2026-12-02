@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { chmodSync, lstatSync, mkdirSync, realpathSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, constants, fsyncSync, linkSync, lstatSync, mkdirSync, openSync, realpathSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { safeSubjectPath, worktreeBytes } from "./change-subject.ts";
 import { governanceAuthorityPath } from "./startup-git.ts";
@@ -57,6 +57,14 @@ export function coworkFileIdentity(workspace: string, path: string): string {
   return snapshot(realpathSync(workspace), path).identity;
 }
 
+export function syncCoworkFile(workspace: string, path: string) {
+  const target = join(workspace, coworkFilePath(path));
+  for (const file of [target, dirname(target)]) {
+    const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    try { fsyncSync(fd); } finally { closeSync(fd); }
+  }
+}
+
 export function coworkFileRead(workspace: string, path: string, offset = 0, length = 32_768) {
   if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(length) || length < 1 || length > 65_536)
     throw new Error("cowork-file-page-invalid");
@@ -69,7 +77,8 @@ export function coworkFileRead(workspace: string, path: string, offset = 0, leng
 }
 
 /** The caller validates task/version and records all write intents before the first mutation. */
-export function coworkFileApply(workspace: string, edits: readonly CoworkEdit[], recordIntents: (paths: string[]) => void) {
+export function coworkFileApply(workspace: string, edits: readonly CoworkEdit[], recordIntents: (paths: string[]) => void,
+    durable = false) {
   if (!Array.isArray(edits) || edits.length < 1 || edits.length > 64) throw new Error("cowork-file-batch-invalid");
   const root = realpathSync(workspace), seen = new Set<string>();
   let total = 0;
@@ -104,10 +113,18 @@ export function coworkFileApply(workspace: string, edits: readonly CoworkEdit[],
       else {
         inspectParents(root, edit.path, true);
         temporary = join(dirname(join(root, edit.path)), `.governance-edit-${randomUUID()}`);
-        writeFileSync(temporary, bytes, { flag: "wx", mode: 0o600 });
+        writeFileSync(temporary, bytes, { flag: "wx", mode: 0o600, flush: durable });
         chmodSync(temporary, prior.mode);
         if (snapshot(root, edit.path).identity !== edit.expected) throw new Error("cowork-file-conflict");
-        renameSync(temporary, join(root, edit.path)); temporary = undefined;
+        if (prior.identity === "absent") {
+          linkSync(temporary, join(root, edit.path));
+          unlinkSync(temporary);
+        } else renameSync(temporary, join(root, edit.path));
+        temporary = undefined;
+      }
+      if (durable) {
+        const directory = openSync(dirname(join(root, edit.path)), "r");
+        try { fsyncSync(directory); } finally { closeSync(directory); }
       }
       results.push({ path: edit.path, state: "applied", identity: bytes === null ? "absent" : hash(bytes) });
     } catch {

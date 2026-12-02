@@ -9,8 +9,10 @@ import type { ValidationSubject } from "./change-subject.ts";
 export const OPERATION_CATALOG = "config/governance/operations.json";
 
 /** Project configuration defines executable operations; submitted recipes only select their IDs. */
-export function resolveWorkflowRecipe(raw: unknown, subject?: ValidationSubject): Recipe {
+export function resolveWorkflowRecipe(raw: unknown, subject?: ValidationSubject, simulator?: string | null): Recipe {
   const value = object(raw, "workflow recipe");
+  if (simulator != null && !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/iu.test(simulator))
+    throw new Error("Invalid workflow simulator identity");
   if (Object.hasOwn(value, "operations")) throw new Error("Submitted recipes cannot define operations; use the project operation catalog");
   const workspace = realpathSync(text(value["workspace"], "workspace"));
   if (subject && realpathSync(subject.root) !== workspace) throw new Error("Recipe differs from captured workspace");
@@ -28,7 +30,14 @@ export function resolveWorkflowRecipe(raw: unknown, subject?: ValidationSubject)
   for (const rawStage of value["stages"]) {
     const id = text(object(rawStage, "stage")["operation"], "operation id", 128);
     if (!Object.hasOwn(available, id)) throw new Error(`Operation is not in the project catalog: ${id}`);
-    operations[id] = available[id];
+    const operation = object(available[id], "catalog operation");
+    const argv = operation.argv;
+    operations[id] = simulator !== undefined && Array.isArray(argv) ? { ...operation, argv: argv.map(arg => {
+      if (typeof arg !== "string" || !arg.includes("$SIMULATOR")) return arg;
+      if (simulator && arg === "$SIMULATOR") return simulator;
+      if (simulator && arg === "platform=iOS Simulator,id=$SIMULATOR") return `platform=iOS Simulator,id=${simulator}`;
+      throw new Error("Invalid workflow simulator argument");
+    }) } : operation;
   }
   const inputs = value["inputs"];
   if (!Array.isArray(inputs)) throw new Error("Workflow inputs required");

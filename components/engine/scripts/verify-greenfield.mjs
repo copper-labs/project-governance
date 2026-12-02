@@ -269,7 +269,7 @@ async function initializeGreenfield(packageRoot, archive, { temporary, workspace
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
-  const archive = resolve(process.argv[2] || ''), live = process.argv.includes('--live');
+  const archive = realpathSync(resolve(process.argv[2] || '')), live = process.argv.includes('--live');
   const temporary = realpathSync(mkdtempSync(join(tmpdir(), 'greenfield-package-')));
   try {
     execFileSync('npm', ['install', '--prefix', temporary, '--offline', '--ignore-scripts', '--no-audit', '--no-fund', archive], { stdio: 'pipe', timeout: 60000 });

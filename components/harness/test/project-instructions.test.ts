@@ -7,6 +7,7 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { applyProjectInstructionChange, parseProjectInstructionSet, projectInstructionSetDigest } from "../src/model/project-instructions.ts";
 import { Store } from "../src/store/store.ts";
+import { SCHEMA_VERSION } from "../src/store/schema.ts";
 
 test("operator instructions retain source and revisions through edit, replacement, reopen and removal", t => {
     const root = mkdtempSync(join(tmpdir(), "instructions-")), path = join(root, "harness.db");
@@ -41,7 +42,7 @@ test("operator instructions retain source and revisions through edit, replacemen
     assert.deepEqual(store.readProjectInstructions(), empty);
     const db = new DatabaseSync(path, { readOnly: true });
     try {
-        assert.equal(db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()?.value, "6");
+        assert.equal(db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()?.value, String(SCHEMA_VERSION));
         assert.equal(db.prepare("SELECT count(*) AS remaining FROM project_instruction").get()?.remaining, 0);
     } finally { db.close(); }
 });

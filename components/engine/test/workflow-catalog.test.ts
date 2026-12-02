@@ -34,3 +34,25 @@ test("submitted workflows select catalog operations and become stale when the ca
     assert.throws(() => resolveWorkflowRecipe(input), /symlinks/);
   } finally { rmSync(workspace, { recursive: true }); }
 });
+
+test("a trusted workflow can bind one simulator without expanding other arguments", () => {
+  const workspace = mkdtempSync(join(tmpdir(), "workflow-simulator-catalog-"));
+  try {
+    const path = join(workspace, OPERATION_CATALOG);
+    mkdirSync(dirname(path), { recursive: true });
+    const args = ["$SIMULATOR", "platform=iOS Simulator,id=$SIMULATOR", "literal $OTHER"];
+    const write = (argv: string[]) => writeFileSync(path, JSON.stringify({ version: 1,
+      operations: { run: { argv: [process.execPath, ...argv], cwd: ".", effect: "local" } } }));
+    const request = { version: 1, id: "fixture", workspace, inputs: [], resources: [],
+      stages: [{ id: "run", operation: "run", deadlineMs: 1000 }], deadlineMs: 2000, policyRevision: "policy-2", claims: ["Test"] };
+    const simulator = "F24EAF6E-4A61-4C72-A379-7C366A565DC2";
+    write(args);
+    assert.deepEqual(resolveWorkflowRecipe(request).operations.run!.argv.slice(1), args);
+    assert.deepEqual(resolveWorkflowRecipe(request, undefined, simulator).operations.run!.argv.slice(1),
+      [simulator, `platform=iOS Simulator,id=${simulator}`, "literal $OTHER"]);
+    assert.throws(() => resolveWorkflowRecipe(request, undefined, null), /simulator argument/);
+    assert.throws(() => resolveWorkflowRecipe(request, undefined, "booted"), /simulator identity/);
+    write(["--target=$SIMULATOR"]);
+    assert.throws(() => resolveWorkflowRecipe(request, undefined, simulator), /simulator argument/);
+  } finally { rmSync(workspace, { recursive: true, force: true }); }
+});

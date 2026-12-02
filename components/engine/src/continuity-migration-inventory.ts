@@ -1,6 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { lstatSync, realpathSync } from "node:fs";
 import { defaultDbPath } from "../../harness/src/store/location.ts";
+import { MIGRATABLE_STORE_SCHEMAS } from "../../harness/src/store/schema.ts";
 
 /** Inspect the standard continuity store without creating it, migrating schema or consulting executors. */
 export function continuityMigrationInventory(workspace: string) {
@@ -14,7 +15,7 @@ export function continuityMigrationInventory(workspace: string) {
   try {
     database.exec("BEGIN");
     const version = database.prepare("SELECT value FROM meta WHERE key='schema_version'").get()?.value;
-    if (!["4", "5", "6"].includes(String(version))) throw new Error("Unsupported continuity schema for migration inventory");
+    if (!MIGRATABLE_STORE_SCHEMAS.includes(Number(version))) throw new Error("Unsupported continuity schema for migration inventory");
     const tasks = database.prepare("SELECT count(*) AS count FROM task WHERE worktree=?").get(workspace)?.count;
     const states = database.prepare("SELECT a.status,count(*) AS count FROM action a JOIN task t ON t.task_id=a.task_id WHERE t.worktree=? GROUP BY a.status ORDER BY a.status").all(workspace);
     const unresolved = database.prepare(`SELECT a.action_id AS actionId,a.task_id AS taskId,a.status,e.job_id AS jobId

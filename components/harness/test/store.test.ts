@@ -1,8 +1,51 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Store } from "../src/store/store.ts";
+import { SCHEMA_VERSION } from "../src/store/schema.ts";
 import { ExecutionStateUnavailable, RevisionConflict, type TaskItem } from "../src/model/types.ts";
 const newStore = () => new Store(":memory:");
+test("a project event window retains prior evidence for its cohort and stops at the report cutoff", t => {
+    const store = newStore();
+    t.after(() => store.close());
+    const earlier = Date.parse("2026-11-01T00:00:00.000Z");
+    t.mock.timers.enable({ apis: ["Date"], now: earlier });
+    const first = store.createTask("private original task", []), older = store.createTask("started earlier", []);
+    const plan = store.appendEvent(first.taskId, "plan-approved", { version: 1 });
+    store.appendEvent(older.taskId, "check-submitted", { run: "older" });
+    t.mock.timers.setTime(earlier + 1000);
+    const check = store.appendEvent(first.taskId, "check-submitted", { run: "within-window" });
+    store.appendEvent(first.taskId, "task-followup-captured", { message: "private follow-up" });
+    t.mock.timers.setTime(earlier + 2000);
+    const proof = store.appendEvent(first.taskId, "check-qualified", { run: "within-window" });
+    t.mock.timers.setTime(earlier + 3000);
+    store.appendEvent(first.taskId, "check-defect", { run: "after-cutoff" });
+    const window = { start: check.createdAt, end: proof.createdAt, asOf: proof.createdAt };
+    const kinds = ["plan-approved", "check-submitted", "check-qualified", "check-defect"];
+    const position = store.ledgerPosition();
+    const snapshot = store.projectEventWindow(window, ["check-submitted"], kinds);
+    assert.deepEqual(snapshot, { position: proof.seq, partial: false, tasks: [
+        { taskId: first.taskId, events: [plan, check, proof], partial: false },
+    ] });
+    assert.equal(store.ledgerPosition(), position);
+    assert.throws(() => store.projectEventWindow({ ...window, end: "2026-11-02T00:00:00.000Z" }, ["check-submitted"], kinds),
+        /invalid project event window/);
+});
+
+test("a project event window marks oversized and truncated histories without reading the original text", t => {
+    const store = newStore();
+    t.after(() => store.close());
+    t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-11-01T00:00:00.000Z") });
+    const task = store.createTask("bounded cohort", []);
+    const first = store.appendEvent(task.taskId, "check-submitted", { blob: "z".repeat(100_000) });
+    for (let index = 0; index < 256; index++) store.appendEvent(task.taskId, "check-qualified", { index });
+    const snapshot = store.projectEventWindow({ start: first.createdAt,
+        end: "2026-11-01T00:00:01.000Z", asOf: "2026-11-01T00:00:01.000Z" },
+    ["check-submitted"], ["check-submitted", "check-qualified"]);
+    assert.equal(snapshot.tasks[0]?.partial, true);
+    assert.equal(snapshot.tasks[0]?.events.length, 256);
+    assert.equal(snapshot.tasks[0]?.events[0]?.detail, null);
+});
+
 test("a revision carries unrevoked constraints forward", () => {
     const s = newStore();
     const t = s.createTask("fix the failing check", [
@@ -81,7 +124,7 @@ test("JSON export is readable and complete", () => {
     const s = newStore();
     const t = s.createTask("export me", [{ kind: "scope", provenance: "operator", body: "/tmp" }]);
     const dump = s.exportJson();
-    assert.equal(dump["schemaVersion"], 6);
+    assert.equal(dump["schemaVersion"], SCHEMA_VERSION);
     assert.equal((dump["task"] as unknown[]).length, 1);
     assert.equal((dump["task_item"] as unknown[]).length, 1);
     assert.ok(JSON.stringify(dump).includes(t.taskId));
@@ -217,6 +260,14 @@ test("bounded task readers return recent records without mixing tasks or changin
         assert.deepEqual(s.listEvidence(task.taskId).map(evidence => evidence.evidenceId), evidenceIds);
         assert.deepEqual(s.listEvidence(task.taskId, 2).map(evidence => evidence.evidenceId), evidenceIds.slice(-2).reverse());
         assert.equal(s.latestCursor(task.taskId), cursor);
+        const first = s.appendEvent(task.taskId, "fixture-review", { status: "approved" });
+        s.appendEvent(other.taskId, "fixture-review", { status: "approved" });
+        const cutoff = s.ledgerPosition();
+        s.appendEvent(task.taskId, "fixture-review", { status: "approved" });
+        const match = { "$.status": "approved" };
+        assert.deepEqual(s.latestEvents(task.taskId, ["fixture-review"], 1, match, cutoff), [first]);
+        assert.deepEqual(s.latestEvents(task.taskId, ["fixture-review"], 1, match, first.seq - 1), []);
+        assert.throws(() => s.latestEvents(task.taskId, ["fixture-review"], 1, match, -1), /invalid event position/);
         for (const limit of [0, -1, 1001, 1.5, NaN]) {
             assert.throws(() => s.listActions(task.taskId, limit), /read limit/);
             assert.throws(() => s.listEvidence(task.taskId, limit), /read limit/);

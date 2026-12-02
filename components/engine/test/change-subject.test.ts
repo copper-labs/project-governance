@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtempSync, rmSync, writeFileSync, renameSync, symlinkSync, mkdirSync, readFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync, renameSync, symlinkSync, mkdirSync, readFileSync, chmodSync, statSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ValidationSubject, resolveChangeScope, readSubjectSource, safeSubjectPath, subjectDigest, worktreeBytes } from "../src/change-subject.ts";
@@ -17,6 +17,73 @@ function repository() {
   git("add", "."); git("commit", "-qm", "fixture base");
   return { root, git, close: () => rmSync(root, { recursive: true }) };
 }
+
+test("worktree capture ignores a stat-only change without refreshing the repository index", () => {
+  const f = repository();
+  try {
+    const file = join(f.root, "code.ts"), index = join(f.root, ".git/index"), binary = join(f.root, "fixture.bin");
+    const quoted = 'with "quotes".bin';
+    const quotes = join(f.root, quoted);
+    writeFileSync(binary, Buffer.from([0, 10, 255]));
+    writeFileSync(quotes, Buffer.from([0, 1, 255]));
+    f.git("config", "core.fileMode", "true");
+    f.git("add", "fixture.bin", quoted);
+    f.git("commit", "-qm", "Binary input");
+    const original = readFileSync(index), timestamp = statSync(index, { bigint: true }).mtimeNs;
+    utimesSync(file, new Date(10000), new Date(10000));
+    utimesSync(binary, new Date(20000), new Date(20000));
+    utimesSync(quotes, new Date(30000), new Date(30000));
+    assert.deepEqual(resolveChangeScope(f.root, { baseRef: "HEAD" }).records, []);
+    assert.deepEqual(resolveChangeScope(f.root, { baseRef: "HEAD", paths: ["fixture.bin"] }).records.map(record => record.path), ["fixture.bin"]);
+    assert.deepEqual(readFileSync(index), original);
+    assert.equal(statSync(index, { bigint: true }).mtimeNs, timestamp);
+    chmodSync(file, 0o755);
+    writeFileSync(binary, Buffer.from([0, 11, 255]));
+    writeFileSync(quotes, Buffer.from([0, 2, 255]));
+    writeFileSync(join(f.root, "delete.txt"), "");
+    assert.deepEqual(resolveChangeScope(f.root, { baseRef: "HEAD" }).records.map(record => record.path),
+      ["code.ts", "delete.txt", "fixture.bin", quoted]);
+    assert.deepEqual(readFileSync(index), original);
+  } finally { f.close(); }
+});
+
+test("a path with a space retains its changed lines in all comparison modes", () => {
+  const f = repository();
+  try {
+    const path = "folder/a b.txt";
+    mkdirSync(join(f.root, "folder"));
+    writeFileSync(join(f.root, path), "existing\n");
+    f.git("add", path);
+    f.git("commit", "-qm", "Add spaced input");
+    const base = f.git("rev-parse", "HEAD");
+    writeFileSync(join(f.root, path), "existing\nchanged\n");
+    const ranges = [{ start: 2, end: 2 }];
+    assert.deepEqual(resolveChangeScope(f.root, { baseRef: base }).records[0]?.changed_ranges, ranges);
+    f.git("add", path);
+    assert.deepEqual(resolveChangeScope(f.root, { staged: true }).records[0]?.changed_ranges, ranges);
+    f.git("commit", "-qm", "Edit spaced input");
+    const candidateRef = f.git("rev-parse", "HEAD");
+    assert.deepEqual(resolveChangeScope(f.root, { baseRef: base, candidateRef }).records[0]?.changed_ranges, ranges);
+    f.git("config", "core.fileMode", "true");
+    chmodSync(join(f.root, path), 0o755);
+    assert.deepEqual(resolveChangeScope(f.root, { baseRef: "HEAD" }).records.map(record => record.path), [path]);
+  } finally { f.close(); }
+});
+
+test("added content resembling a patch label cannot redirect later hunks", () => {
+  const f = repository();
+  try {
+    const path = "patch-example.txt", file = join(f.root, path);
+    writeFileSync(file, "before\nsame\nlast\n");
+    f.git("add", path);
+    f.git("commit", "-qm", "Add patch example");
+    writeFileSync(file, "++ b/other.txt\nsame\n++ plain text\n");
+    const records = resolveChangeScope(f.root, { baseRef: "HEAD" }).records;
+    assert.deepEqual(records.map(record => [record.path, record.changed_ranges]), [
+      [path, [{ start: 1, end: 1 }, { start: 3, end: 3 }]],
+    ]);
+  } finally { f.close(); }
+});
 
 test("staged subjects retain captured blob bytes after both worktree and index change", () => {
   const f = repository();

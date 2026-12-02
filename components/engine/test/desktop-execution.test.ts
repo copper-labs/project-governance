@@ -64,6 +64,8 @@ test("public desktop API delivers required local context and checks the real uns
   const context = packet.result as { ready: boolean; entries: Array<{ content: string }> };
   assert.equal(context.ready, true, JSON.stringify(packet.result));
   assert.ok(context.entries.some(entry => entry.content.includes("preserve the active owner")));
+  await assert.rejects(desktopOperation(binding, request("context.read", { ...params, question: "Verify", retrieval: "none" },
+    { ...task, expectedRevision: task.expectedRevision + 1 })), /cowork-task-version-conflict/);
   await assert.rejects(desktopOperation(binding, request("context.read", { ...params, question: "Verify", retrieval: "semantic" }, task)), /request-invalid/);
 
   const savedText = "This saved instruction must only be returned by a project read.";

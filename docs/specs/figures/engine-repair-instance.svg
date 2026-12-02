@@ -1,0 +1,79 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="1004" viewBox="0 0 1280 1004" role="img" aria-labelledby="title desc"><title id="title">One repair in the knowledge graph</title><desc id="desc">Two attempts produce different candidates. Two executions of the same check fail and pass respectively. The lesson cites this evidence. A later delivery and a controlled transfer comparison have distinct records.</desc><defs><marker id="ar" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1L10 6L1 11" fill="none" stroke="#526b75" stroke-width="1.6"/></marker></defs><style>text{font-family:Arial,Helvetica,sans-serif;fill:#17323b}.h{font-size:36px;font-weight:700}.sub{font-size:17px;fill:#395865}.key{font-size:12px;letter-spacing:1.5px;font-weight:bold}.n{font-size:19px;font-weight:700}.d{font-size:15px;fill:#364f59}.rel{font-family:Menlo,monospace;font-size:14px;fill:#244754}.arrow{stroke:#526b75;stroke-width:1.8;fill:none;marker-end:url(#ar)}</style><rect width="1280" height="1004" fill="#fafbf8"/>
+<text x="40" y="56" class="h">One repair in the knowledge graph</text>
+<text x="41" y="87" class="sub">Read each arrow from its source to its target. IDs refer to exact revisions. The example uses a restored-session regression.</text>
+<rect x="40" y="115" width="1200" height="87" rx="12" fill="#ebf0f5" stroke="#c1ced8"/>
+<text x="58" y="141" class="key">PRODUCT LINEAGE  /  DECLARED BY THE OWNERS</text>
+<text x="58" y="176" class="n">Task K4</text>
+<text x="180" y="176" class="rel">— executes →</text>
+<text x="310" y="176" class="n">Plan P3</text>
+<text x="425" y="176" class="rel">— implements →</text>
+<text x="583" y="176" class="n">Spec S2</text>
+<text x="703" y="176" class="rel">— refines →</text>
+<text x="837" y="176" class="n">Requirement R1</text>
+<rect x="40" y="224" width="1200" height="335" rx="12" fill="#f0f5f2" stroke="#b8cfc3"/>
+<text x="58" y="250" class="key">REPAIR EVIDENCE  /  BOTH ATTEMPTS ADDRESS TASK K4</text>
+<rect x="60" y="279" width="199" height="76" rx="12" fill="#ffffff" stroke="#b4c9cb"/>
+<text x="75" y="309" class="n">A1 · Attempt</text>
+<text x="75" y="334" class="d">local worker</text>
+<rect x="378" y="279" width="214" height="76" rx="12" fill="#ffffff" stroke="#b4c9cb"/>
+<text x="393" y="309" class="n">C1 · Candidate</text>
+<text x="393" y="334" class="d">Partial fix</text>
+<rect x="713" y="279" width="194" height="76" rx="12" fill="#fbe8de" stroke="#b4c9cb"/>
+<text x="728" y="309" class="n">E1 · Check run</text>
+<text x="728" y="334" class="d">Failed assertion</text>
+<path d="M259 319H373" class="arrow"/>
+<text x="276" y="309" class="rel">produced</text>
+<path d="M713 319H598" class="arrow"/>
+<text x="627" y="309" class="rel">checks</text>
+<rect x="60" y="447" width="199" height="76" rx="12" fill="#ffffff" stroke="#b4c9cb"/>
+<text x="75" y="477" class="n">A2 · Attempt</text>
+<text x="75" y="502" class="d">successor worker</text>
+<rect x="378" y="447" width="214" height="76" rx="12" fill="#ffffff" stroke="#b4c9cb"/>
+<text x="393" y="477" class="n">C2 · Candidate</text>
+<text x="393" y="502" class="d">Stage verified¹</text>
+<rect x="713" y="447" width="194" height="76" rx="12" fill="#dff0e6" stroke="#b4c9cb"/>
+<text x="728" y="477" class="n">E2 · Check run</text>
+<text x="728" y="502" class="d">Passed assertion</text>
+<path d="M259 487H373" class="arrow"/>
+<text x="276" y="477" class="rel">produced</text>
+<path d="M713 487H598" class="arrow"/>
+<text x="627" y="477" class="rel">checks</text>
+<rect x="1027" y="363" width="192" height="76" rx="12" fill="#ffffff" stroke="#b4c9cb"/>
+<text x="1042" y="393" class="n">T7 · Definition</text>
+<text x="1042" y="418" class="d">restored tool list</text>
+<path d="M147 447V360" class="arrow"/>
+<text x="63" y="400" class="rel">continues</text>
+<path d="M255 447L384 357" class="arrow"/>
+<text x="258" y="385" class="rel">startsFrom</text>
+<path d="M907 317H952L1023 383" class="arrow"/>
+<text x="943" y="311" class="rel">runs</text>
+<path d="M907 486H952L1023 421" class="arrow"/>
+<text x="942" y="509" class="rel">runs</text>
+<text x="58" y="544" class="d">¹ The stage verdict also requires passing receipts for every other required check. This view shows the original regression.</text>
+<rect x="40" y="581" width="1200" height="148" rx="12" fill="#edf1f5" stroke="#bbcbd5"/>
+<text x="58" y="608" class="key">STAGE VERDICT  /  PLAN P3 REQUIRES BOTH CHECKS</text>
+<text x="58" y="648" class="n">G1 · Failed</text>
+<text x="273" y="648" class="rel">— usesRun →</text>
+<text x="496" y="648" class="n">B1 and E1</text>
+<text x="768" y="648" class="d">C1 compiled. The restored-session test failed.</text>
+<text x="58" y="691" class="n">G2 · Verified</text>
+<text x="273" y="691" class="rel">— usesRun →</text>
+<text x="496" y="691" class="n">B2 and E2</text>
+<text x="768" y="691" class="d">C2 compiled and passed the restored-session test.</text>
+<g transform="translate(0 170)">
+<rect x="40" y="581" width="1200" height="212" rx="12" fill="#f5f2eb" stroke="#d1c6ac"/>
+<text x="58" y="608" class="key">LESSON AND REUSE  /  THE SAME IDS REFER TO THE RECORDS ABOVE</text>
+<text x="58" y="649" class="n">L1 · Lesson</text>
+<text x="276" y="649" class="rel">— derivedFrom →</text>
+<text x="511" y="649" class="n">A1, A2, E1, E2</text>
+<text x="768" y="649" class="d">The reviewer cites the repair evidence.</text>
+<text x="58" y="690" class="n">D9 · Delivery</text>
+<text x="276" y="690" class="rel">— cites →</text>
+<text x="511" y="690" class="n">L1 · Lesson</text>
+<text x="768" y="690" class="d">D9 also belongsTo receiving attempt A9.</text>
+<text x="58" y="731" class="n">V1 · Comparison</text>
+<text x="276" y="731" class="rel">— evaluates →</text>
+<text x="511" y="731" class="n">L1 · Lesson</text>
+<text x="768" y="731" class="d">V1 compares held-out attempts with and without L1.</text>
+<text x="58" y="768" class="d">Each link identifies who asserted it and where its evidence lives. A delivery records what was supplied. A comparison measures benefit.</text>
+</g></svg>

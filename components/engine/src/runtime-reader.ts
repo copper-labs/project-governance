@@ -1,5 +1,7 @@
 /** Retain the existing generation while detached native work may still execute or be resumed.
  * Desktop invocation context and installed launchers share one registry and release protocol. */
+import { randomUUID } from "node:crypto";
+import { localMachineIdentity } from "./machine-identity.ts";
 import { desktopRuntimeReader } from "./desktop-runtime.ts";
 import { RuntimeGenerations } from "./runtime-generations.ts";
 import { startupHookAdmission } from "./startup-hook-admission.ts";
@@ -35,4 +37,21 @@ export function releaseRuntimeReader(reader: RuntimeReader | null, confirmedRepl
   const generations = new RuntimeGenerations(reader.registry);
   try { if (confirmedReplay) generations.releaseConfirmed(reader.token, reader.owner, reader.revision); else generations.release(reader.token, reader.owner); }
   finally { generations.close(); }
+}
+
+/** A replacement can release only exact local controller readers whose process is gone. */
+export function acquireDesktopControllerReader(registry: RuntimeGenerations, projectId: string) {
+  const machine = process.platform === "darwin" ? localMachineIdentity() : null;
+  if (!machine) return registry.acquire(`desktop:${projectId}:${randomUUID()}`);
+  const controller = /^desktop-controller:(machine:sha256:[a-f0-9]{64}):([1-9][0-9]*):[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u;
+  for (const row of registry.state().readers) {
+    const match = controller.exec(String(row.owner)), pid = Number(match?.[2]);
+    if (match?.[1] !== machine || !Number.isSafeInteger(pid) || pid < 2 || pid > 2 ** 31 - 1 ||
+        typeof row.token !== "string" || typeof row.owner !== "string" || !Number.isSafeInteger(row.revision)) continue;
+    try { process.kill(pid, 0); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ESRCH") registry.releaseConfirmed(row.token, row.owner, Number(row.revision));
+    }
+  }
+  return registry.acquire(`desktop-controller:${machine}:${process.pid}:${randomUUID()}`);
 }

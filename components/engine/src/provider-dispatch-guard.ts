@@ -1,3 +1,4 @@
+import { nativeSubscriptionIdentity } from "./provider-guard.ts";
 import { digest } from "./core.ts";
 import { readProviderAdmission, qualifiedProviderPair } from "./provider-admission.ts";
 import { providerCommand } from "./provider-command.ts";
@@ -43,6 +44,11 @@ export function validateGuardedDispatch(request: CommandRequest, directory: stri
     }
     return;
   }
+  if (bound.sourceRequest.subscriptionIdentity && nativeSubscriptionIdentity(guard.executable) !== bound.sourceRequest.subscriptionIdentity)
+    throw new Error("Native subscription account changed before dispatch");
+  if (bound.sourceRequest.promptOnly && (bound.context.status !== "not-delivered" ||
+      bound.context.reason !== "fixed-assignment-only" || request.assignment.context !== bound.sourceRequest.assignment!.context))
+    throw new Error("Prompt-only context differs from the approved assignment");
   const expected = providerCommand({ ...bound.sourceRequest, model: selected.model, effort: selected.effort,
     assignment: { ...bound.sourceRequest.assignment!, context: request.assignment.context } }, directory, guard);
   for (const key of ["operation", "provider", "stdin", "assignment", "coordination", "deadlineMs", "outputLimit", "idleTimeoutMs"] as const)

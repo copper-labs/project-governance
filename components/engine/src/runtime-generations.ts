@@ -4,10 +4,36 @@ import { dirname } from "node:path";
 import { existsSync, lstatSync, mkdirSync } from "node:fs";
 import { inspectRuntimeGeneration } from "./runtime-inspection.ts";
 import { digest, text } from "./core.ts";
+import { readDesktopStoreName } from "./desktop-application-state.ts";
 
 export const RUNTIME_MAINTENANCE_MESSAGE = "Runtime admission stopped for maintenance";
 export interface InstallationStartupReader { token:string; owner:string; revision:number; directory:string }
+export type DesktopStoreSelection = { projectId: string; name: string; digest: string; sourceDigest: string; backupDigest: string };
 const selectReaders = "SELECT token,revision,owner FROM readers ORDER BY token";
+
+function lowerRuntimeVersion(candidate: string, installed: string) {
+  const [next, ...nextPreview] = candidate.split("-"), [current, ...currentPreview] = installed.split("-");
+  const left = next!.split(".").map(BigInt), right = current!.split(".").map(BigInt);
+  for (let index = 0; index < 3; index++) if (left[index] !== right[index]) return left[index]! < right[index]!;
+  if (!nextPreview.length || !currentPreview.length) return nextPreview.length > currentPreview.length;
+  const numbers = /^\d+$/u;
+  const labels = nextPreview.join("-").split("."), prior = currentPreview.join("-").split(".");
+  for (let index = 0; index < Math.min(labels.length, prior.length); index++) {
+    const a = labels[index]!, b = prior[index]!;
+    if (a === b) continue;
+    if (numbers.test(a) && numbers.test(b)) { if (BigInt(a) !== BigInt(b)) return BigInt(a) < BigInt(b); continue; }
+    if (numbers.test(a) !== numbers.test(b)) return numbers.test(a);
+    return a < b;
+  }
+  return labels.length < prior.length;
+}
+
+type RuntimeArchiveIdentity = Pick<ReturnType<typeof inspectRuntimeGeneration>, "archiveDigest" | "runtimeVersion">;
+
+export function assertDesktopSuccessor(candidate: RuntimeArchiveIdentity, previous: RuntimeArchiveIdentity) {
+  if (candidate.archiveDigest === previous.archiveDigest) throw new Error("desktop-upgrade-successor-required");
+  if (lowerRuntimeVersion(candidate.runtimeVersion, previous.runtimeVersion)) throw new Error("desktop-upgrade-older-version");
+}
 
 /** Installation coordination only; task state and execution authority remain in their existing ledgers. */
 export class RuntimeGenerations {
@@ -16,7 +42,7 @@ export class RuntimeGenerations {
     const db = new DatabaseSync(path, { readOnly: true });
     try {
       const version = Number(db.prepare("PRAGMA user_version").get()!["user_version"]);
-      if (![1, 2, 3, 4, 5, 6, 7].includes(version)) throw new Error("Unsupported installation protocol");
+      if (![1, 2, 3, 4, 5, 6, 7, 8].includes(version)) throw new Error("Unsupported installation protocol");
       if (!db.prepare("SELECT id FROM current WHERE id=1").get()) throw new Error("Unknown installation registry");
       return db.prepare(selectReaders).all();
     } finally { db.close(); }
@@ -28,7 +54,7 @@ export class RuntimeGenerations {
     try {
       this.#db.exec("PRAGMA busy_timeout=5000; PRAGMA synchronous=FULL; BEGIN IMMEDIATE");
       const version = this.#db.prepare("PRAGMA user_version").get()!["user_version"];
-      if (![0, 1, 2, 3, 4, 5, 6, 7].includes(Number(version))) throw new Error("Unsupported installation protocol");
+      if (![0, 1, 2, 3, 4, 5, 6, 7, 8].includes(Number(version))) throw new Error("Unsupported installation protocol");
       if (version === 0) {
         if (this.#db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().length) throw new Error("Unknown installation registry");
         this.#db.exec(`CREATE TABLE current (id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL, directory TEXT, previous TEXT, written INTEGER NOT NULL);
@@ -62,23 +88,136 @@ export class RuntimeGenerations {
     try { const result = operation(); this.#db.exec("COMMIT"); return result; }
     catch (error) { try { this.#db.exec("ROLLBACK"); } catch { /* Preserve the original transaction failure. */ } throw error; }
   }
+  /** Persist a single application-owned project binding with no repository mutation. */
+  bindDesktopProject(projectId: string, repositoryIdentity: string, reader: InstallationStartupReader, initialize: () => void) {
+    this.#transaction(() => {
+      const state = this.state();
+      if (state.maintenance || reader.revision !== state.revision || !state.readers.some(row =>
+          row.token === reader.token && row.owner === reader.owner && row.revision === reader.revision))
+        throw new Error("desktop-runtime-reader-changed");
+      this.#db.exec(`CREATE TABLE IF NOT EXISTS application_projects (
+        project_id TEXT PRIMARY KEY, repository_identity TEXT NOT NULL UNIQUE
+      ) STRICT`);
+      const prior = this.desktopProjectIdentity(projectId);
+      if (prior) {
+        if (prior !== repositoryIdentity) throw new Error("desktop-project-identity-changed");
+        return;
+      }
+      if (this.desktopProjectOwner(repositoryIdentity)) throw new Error("desktop-project-already-registered");
+      if (this.#db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='desktop_legacy_readers'").get() &&
+          this.#db.prepare(`SELECT 1 FROM desktop_legacy_readers l JOIN readers r ON l.token=r.token
+            WHERE l.repository_identity=? LIMIT 1`).get(repositoryIdentity))
+        throw new Error("desktop-legacy-reader-active");
+      initialize();
+      this.#db.prepare("INSERT INTO application_projects VALUES(?,?)").run(projectId, repositoryIdentity);
+      this.#db.prepare("UPDATE current SET written=1 WHERE id=1").run();
+    });
+  }
+  /** Bind the compatibility entry's reader before it can create a legacy request or install hooks. */
+  bindLegacyDesktopReader(identity: string, reader: InstallationStartupReader) {
+    this.#transaction(() => {
+      const state = this.state();
+      if (state.maintenance || reader.revision !== state.revision || !state.readers.some(row =>
+          row.token === reader.token && row.owner === reader.owner && row.revision === reader.revision))
+        throw new Error("desktop-runtime-reader-changed");
+      if (this.desktopProjectOwner(identity)) throw new Error("desktop-application-project-required");
+      this.#db.exec(`CREATE TABLE IF NOT EXISTS desktop_legacy_readers (
+        token TEXT PRIMARY KEY REFERENCES readers(token) ON DELETE CASCADE, repository_identity TEXT NOT NULL
+      ) STRICT`);
+      this.#db.prepare("INSERT INTO desktop_legacy_readers VALUES(?,?)").run(reader.token, identity);
+    });
+  }
+  static desktopProjectOwner(path: string, identity: string): string | null {
+    const db = new DatabaseSync(path, { readOnly: true });
+    try { return this.projectOwner(db, identity); } finally { db.close(); }
+  }
+  private desktopProjectOwner(identity: string) { return RuntimeGenerations.projectOwner(this.#db, identity); }
+  private static projectOwner(db: DatabaseSync, identity: string): string | null {
+    if (!db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='application_projects'").get()) return null;
+    const row = db.prepare("SELECT project_id FROM application_projects WHERE repository_identity=?").get(identity);
+    return row ? String(row.project_id) : null;
+  }
+  desktopProjectIdentity(projectId: string): string | null {
+    if (!this.#db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='application_projects'").get()) return null;
+    const row = this.#db.prepare("SELECT repository_identity FROM application_projects WHERE project_id=?").get(projectId);
+    return row ? String(row.repository_identity) : null;
+  }
+  desktopProjects(): Array<{ projectId: string; repositoryIdentity: string }> {
+    if (!this.#db.prepare("SELECT 1 FROM sqlite_master WHERE name='application_projects' AND type='table'").get()) return [];
+    return this.#db.prepare("SELECT project_id AS projectId, repository_identity AS repositoryIdentity FROM application_projects ORDER BY project_id")
+      .all() as Array<{ projectId: string; repositoryIdentity: string }>;
+  }
+
+  desktopStoreName(projectId: string, generation = this.state().directory): string | null {
+    return readDesktopStoreName(this.#db, projectId, generation);
+  }
+
   activation(operation: string) {
     return this.#db.prepare("SELECT revision,directory FROM activations WHERE operation=?").get(operation) ?? null;
   }
   hasActivation(revision: number, directory: string) {
     return !!this.#db.prepare("SELECT 1 FROM activations WHERE revision=? AND directory=? LIMIT 1").get(revision, directory);
   }
-  activate(directory: string, expectedRevision: number, maintenanceToken?: string, operation?: string) {
+  desktopArchiveSuperseded(archive: string) {
+    return !!this.#db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='desktop_superseded_archives'").get() &&
+      !!this.#db.prepare(`SELECT 1 FROM desktop_superseded_archives WHERE archive=?
+        AND COALESCE(retry_revision,-1) <> (SELECT revision FROM current WHERE id=1)`).get(archive);
+  }
+  activate(directory: string, expectedRevision: number, maintenanceToken?: string, operation?: string, desktop = false,
+    stores: readonly DesktopStoreSelection[] = []) {
     const verified = inspectRuntimeGeneration(directory);
+    const current = desktop ? this.state().directory : null;
+    const previous = current ? inspectRuntimeGeneration(current) : null;
     return this.#transaction(() => {
       const state = this.state();
       if (state.maintenance && state.maintenance.token !== maintenanceToken) throw new Error("Installation maintenance ownership required");
       if (state.revision !== expectedRevision || state.readers.length) throw new Error("Activation requires current revision and drained readers");
       if (state.directory === verified.directory) return state;
+      if (this.desktopArchiveSuperseded(verified.archiveDigest)) throw new Error("desktop-upgrade-superseded-archive");
+      if (!desktop && (this.#hasDesktopStoreCopies(state.directory) || this.#hasDesktopStoreCopies(verified.directory)))
+        throw new Error("desktop-runtime-storage-selection-required");
+      if (desktop) {
+        if (!maintenanceToken || !operation || !previous || state.directory !== previous.directory || !state.maintenance)
+          throw new Error("Desktop replacement requires backed maintenance");
+        assertDesktopSuccessor(verified, previous);
+        // Keep the archive identity even after its extracted files are retired.
+        this.#db.exec("CREATE TABLE IF NOT EXISTS desktop_superseded_archives (archive TEXT PRIMARY KEY, retry_revision INTEGER) STRICT");
+        this.#db.prepare("INSERT OR REPLACE INTO desktop_superseded_archives VALUES(?,NULL)").run(previous.archiveDigest);
+        this.#selectDesktopStores(previous.directory, verified.directory, maintenanceToken, stores);
+      }
       this.#db.prepare("UPDATE current SET revision=revision+1,previous=directory,directory=?,written=0 WHERE id=1").run(verified.directory);
       if (operation) this.#db.prepare("INSERT INTO activations VALUES(?,?,?)").run(operation, state.revision + 1, verified.directory);
       return this.state();
     });
+  }
+  #selectDesktopStores(previous: string, candidate: string, token: string, stores: readonly DesktopStoreSelection[]) {
+    const existing = this.#db.prepare("SELECT 1 FROM sqlite_master WHERE name='desktop_store_paths' AND type='table'").get();
+    if (!existing && !stores.length) return;
+    const projects = new Set(this.desktopProjects().map(project => project.projectId));
+    const names = new Map(stores.map(store => [store.projectId, store.name]));
+    if (names.size !== stores.length || stores.some(store => !projects.has(store.projectId) || store.name !== `harness-upgrade-${token}.db` ||
+        [store.digest, store.sourceDigest, store.backupDigest].some(value => !/^sha256:[a-f0-9]{64}$/u.test(value))))
+      throw new Error("desktop-store-selection-invalid");
+    this.#db.exec(`CREATE TABLE IF NOT EXISTS desktop_store_paths (
+      generation TEXT NOT NULL, project_id TEXT NOT NULL, name TEXT NOT NULL, copy_digest TEXT NOT NULL,
+      source_digest TEXT NOT NULL, backup_digest TEXT NOT NULL, PRIMARY KEY(generation,project_id)) STRICT`);
+    this.#db.prepare("DELETE FROM desktop_store_paths WHERE generation=?").run(candidate);
+    this.#db.prepare(`INSERT INTO desktop_store_paths
+      SELECT ?,project_id,name,copy_digest,source_digest,backup_digest FROM desktop_store_paths WHERE generation=?`).run(candidate, previous);
+    const assign = this.#db.prepare("INSERT OR REPLACE INTO desktop_store_paths VALUES(?,?,?,?,?,?)");
+    for (const store of stores)
+      assign.run(candidate, store.projectId, store.name, store.digest, store.sourceDigest, store.backupDigest);
+    this.#selectStorageProtocol(candidate);
+  }
+  #hasDesktopStoreCopies(generation: string | null) {
+    return generation !== null &&
+      !!this.#db.prepare("SELECT 1 FROM sqlite_master WHERE name='desktop_store_paths' AND type='table'").get() &&
+      !!this.#db.prepare("SELECT 1 FROM desktop_store_paths WHERE generation=? LIMIT 1").get(generation);
+  }
+  #selectStorageProtocol(generation: string | null) {
+    if (!this.#db.prepare("SELECT 1 FROM sqlite_master WHERE name='desktop_store_paths' AND type='table'").get()) return;
+    // An older runtime must refuse admission while it would otherwise open a superseded task database.
+    this.#db.exec(this.#hasDesktopStoreCopies(generation) ? "PRAGMA user_version=8" : "PRAGMA user_version=7");
   }
   acquire(owner: string, maintenanceToken?: string) {
     return this.#acquire(owner,maintenanceToken,false);
@@ -132,6 +271,11 @@ export class RuntimeGenerations {
   release(token: string, owner: string) {
     if (this.#db.prepare("DELETE FROM readers WHERE token=? AND owner=?").run(token, owner).changes !== 1) throw new Error("Runtime reader ownership mismatch");
   }
+  /** Recovery verified that the reserved native check never obtained its execution claim. */
+  releaseUnstartedCheck(id: string) {
+    if (!/^[a-f0-9-]{36}$/u.test(id)) throw new Error("Invalid check reservation");
+    this.#db.prepare("DELETE FROM readers WHERE owner=?").run(`check:${id}`);
+  }
   /** A cooperating chat releases its reservation, never another command's runtime access. */
   relinquishStartupReader(reader: InstallationStartupReader, expectedCurrent: {revision:number;directory:string} = reader) {
     if (!/^startup-task:sha256:[a-f0-9]{64}$/u.test(reader.owner)) throw new Error("Startup reader required");
@@ -172,14 +316,20 @@ export class RuntimeGenerations {
       return true;
     });
   }
-  rollback(expectedRevision: number, maintenanceToken?: string, operation?: string, legacy = false) {
+  rollback(expectedRevision: number, maintenanceToken?: string, operation?: string, legacy = false, maintenanceOwner?: string) {
     return this.#transaction(() => {
       const state = this.state();
-      if (state.maintenance && state.maintenance.token !== maintenanceToken) throw new Error("Installation maintenance ownership required");
+      if (state.maintenance?.token !== maintenanceToken || maintenanceOwner !== undefined && state.maintenance?.owner !== maintenanceOwner)
+        throw new Error("Installation maintenance ownership required");
       if (maintenanceToken) this.assertNoRepair(maintenanceToken);
       if (state.revision !== expectedRevision || state.readers.length || state.written || (!state.previous && !(legacy && operation && state.maintenance))) throw new Error("Rollback unavailable; drain and forward-repair after writes");
       if (state.previous) inspectRuntimeGeneration(state.previous);
+      if (state.directory && this.#db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='desktop_superseded_archives'").get()) {
+        const archive = inspectRuntimeGeneration(state.directory).archiveDigest;
+        this.#db.prepare("INSERT OR REPLACE INTO desktop_superseded_archives VALUES(?,?)").run(archive, state.revision + 1);
+      }
       this.#db.prepare("UPDATE current SET revision=revision+1,directory=previous,previous=NULL,written=0 WHERE id=1").run();
+      this.#selectStorageProtocol(state.previous);
       if (operation) this.#db.prepare("INSERT INTO activations VALUES(?,?,?)").run(operation, state.revision + 1, state.previous);
       return this.state();
     });

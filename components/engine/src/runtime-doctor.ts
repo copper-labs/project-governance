@@ -35,7 +35,8 @@ export function runtimeDoctor(workspace: string, registry: string) {
     if (!stat.isFile() || stat.isSymbolicLink() || realpathSync(registry) !== registry) throw new Error("Invalid registry path");
     database = new DatabaseSync(registry, { readOnly: true });
     database.exec("PRAGMA busy_timeout=1000; BEGIN");
-    if (database.prepare("PRAGMA user_version").get()?.user_version !== 7) throw new Error("Unsupported installation protocol");
+    if (![7, 8].includes(Number(database.prepare("PRAGMA user_version").get()?.user_version)))
+      throw new Error("Unsupported installation protocol");
     const current = database.prepare("SELECT revision,directory,written FROM current WHERE id=1").get();
     if (!current || !Number.isSafeInteger(current.revision) || Number(current.revision) < 0 || ![0, 1].includes(Number(current.written)) ||
         (current.directory !== null && typeof current.directory !== "string")) throw new Error("Invalid installation selection");
