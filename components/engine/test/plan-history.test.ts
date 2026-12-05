@@ -1,3 +1,4 @@
+import { ValidationSubject, resolveChangeScope } from "../src/change-subject.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -199,4 +200,38 @@ test("portable historical metadata binds check items and the entire specificatio
     if (previousState === undefined) delete process.env.XDG_STATE_HOME; else process.env.XDG_STATE_HOME = previousState;
     rmSync(f.directory, { recursive: true, force: true });
   }
+});
+
+test("staged plan scan preserves blocking findings on batch misses and ignores unstaged replacements", () => {
+  const f = fixture();
+  try {
+    writeFileSync(join(f.root, path), f.current().content + "\n```governance-plan\n{}\n```\n");
+    for (let i = 0; i < 65; i++) writeFileSync(join(f.root, "docs/exec-plans", i + ".md"), "# Old prose plan\n");
+    f.git("add", "docs/exec-plans");
+    writeFileSync(join(f.root, path), "# Existing plain plan\n");
+    const scope = resolveChangeScope(f.root, { staged: true });
+    const subject = new ValidationSubject(f.root, scope);
+    const sizes: number[] = [];
+    const readBatch = subject.readBatch.bind(subject);
+    subject.readBatch = paths => {
+      const result = readBatch(paths);
+      sizes.push(paths.length);
+      if (paths.includes(path)) assert.deepEqual(result.get(path), subject.read(path));
+      result.set(paths[0]!, "index-byte-limit");
+      return result;
+    };
+    const ordinary = checkStructuredPlans(subject, scope);
+    assert.deepEqual(sizes, [64, 2]);
+    assert.ok(ordinary.some(finding => finding.rule_id === "implementation-plan.proof-invalid" && finding.path === path));
+    let calls = 0;
+    subject.readBatch = () => { calls++; return new Map(); };
+    assert.deepEqual(checkStructuredPlans(subject, scope), ordinary);
+    assert.equal(calls, 2);
+    const all = resolveChangeScope(f.root, { all: true });
+    const live = new ValidationSubject(f.root, all);
+    let allReads = 0;
+    live.readBatch = () => { allReads++; return new Map(); };
+    assert.deepEqual(checkStructuredPlans(live, all), []);
+    assert.equal(allReads, 0);
+  } finally { rmSync(f.directory, { recursive: true, force: true }); }
 });

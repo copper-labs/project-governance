@@ -14,6 +14,10 @@ summary: Defines focused, impact-aware validation for the package runtime and it
 Validation should prove the change just made. It should not repeatedly run unrelated checks merely
 because they exist.
 
+For a staged or committed Markdown change, the documentation check reads implementation plans
+in bounded groups from the captured Git objects. It still checks each declaration and its
+applicable proof. An unavailable batch entry goes through the ordinary checked file reader.
+
 ## Normal Change Loop
 
 1. Plan a bounded implementation batch that delivers an observable behavior or outcome.
