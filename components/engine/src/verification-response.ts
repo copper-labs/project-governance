@@ -7,6 +7,11 @@ export interface VerificationProject { project: string; environment: Verificatio
 export function identifier(value: unknown): value is string {
   return typeof value === "string" && /^[A-Za-z0-9][A-Za-z0-9_./:@+=-]{0,511}$/u.test(value);
 }
+/** Service-assigned object versions are opaque. Preserve their exact text for receipt matching. */
+function validObjectVersion(value: unknown): boolean {
+  return value === null || (typeof value === "string" && value.length > 0 &&
+    Buffer.byteLength(value, "utf8") <= 1024 && !/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(value));
+}
 const commit = (v: unknown) => typeof v === "string" && !/^0+$/u.test(v) && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u.test(v);
 const digest = (v: unknown) => typeof v === "string" && /^sha256:[a-f0-9]{64}$/u.test(v);
 const prose = (v: unknown) => v === null || (typeof v === "string" && v.length <= 1024 && !/[\p{Cc}\p{Cf}]/u.test(v));
@@ -37,7 +42,7 @@ export function verifyObservation(value: unknown, binding: VerificationProject, 
     if (row.receipt !== null) {
       const receipt = fields(row.receipt,["id","producer","reportDigest","objectVersion"]);
       requireValid(identifier(receipt.id) && identifier(receipt.producer) && digest(receipt.reportDigest)
-        && (receipt.objectVersion === null || identifier(receipt.objectVersion)));
+        && validObjectVersion(receipt.objectVersion));
     }
     requireValid(row.state !== "accepted" || row.receipt !== null);
     requireValid(r.state !== "accepted" || row.state === "accepted");

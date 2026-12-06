@@ -20,6 +20,19 @@ test("acceptance requires an exact current qualified observation with original r
     assert.equal(code, 1);
   }
 });
+test("receipt object versions preserve opaque provider identifiers", () => {
+  const observation = (objectVersion: unknown) => ({
+    ...good, checks: [{ ...good.checks[0], receipt: { ...receipt, objectVersion } }]
+  });
+  for (const value of [".v1", "_v2", "-version/+", "é".repeat(512), null]) {
+    assert.equal(verifyObservation(observation(value),binding,"status","c1",null),0);
+    assert.equal(verifyObservation(observation(value),binding,"verify","c1",head),0);
+  }
+  for (const value of ["", 42, {}, "é".repeat(513), "bad\nversion", "\ud800"]) {
+    assert.throws(() => verifyObservation(observation(value),binding,"status","c1",null));
+  }
+  assert.throws(() => verifyObservation({ ...good, selection:{ ...selection,candidate:".v1" } },binding,"status",undefined,head));
+});
 test("malformed state enums cannot count as a successful status read", () => {
   for (const bad of [{ ...good, state:["pending"] }, { ...good, checks:[{...good.checks[0],state:["accepted"]}] }])
     assert.throws(() => verifyObservation(bad,binding,"status","c1",null));
