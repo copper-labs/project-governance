@@ -11,11 +11,11 @@ If the launcher is missing, follow the repository’s contributor guide to insta
 
 ## Verify a developer change
 
-1. For missing enrollment or an unrecognized provider, follow the **Release verification** link in the project’s contributor guide. Use the service owner’s version-matched installer and sign in with your own contributor account. Setup is once per Mac. If the project supplies no link, ask its maintainer for the official installer. Keep sign-in codes in the user’s terminal.
+1. If enrollment is missing or the CLI cannot authenticate the provider or bind the checkout, follow the **Release verification** link in the project’s contributor guide. Use the service owner’s version-matched installer and sign in with your own contributor account. Install once per Mac user. If setup already ran, check that the provider supports this repository and runtime version. If the project supplies no link, ask its maintainer for the official installer. Keep sign-in codes in the user’s terminal.
 2. Run the doctor command again. A reply with `status: "ready"` and `kind: "developer"` confirms local setup. For an agent running a checkout-wide check, use the current task that covers this checkout. In Claude Code use the same `HARNESS_SESSION` that created or resumed the task.
 3. Run `"$pg" verify`. It checks the current **committed** source in the foreground and reads back the service receipt. Report the check, commit, result and receipt ID. A developer can verify a commit before pushing it.
 
-After an interruption, look up the exact commit from the run with `"$pg" verify status --candidate FULL_COMMIT_ID`. Read the returned `state`: a successful status lookup can retrieve a failed check or a missing receipt. For an unknown submission, inspect status before repeating work. If authentication expired, renew the contributor session.
+After an interruption, look up the exact commit from the run with `"$pg" verify status --candidate FULL_COMMIT_ID`. Read the returned `state`. A successful status lookup can retrieve a failed check or a missing receipt. For an unknown submission, inspect status before repeating work. If authentication expired, renew the contributor session.
 
 ## Verify a protected release
 
