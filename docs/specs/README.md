@@ -5,7 +5,7 @@ type: guide
 status: current
 owner: project-governance
 created: 2026-02-16
-updated: 2026-10-05
+updated: 2026-12-05
 summary: Active specifications for the package runtime, KMP surface validation, change narratives, and durable documentation.
 ---
 
@@ -13,6 +13,7 @@ summary: Active specifications for the package runtime, KMP surface validation, 
 
 | Specification | Purpose |
 | --- | --- |
+| [Release verification connector](release-verification-connector.md) | Proposed optional connection to a project verifier with independent result readback |
 | [Optional computer use and combined visual testing](engine-optional-computer-use-testing.md) | Proposed local Holo grounding, optional-tool behavior and realistic Decisions checkpoint experiments with independent truth |
 | [Decision providers and image evaluation](engine-decision-providers-and-image-evaluation.md) | Approved 4.2 provider interchangeability and reusable supplied-image evaluation through the existing decision runtime; implementation and live qualification remain separate |
 | [Next major verification and semantic review](engine-4-verification-feedback.md) | Accepted complete workflow proof, multilingual JEV review, early focused checks and known-fault detection through existing owners |

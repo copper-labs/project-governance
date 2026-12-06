@@ -5,11 +5,13 @@ type: guide
 status: current
 owner: project-governance
 created: 2026-02-16
-updated: 2026-10-06
+updated: 2026-12-05
 summary: Active and completed execution plans for the current source repository.
 ---
 
 # Execution Plans
+
+[Release verification connector](deferred/2026-12-05-release-verification-connector.md) is awaiting design approval.
 
 Active plans are short-lived work records. Completed plans retain concise source closeout context;
 Git remains the implementation history and recovery mechanism.
