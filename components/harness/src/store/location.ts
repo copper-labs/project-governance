@@ -14,6 +14,9 @@ export function defaultDbPath(cwd: string, deadlineAt?: number): string {
     const r = identityGit(cwd, ["rev-parse", "--git-common-dir"], deadlineAt);
     return r.status === 0 ? join(isAbsolute(r.stdout.trim()) ? r.stdout.trim() : resolve(cwd, r.stdout.trim()), "harness", "harness.db") : resolve(cwd, ".harness", "harness.db");
 }
+export function filesystemLocator(st: { dev: number; ino: number; birthtimeMs: number }): string {
+    return `fs:${st.dev}:${st.ino}:${st.birthtimeMs}`;
+}
 export interface WorkContext {
     worktree: string;
     branch: string | null;
@@ -25,7 +28,7 @@ export function workContext(cwd: string, deadlineAt?: number): WorkContext {
     const worktree = realpathSync(top.status === 0 ? top.stdout.trim() : cwd);
     const st = statSync(admin.status === 0 ? admin.stdout.trim() : worktree);
     // The local filesystem identity survives path moves and changes on checkout recreation.
-    return { worktree, branch: branch.status === 0 ? branch.stdout.trim() : null, locator: `fs:${st.dev}:${st.ino}:${st.birthtimeMs}` };
+    return { worktree, branch: branch.status === 0 ? branch.stdout.trim() : null, locator: filesystemLocator(st) };
 }
 /** Missing host identity is unknown. A subprocess PID is never a conversation identity. */
 export function sessionId(explicit?: string): string | null {

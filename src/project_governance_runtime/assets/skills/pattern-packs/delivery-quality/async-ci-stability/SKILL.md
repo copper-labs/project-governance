@@ -41,3 +41,5 @@ security/process-isolation, scheduled-reconciliation, or operator-requested boun
 ## Evidence
 
 Report changed targets, gate mapping, commands, pass/fail results, fixes, skipped checks with reasons, residual risks, and ready/not-ready recommendation.
+
+For an enrolled compiled runtime, use `verify --help` to put the change through the project verifier and read its receipt.

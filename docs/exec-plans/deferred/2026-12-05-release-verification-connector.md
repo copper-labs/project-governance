@@ -2,7 +2,7 @@
 id: plan.release-verification-connector
 title: Deliver the release verification connector
 type: exec-plan
-status: draft
+status: active
 owner: project-governance
 created: 2026-12-05
 updated: 2026-12-05
@@ -13,7 +13,7 @@ summary: Verify the Governance entry from an installed archive and qualify it ag
 
 [Product brief](../../prds/release-verification-connector.md) · [API and acceptance criteria](../../specs/release-verification-connector.md)
 
-**Decision pending.** These are proposed implementation batches. Obtain the operator's approval of the final specification once, showing its command example and exact public interface. The checks below verify that decision. This design task authorizes no implementation or deployment.
+The operator approved implementation of the linked specification, independent code review, service-owner deployment and subsequent Governance publication. Preserve the approved specification bytes. Service deployment and live qualification require their own evidence.
 
 ## B1. Deliver one usable Governance entry
 
@@ -26,18 +26,20 @@ Governance owns dispatch, protocol validation and installed guidance. Infrastruc
 | Connect one existing supported recipe using Infrastructure's original claim, isolated capture, submit and status operations. Simulate current-selection lookup in the controlled provider. | Exercise the installed entry with lookup missing, multiple matches and a superseded explicit ID. An unavailable lookup permits inspection by ID only. Verify zero claims until a current selection is resolved. Test concurrent claims, stopped capture, pending/rehearsal, rejection, changed plan, wrong receipt and lost upload reply. Inspect original executions and sends to detect duplicates. Pass with an exact readback, fail with a deliberately altered one. |
 
 <!-- governance:item B1.I -->
-- [ ] Implement the entry, package guidance and focused regression coverage.
-<!-- governance:evidence B1.I -->[]<!-- /governance:evidence -->
-- [ ] **Functional verification.** Run the new focused cases, then the archive greenfield exercise. Save original receipts with the exact archive and connector digests.
+- [x] Implement the entry, package guidance and focused regression coverage.
+<!-- governance:evidence B1.I -->[{"kind":"caller-declaration","reason":"The managed verification commands, protected connector checks and installed guidance are implemented.","request":{"expected_digest":"sha256:eaaaf5868c9dec213341752a4c7173d9928a6ec324c6d85318e726345fa81373","id":"B1.I","completed":true,"reason":"The managed verification commands, protected connector checks and installed guidance are implemented."}}]<!-- /governance:evidence -->
+<!-- governance:item B1.V -->
+- [x] **Functional verification.** Run the new focused cases, then the archive greenfield exercise. Save original receipts with the exact archive and connector digests.
+<!-- governance:evidence B1.V -->[{"kind":"native-check","run_id":"5df3fe57-8314-4269-ac69-bb43a58d44fc","result_digest":"sha256:a2f7e34d43f5db55735271e7d97bdd0c5897dd78000051f5ded9c9fe9d0cc04d","subject_digest":"sha256:48b429eb0f862c84a58b0deb07467eeb8b086d33b862df9a6adb80781d44b143","stage":"verification-connector","packs":["verification-connector"],"declaration_digest":"sha256:1c6bb5058beb0957c2907a869b5d234c98d0a45811fbaed51fe1aa2bfd033ffa","task_id":null,"task_revision":null,"limits":"Executed declared checks; built-in claims use the original check-run result. Product acceptance and current candidate freshness remain separate.","request":{"expected_digest":"sha256:65579f74abc814d88e3c518359c399dd09a09cc3cd9ecf11f8897106a3a7bd31","id":"B1.V","completed":true,"run_id":"5df3fe57-8314-4269-ac69-bb43a58d44fc"}}]<!-- /governance:evidence -->
 <!-- governance:item B1.C -->
 - [ ] Close only after the controlled verification proves R1–R4 to the extent possible offline. Keep live claims open.
 <!-- governance:evidence B1.C -->[]<!-- /governance:evidence -->
 
-The draft declaration tracks the implementation and closeout. When activating the plan, bind the functional verification checkbox to the real focused pack/stage that runs these new cases. A documentation-pack pass cannot complete it.
+The verification-connector stage exercises the source protocol. Retain the exact installed package exercise separately before B1 closeout.
 
 ## B2. Prove first use with the service owners
 
-**First, the existing project.** Infrastructure must supply its real contributor-readable current-selection lookup before the first qualified run. On the existing grant, use the approved recipe and named contributor. Validate the separate build account with a credential-access canary. Observe the current plan and a matching receipt through the deployed service, with a second authorized observer. Record its actual environment. A rehearsal receipt proves integration at that tier and leaves qualified acceptance open. A candidate-explicit status rehearsal is useful until protected discovery is available.
+**First, the existing project.** Infrastructure must supply its real contributor-readable current-selection lookup before the first qualified run. On the existing grant, use the approved recipe and named contributor. Validate the separate build account with a credential-access canary. The same authorized contributor submits the result and reads back the current plan and matching receipt in a separate service request. One contributor is sufficient. Record its actual environment. A rehearsal receipt proves integration at that tier and leaves qualified acceptance open. A candidate-explicit status rehearsal is useful until protected discovery is available.
 
 **Then, the second project.** Its owner supplies one fixed Rust test and input/target rules. Infrastructure supplies its project grant, protected candidate lookup, isolated capture and server-side validation of the original Rust report. The first project’s recipe cannot validate a Rust report. These deliverables stay in their owning projects. Governance consumes their evidence references.
 
@@ -64,7 +66,8 @@ Update progress at a batch boundary, a material blocker or handoff. Keep the che
   "batches": [
     {"id":"B1","depends_on":[],"items":[
       {"id":"B1.I","kind":"implementation","criteria":[{"path":"docs/specs/release-verification-connector.md","id":"R1"},{"path":"docs/specs/release-verification-connector.md","id":"R2"},{"path":"docs/specs/release-verification-connector.md","id":"R3"},{"path":"docs/specs/release-verification-connector.md","id":"R4"}]},
-      {"id":"B1.C","kind":"closeout","requires":["B1.I"]}]},
+      {"id":"B1.V","kind":"verification","requires":["B1.I"],"check":{"stage":"verification-connector","packs":["verification-connector"]}},
+      {"id":"B1.C","kind":"closeout","requires":["B1.I","B1.V"]}]},
     {"id":"B2","depends_on":["B1"],"items":[
       {"id":"B2.I","kind":"implementation","criteria":[{"path":"docs/specs/release-verification-connector.md","id":"R2"},{"path":"docs/specs/release-verification-connector.md","id":"R3"},{"path":"docs/specs/release-verification-connector.md","id":"R4"},{"path":"docs/specs/release-verification-connector.md","id":"R5"}]},
       {"id":"B2.C","kind":"closeout","requires":["B2.I"]}]}

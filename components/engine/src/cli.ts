@@ -22,6 +22,7 @@ import { archiveLegacyHistory, inspectLegacyHistoryArchive } from "./legacy-hist
 import { runtimeMaintenanceCommand } from "./runtime-maintenance-command.ts";
 import { workflowDiagnoseCommand } from "./workflow-diagnose.ts";
 import { withDecisionCancellation } from "./decision-cancellation.ts";
+import { verificationCommand } from "./verification-command.ts";
 import { decisionDoctor } from "./decision-doctor.ts";
 import { PROVIDER_COMMANDS, providerJobCommand } from "./provider-job-command.ts";
 import { resourceMaintenance } from "./resource-maintenance.ts";
@@ -198,8 +199,10 @@ Checks:
   implementation-plan update --path <plan> --request <json> [--staged|--base-ref <ref>]
   task-facts --session <exact-session-id>
   lint setup [--root <path>] [--include-dependencies] [--apply --plan-digest <digest>]
-  doctor --capability lint
-  release-evaluation report --manifest <json> [--format json|markdown]
+  verify [status] [--candidate ID]     Verify a project change and read its service receipt
+  verify --help                       Installed verification guide and onboarding
+  doctor --capability lint|verify
+  release-evaluation report --manifest <json> [--format json|markdown]   Governance runtime comparison
   release-evaluation capture --request <json> --output-directory <outside-checkout>
   check-output --run <id> [--log-pilot deterministic|jev]
   check-status --run <run-id> [--full] | check-cancel --run <run-id>
@@ -231,6 +234,7 @@ Use the owning command contract for structured request fields.
   --help, -h, help           Show this help without opening project state`);
       return 0;
     }
+    if (command === "verify") return verificationCommand(args.slice(1));
     if (command === "cowork") {
       try { console.log(JSON.stringify(await coworkCommand(args.slice(1), process.cwd()))); return 0; }
       catch (error) {
@@ -298,6 +302,7 @@ Use the owning command contract for structured request fields.
         const result = runtimeDoctor(process.cwd(), registry);
         console.log(JSON.stringify(result)); return result.status === "passed" ? 0 : 1;
       }
+      if (values.capability === "verify" && !values.registry) return verificationCommand([], true);
       if (values.capability === "decisions" && !values.registry) {
         const result = decisionDoctor(realpathSync(process.cwd()));
         console.log(JSON.stringify(result)); return result.status === "passed" ? 0 : 1;

@@ -126,6 +126,12 @@ standard_skills:
     category: review
     path: .governance/runtime/skills/qa-review/SKILL.md
     description: Review testing strategy, coverage, validation evidence, and residual QA risk.
+  - id: release-verification
+    category: release
+    path: .governance/runtime/skills/release-verification/SKILL.md
+    description: Put a change through verification, publish checks, inspect CI results and confirm release verification.
+    applicability:
+      task_terms: [CI, verification, publish checks, release verification, put this change through verification]
   - id: release-readiness-review
     category: release
     path: .governance/runtime/skills/release-readiness-review/SKILL.md

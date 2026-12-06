@@ -1,0 +1,114 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { verifyObservation } from "../src/verification-response.ts";
+import { managedCommandEffect } from "../src/runtime-invocation.ts";
+
+const head = "1".repeat(40), digest = "sha256:" + "2".repeat(64);
+const binding = { project: "fixture", environment: "qualified" } as const;
+const selection = { project: "fixture", candidate: "c1", base: head, head, tested: head, planDigest: digest };
+const receipt = { id: "r1", producer: "fixture", reportDigest: digest, objectVersion: "v1" };
+const good = { version: 1, state: "accepted", current: true, environment: "qualified", selection,
+  checks: [{ id: "c", state: "accepted", receipt }], reason: null, next: null };
+test("acceptance requires an exact current qualified observation with original receipts", () => {
+  assert.equal(verifyObservation(good, binding, "verify", "c1", head), 0);
+  for (const patch of [{ current: false }, { environment: "rehearsal" }, { checks: [] },
+    { checks: [{ id: "c", state: "accepted", receipt: null }] }, { checks: [...good.checks,...good.checks] },
+    { selection: { ...selection, project: "other" } }, { selection: { ...selection, candidate: "other" } },
+    { selection: { ...selection, head: "3".repeat(40) } }, { state: "invented" }, {selection:{...selection,base:"0".repeat(40)}}, {state:"superseded",current:true}]) {
+    let code: number;
+    try { code = verifyObservation({ ...good,...patch }, binding, "verify", "c1", head); } catch { code = 1; }
+    assert.equal(code, 1);
+  }
+});
+test("malformed state enums cannot count as a successful status read", () => {
+  for (const bad of [{ ...good, state:["pending"] }, { ...good, checks:[{...good.checks[0],state:["accepted"]}] }])
+    assert.throws(() => verifyObservation(bad,binding,"status","c1",null));
+});
+
+test("a pending historical readback can be inspected without executing", () => {
+  const pending = { ...good, state: "pending", current: false, checks: [{id:"c", state:"pending", receipt:null}] };
+  assert.equal(verifyObservation(pending, binding, "status", "c1", null), 0);
+  assert.equal(verifyObservation(pending, binding, "verify", "c1", head), 1);
+  assert.equal(managedCommandEffect("verify",["status","--candidate","c1"]),"read");
+  assert.equal(managedCommandEffect("verify",["--help"]),"read");
+  assert.equal(managedCommandEffect("verify",[]),"write");
+});
+
+import { chmodSync, mkdtempSync, statSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { enrolledConnector } from "../src/verification-registration.ts";
+import { fileDigest } from "../src/core.ts";
+import { permitsCheck } from "../src/verification-task.ts";
+import type { Task } from "../../harness/src/model/types.ts";
+import { dispatchVerification } from "../src/verification-command.ts";
+
+test("the pinned transport submits once, omits ambient credentials and never retries an uncertain reply", async t => {
+  const directory = mkdtempSync(join(tmpdir(),"verify-transport-"));
+  t.after(() => rmSync(directory,{recursive:true,force:true}));
+  const executable = join(directory,"connector");
+  const setup = { ...binding, registry: "fixture", executable };
+  const out = t.mock.method(console,"log",() => {});
+  for (const mode of ["success","missing","interrupted"]) {
+    const body = mode === "success" ? JSON.stringify(good) : mode === "missing" ? "broken" : "";
+    writeFileSync(executable, "#!/bin/sh\n/bin/cat >> requests\n/usr/bin/env > environment\n/usr/bin/head -c 600000 /dev/zero >&2\n" +
+      "printf '%s' '" + body + "'\nexit " + (mode === "interrupted" ? "1" : "0") + "\n",{mode:0o700});
+    const code = await dispatchVerification(setup,directory,"verify","c1",head);
+    assert.equal(code,mode === "success" ? 0 : 1);
+    if (mode !== "success") assert.equal(JSON.parse(String(out.mock.calls.at(-1)?.arguments[0])).state,"unknown");
+  }
+  const request = JSON.stringify({version:1,operation:"verify",workspace:directory,candidate:"c1"});
+  assert.equal(readFileSync(join(directory,"requests"),"utf8"),request.repeat(3));
+  assert.doesNotMatch(readFileSync(join(directory,"environment"),"utf8"),/AWS_|GOVERNANCE_|NODE_OPTIONS|JEV_TOKEN/);
+});
+
+test("interruption stops the original connector and reports an unknown submission", async t => {
+  const dir = mkdtempSync(join(tmpdir(),"verify-interrupt-"));
+  t.after(() => rmSync(dir,{recursive:true,force:true}));
+  const executable = join(dir,"connector"), pidFile = join(dir,"started");
+  writeFileSync(executable,"#!/bin/sh\n/bin/cat >/dev/null\nprintf '%s' \"$$\" > started\nexec /bin/sleep 30\n",{mode:0o700});
+  const output = t.mock.method(console,"log",() => {});
+  const controller = new AbortController();
+  const pending = dispatchVerification({...binding,registry:"fixture",executable},dir,"verify","c1",head,controller.signal);
+  let pid = 0;
+  try {
+    for (let n = 0; n < 100 && !pid; n++) {
+      await new Promise(resolve => setTimeout(resolve,20));
+      try { pid = Number(readFileSync(pidFile,"utf8")); } catch { /* Worker has not published its PID yet. */ }
+    }
+    assert.ok(pid > 0);
+  } finally { controller.abort(); }
+  assert.equal(await pending,1);
+  assert.equal(JSON.parse(String(output.mock.calls.at(-1)?.arguments[0])).state,"unknown");
+  for (let i = 0; i < 100; i++) {
+    try { process.kill(pid,0); } catch (e) { assert.equal((e as NodeJS.ErrnoException).code,"ESRCH"); return; }
+    await new Promise(resolve => setTimeout(resolve,20));
+  }
+  assert.fail("Connector still alive after cancellation");
+});
+
+test("enrollment binds one project, checkout identity and executable pin", t => {
+  const dir = mkdtempSync(join(tmpdir(),"verify-registration-"));
+  t.after(() => rmSync(dir,{recursive:true,force:true}));
+  const executable = join(dir,"connector");
+  writeFileSync(executable,"#!/bin/sh\nexit 1\n",{mode:0o700});
+  const stats = statSync(dir,{bigint:true});
+  const raw = {version:1,workspace:dir,workspaceDevice:String(stats.dev),workspaceInode:String(stats.ino),
+    registry:"/fixture/registry",project:"fixture",environment:"rehearsal",sha256:fileDigest(executable)};
+  assert.equal(enrolledConnector(raw,dir,executable).environment,"rehearsal");
+  for (const patch of [{sha256:digest},{workspaceInode:"0"},{workspace:"/other"},{registry:"relative"},{endpoint:"arbitrary"},{version:2}])
+    assert.throws(() => enrolledConnector({...raw,...patch},dir,executable));
+  chmodSync(executable,0o600);
+  assert.throws(() => enrolledConnector(raw,dir,executable));
+});
+
+test("a file-scoped task may verify its changed file and cannot verify an unrelated candidate",() => {
+  const root = process.cwd(), path = join(root,"README.md");
+  const task:Task = {taskId:"fixture",version:1,supersedes:null,outcome:"edit documentation",status:"open",createdAt:"",
+    worktree:root,branch:null,parentTask:null,parentVersion:null,parentCheckpoint:null,session:"example",mode:"implement",
+    items:[{seq:1,kind:"scope",body:path,provenance:"operator",revoked:false}]};
+  assert.equal(permitsCheck(task,root,[path]),true);
+  assert.equal(permitsCheck(task,root,[path,join(root,"LICENSE")]),false);
+  task.items.push({seq:2,kind:"constraint",body:"deny:check",provenance:"operator",revoked:false});
+  assert.equal(permitsCheck(task,root,[path]),false);
+});

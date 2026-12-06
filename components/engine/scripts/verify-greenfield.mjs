@@ -45,6 +45,16 @@ export async function verifyGreenfield(packageRoot, archive, { live = false } = 
   try {
     const installed = await initializeGreenfield(packageRoot, archive, { temporary, workspace, registry, cli, environment, preload, calls, invoke, write, live });
     ({ launcher, hooks } = installed);
+    for (const hostFile of ['AGENTS.md','CLAUDE.md','GEMINI.md']) {
+      assert.match(readFileSync(join(workspace,hostFile),'utf8'), /verify --help/u);
+    }
+    const guide = run(launcher,['verify','--help']);
+    assert.equal(guide.status,0);
+    assert.match(guide.stdout,/verify status --candidate/u);
+    assert.equal(invoke(launcher,['doctor','--capability','verify'],undefined,1).state,'blocked');
+    assert.equal(invoke(launcher,['verify'],undefined,1).state,'blocked');
+    assert.equal(invoke(launcher,['verify','status','--candidate','example-42'],undefined,1).state,'blocked');
+    assert.match(invoke(launcher,['skill-read','--path','catalog.yaml']).content,/put this change through verification/iu);
     const { profile, saveProfile } = installed;
     const largeEvidence = writeLargeEvidence(write);
     event = { session_id: 'greenfield-host', turn_id: 'initial-task', hook_event_name: 'UserPromptSubmit',

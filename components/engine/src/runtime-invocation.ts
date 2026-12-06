@@ -20,6 +20,7 @@ const writeCommands = new Set([...COMMAND_RECOVERY_COMMANDS, "evaluate", "lint-a
 export function managedCommandEffect(command: string, args: readonly string[] = []): "read" | "write" | null {
   if (["--help", "-h", "help"].includes(command)) return "read";
   if (command === "cowork") return args.length === 1 ? coworkEffect(args[0]) : null;
+  if (command === "verify") return args[0] === "status" || args[0] === "--help" ? "read" : "write";
   if (command === "task-facts") return "read";
   if (command === "release-evaluation" && args[0] === "capture") return "write";
   if (command === "context-index") return "write";

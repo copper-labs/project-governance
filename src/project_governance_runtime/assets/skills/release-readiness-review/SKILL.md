@@ -54,3 +54,5 @@ released artifacts to that content.
 Report candidate and artifact identifiers, checks run, smoke or post-deploy evidence, observability
 proof or gaps, omitted proof, approvals, publication readback, residual risks, and the
 release-readiness verdict using the shared review finding schema.
+
+For an enrolled compiled runtime, use `verify --help` to put the change through the project verifier and read its receipt.

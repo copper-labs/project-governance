@@ -11,7 +11,7 @@ summary: Active and completed execution plans for the current source repository.
 
 # Execution Plans
 
-[Release verification connector](deferred/2026-12-05-release-verification-connector.md) is awaiting design approval.
+[Release verification connector](deferred/2026-12-05-release-verification-connector.md) tracks source qualification and service deployment.
 
 Active plans are short-lived work records. Completed plans retain concise source closeout context;
 Git remains the implementation history and recovery mechanism.

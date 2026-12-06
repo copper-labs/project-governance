@@ -1,0 +1,10 @@
+id: verification-connector
+label: Verify the release connector protocol and transport
+implementation_status: active
+enforcement: blocking
+stages: [verification-connector]
+run_when: matched
+path_globs: ["components/engine/**", "config/validation/packs/release-verification.yaml", "src/project_governance_runtime/assets/skills/**"]
+depends_on: []
+commands:
+  - run: [node, components/engine/scripts/check-verification-connector.mjs]
