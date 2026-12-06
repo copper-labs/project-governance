@@ -29,9 +29,9 @@ not require conversion.
 
 1. State the problem, goals, non-goals, constraints, and audience.
 2. Define the contract: ownership, data shapes, APIs, lifecycle, states, failure modes, observability, instrumentation applicability, and validation.
-3. Complete **Public API Impact**. Mark no impact explicitly. Otherwise include the normalized
-   contract digest, what callers will experience, and a concrete caller example. At approval
-   show that section first. Use the installed native spec approval mode for an API change and
+3. Complete **Public API Impact**. Mark no impact explicitly. Otherwise describe what changes for callers and give a concrete example.
+   A draft may omit the expected contract digest. Bind it and finalize the spec revision before approval.
+   Show that section first. Use the installed native spec approval mode for an API change and
    retain its exact receipt. Later checks verify the same approval without opening a new dialog.
 4. Include implementation boundaries without turning the spec into a task log.
 5. Add acceptance criteria, test strategy, and required evidence, including target observability

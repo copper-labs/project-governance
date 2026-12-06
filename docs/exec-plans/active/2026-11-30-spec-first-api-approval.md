@@ -26,3 +26,5 @@ browser-safe import without Node shims. The release and hosted gates retain sepa
 The focused source suite passed 45 cases. The exact preview passed 22 packaged host and
 renderer cases. The published import shape bundled and ran with browser globals and no Node
 shims. Independent stable review and adopter-hosted proof remain pending.
+
+The draft-authoring correction separates document checks from the strict approval parser. Verify draft and non-draft staged inputs, native confirmation, and the public package entry. The spec and plan templates route later verification to the same decision.

@@ -1,6 +1,6 @@
 import { posix } from "node:path";
 import { ValidationSubject, type ChangeScope } from "../change-subject.ts";
-import { specificationPublicApiImpact } from "../specification-api-impact.ts";
+import { impactRequirements, readAuthoredImpact } from "../specification-authored-impact.ts";
 import { documentMetadata } from "./document-metadata.ts";
 import { documentationCatalog, documentationConfig } from "./document-catalog.ts";
 import { evidenceArtifact } from "../evidence-artifacts.ts";
@@ -51,7 +51,11 @@ export function documentLinkIssues(subject: ValidationSubject, scope: ChangeScop
       // A whole inventory has no change provenance. New retrieval fields must not turn old debt into a blocker.
       const metadata = documentMetadata(path, source, seen, scope.mode !== "all"); errors.push(...metadata.errors);
       if (scope.mode !== "all" && (metadata.data["type"] ?? metadata.data["doc_type"]) === "spec") {
-        try { specificationPublicApiImpact(source); }
+        try {
+          if (readAuthoredImpact(source).kind === "pending" && metadata.data.status !== "draft") {
+            throw new Error(impactRequirements);
+          }
+        }
         catch (error) { errors.push(`${path}: ${(error as Error).message}`); }
       }
       if (path.startsWith(activePrefix)) {

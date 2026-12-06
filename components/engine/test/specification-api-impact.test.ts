@@ -47,6 +47,17 @@ test("traceable API changes state a digest, caller-visible behavior and an examp
   ]) assert.throws(() => specificationPublicApiImpact(bad), /caller-facing description/);
 });
 
+test("ambiguous declarations and comment-hidden review sections are refused", () => {
+  for (const extra of ["contract digest: x", "- Contract digest: x", "**Contract digest:** x",
+    "> contract_digest: x", "Contract  digest: x", "none.", "NONE."]) {
+    assert.throws(() => specificationPublicApiImpact(input.replace("Callers can", extra + "\nCallers can")));
+  }
+  for (const prefix of ["Intro <!--", "<!-- closed --> <!--"]) {
+    assert.throws(() => specificationPublicApiImpact(prefix + "\n" + input + "\n-->"), /exactly one/);
+  }
+  assert.throws(() => specificationPublicApiImpact(input + "\n<!-- closed --> <!-- unclosed"), /unclosed HTML/);
+});
+
 test("an unfinished example or comment cannot swallow the rest of an approval", () => {
   assert.throws(() => specificationPublicApiImpact(input + "\n```ts\nmore();"), /unclosed code fence/);
   assert.throws(() => specificationPublicApiImpact(input + "\n<!-- pending"), /unclosed HTML comment/);
@@ -85,5 +96,24 @@ test("ordinary staged documentation checks require API impact for modified specs
     assert.ok(check().findings.some(row => String(row.message).includes("exactly one Public API Impact section")));
     git("add", "docs/spec.md");
     assert.equal(check().status, "passed");
+
+    const draft = source + "\n" + input.replace("Contract digest: `" + digest + "`", "");
+    const stage = (content: string) => { writeFileSync(doc, content); git("add", "docs/spec.md"); };
+    stage(draft);
+    assert.equal(check().status, "passed", "a pending contract can be authored as a draft");
+    stage(draft.replace("Callers can now", "Contract digest will be bound after extraction. Callers can now"));
+    assert.equal(check().status, "passed");
+    assert.throws(() => specificationPublicApiImpact(draft), /exact contract digest/);
+    for (const invalid of [
+      draft.replace("status: draft", "status: approved"),
+      draft.replace("Callers can", "- Contract digest: invalid\nCallers can"),
+      draft.replace("Callers can", "NONE.\nCallers can"),
+      draft.replace("request({ timeout: 200 });", "TODO"),
+      draft.replace("Callers can now pass a server timeout.", "TODO"),
+      input.replace(digest, "invalid"),
+    ]) {
+      stage(invalid.startsWith("---") ? invalid : source + "\n" + invalid);
+      assert.ok(check().findings.some(row => String(row.message).includes("Public API Impact requires")));
+    }
   } finally { rmSync(root, { recursive: true, force: true }); }
 });

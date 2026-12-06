@@ -75,6 +75,8 @@ spec-mode decision for a shared lineage.
 }
 ```
 
+A changed draft may omit the contract fingerprint while it explains the intended caller impact and shows a concrete example. An invalid supplied fingerprint fails the document check. Before a spec can leave draft with a changed API or enter approval, the expected contract must be bound. Finalize the spec bytes, including its status, before recording the decision. Track subsequent implementation progress in the plan. The single recorded spec decision covers the described API across affected batches and releases. Verification checks its scope and current validity.
+
 A missing, ambiguous or incomplete section refuses the approval. A change while the native page
 is open refuses before recording. A missing or stale receipt blocks the downstream project gate.
 The no-impact path uses the ordinary specification review and has no API receipt to reuse.

@@ -28,9 +28,11 @@ TODO Replace this entire section with an explicit API impact declaration.
 
 <!--
 Write None. on its own when callers see no API change. Otherwise describe the concrete caller
-impact, include a fenced caller example with its language tag, and use this exact digest format:
+impact of the intended design and include a fenced caller example with its language tag.
+While drafting, omit the contract digest until the project can produce it. Before asking for
+approval, finalize the revision (including its status), bind the exact expected contract, and show this section to the operator. Use this format:
 Contract digest: `sha256:<64 lowercase hex>`
-Cover affected platforms, expected differences and parity when applicable.
+Name affected platforms and the parity to verify. The recorded approval covers that exact spec and API.
 -->
 
 ## Failure Cases

@@ -53,15 +53,17 @@ The planning agent sets the default test cadence below. Finish the planned behav
 source, binding and regression work before the default check point. A helper, file or internal step
 finishing does not trigger tests or QA. Run earlier only for a named blocking uncertainty, focused
 defect reproducer, failed proof or new risk; record the reason in this plan. Required hooks remain
-effective. Follow `docs/governance/validation-strategy.md` for scope, repeats and broad-proof rules.
+effective. Verify a public API against the recorded spec decision at the affected batch and at release.
+Correct unintended drift in code. If the intended contract changes, return to spec review.
+If evidence or a decision is unavailable, name what is missing and continue independent work. Follow `docs/governance/validation-strategy.md` for scope, repeats and broad-proof rules.
 
 - Depends on: <batch IDs or none>
 - Ownership: <related components and affected bindings; one writer in this repository>
 - Execution: sequential | parallel with <batch IDs>
 - Parallel support: <zero to two bounded read-only assignments, expected outputs and needed-by points; or a brief solo rationale>
 - Semantic contract: settled | unresolved
-- Fixed decisions: <facts workers must not revisit>
-- Acceptance: <observable completion claims>
+- Fixed decisions: <link the owning spec and decisions this batch must reuse>
+- Acceptance: <criterion IDs and the observable result that closes this batch>
 - Development checkpoints: <fill the focused execution table below; default to batch completion>
 - Build and integration point: <when shared changes are ready for expensive or host proof>
 - Review boundary: <completed claims and prerequisite results for one applicable independent QA review; consume existing evidence>
