@@ -133,3 +133,8 @@ Verify actual native event delivery separately from file installation. Keep the 
 receipt history until their replacement and retained-history readback are qualified. Inventory CI
 bootstrap calls, project-owned interpreter dependencies and skill routes before retiring the wheel.
 A passing package test alone does not qualify an adopter cutover or its device workflows.
+
+
+## Connect an adopting project to release verification
+
+If the project uses a verification service, add one **Release verification** link to its contributor guide. Point to the service owner's official setup instructions for the provider supported by the pinned runtime. Keep team sign-in and installer details there. Agents can then follow the installed launcher's `verify --help` to check setup, run verification and read a receipt.

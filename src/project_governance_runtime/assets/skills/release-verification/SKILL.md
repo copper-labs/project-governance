@@ -1,26 +1,33 @@
 # Put a change through verification
 
-Use the installed launcher from your checkout.
+The release plugin is a CLI provider. From the checkout root, check which path is available:
 
 ```sh
 pg=.governance/runtime/bin/project-governance
-"$pg" verify
-"$pg" verify status
+"$pg" doctor --capability verify
 ```
 
-Install your service owner’s CLI provider once and sign in as a contributor. In an ordinary developer checkout, verify runs the selected check for the current commit, displays progress in the terminal, submits the result and reads the service receipt. A change can be verified before you push it. Run `doctor --capability verify` for a local installation diagnostic.
+If the launcher is missing, follow the repository’s contributor guide to install its pinned Governance version. If the installed CLI lacks this capability, report the version and the missing command to the project owner.
 
-A developer observation has `kind: "developer"`. For a passed or failed check it names the project, commit, check, producer and report digest. Passing means the signed-in contributor reported success. Use `verify status --candidate COMMIT` to inspect the original after an interruption. A missing receipt means the service has no matching result. An unknown result calls for another status read before repeating work.
+## Verify a developer change
 
-A direct contributor uses their normal terminal. Codex and other named harness sessions also require their current task to cover the checkout for a checkout-wide check. In Claude Code, use the same `HARNESS_SESSION` that created or resumed the task.
+1. For missing enrollment or an unrecognized provider, follow the **Release verification** link in the project’s contributor guide. Use the service owner’s version-matched installer and sign in with your own contributor account. Setup is once per Mac. If the project supplies no link, ask its maintainer for the official installer. Keep sign-in codes in the user’s terminal.
+2. Run the doctor command again. A reply with `status: "ready"` and `kind: "developer"` confirms local setup. For an agent running a checkout-wide check, use the current task that covers this checkout. In Claude Code use the same `HARNESS_SESSION` that created or resumed the task.
+3. Run `"$pg" verify`. It checks the current **committed** source in the foreground and reads back the service receipt. Report the check, commit, result and receipt ID. A developer can verify a commit before pushing it.
 
-## Protected release verification
+After an interruption, look up the exact commit from the run with `"$pg" verify status --candidate FULL_COMMIT_ID`. Read the returned `state`: a successful status lookup can retrieve a failed check or a missing receipt. For an unknown submission, inspect status before repeating work. If authentication expired, renew the contributor session.
 
-A checkout with an existing managed registration uses its protected connector. It checks the selected release candidate, captures the protected evidence and reads back the service decision. Use `verify status --candidate ID` for the protected service ID. Release scripts that rely on the exit code must use `verify --protected`. This requires managed enrollment and exits zero only for current qualified protected acceptance. Developer receipts are stored separately and cannot approve a release or satisfy a required GitHub check.
+## Verify a protected release
 
-For a missing registration or an unrecognized provider, use the service owner's matching installation. For expired sign-in, renew your usual contributor session. After a lost reply, inspect the original before retrying. Release approval and GitHub reporting belong to their own policies.
+Use the checkout enrolled by the release owner. A ready managed doctor response names its project and environment. To check release eligibility, run:
 
-## Managed checkout provisioning on macOS
+```sh
+"$pg" verify --protected
+```
+
+Only current, qualified acceptance passes this command. For the service’s protected candidate ID, use `"$pg" verify status --protected --candidate CANDIDATE_ID`. A developer receipt or a rehearsal result cannot satisfy a release gate. Publication and required GitHub checks follow the project’s release policy.
+
+## For service owners provisioning a managed checkout on macOS
 
 Alongside the protected verification client, install a root-owned registration at
 `/Library/ProjectGovernance/registrations/<key>/verification.json`. The key is lowercase
