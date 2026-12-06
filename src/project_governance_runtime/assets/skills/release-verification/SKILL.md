@@ -19,7 +19,11 @@ After an interruption, look up the exact commit from the run with `"$pg" verify 
 
 ## Verify a protected release
 
-Use the checkout enrolled by the release owner. A ready managed doctor response names its project and environment. To check release eligibility, run:
+Use the checkout enrolled by the release owner. A ready managed doctor response names its project and environment.
+
+Protected verification requires an active task for this checkout. Codex uses its current chat. In a terminal, keep the same `HARNESS_SESSION` used to create or resume the task. For a fresh shell without a session, run `export HARNESS_SESSION="$(uuidgen)"` once, then `"$pg" harness resume --task TASK_ID` with the authorized task ID.
+
+To check release eligibility, run:
 
 ```sh
 "$pg" verify --protected
