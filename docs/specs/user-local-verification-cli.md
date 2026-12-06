@@ -56,4 +56,4 @@ Existing managed registrations retain their protected behavior. A damaged manage
 ]}
 ```
 
-The [delivery plan](../exec-plans/active/2026-12-06-user-local-verification-cli.md) tracks release qualification.
+The [delivery plan](../exec-plans/completed/2026-12-06-user-local-verification-cli.md) tracks release qualification.

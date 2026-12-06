@@ -23,7 +23,6 @@ shows existing project-owned checks; it does not require a check after every edi
 
 ## Active
 
-- [Verify from the developer account](active/2026-12-06-user-local-verification-cli.md)
 - [Typed external workflow handoff](active/2026-11-30-external-workflow-handoff.md)
 - [Preserve generated license notices](active/2026-11-30-preserve-generated-license-notices.md)
 - [Shared API signoff](active/2026-11-30-shared-api-signoff.md)
@@ -143,6 +142,8 @@ shows existing project-owned checks; it does not require a check after every edi
   Gemini, Claude, and Codex wrappers independently of later implementation-plan improvements.
 
 ## Completed
+
+- [Verify from the developer account](completed/2026-12-06-user-local-verification-cli.md)
 
 - [Multilingual source extraction](completed/2026-11-14-multilingual-source-extraction.md) adds six-language syntax, KMP clues and build-file discovery.
 
