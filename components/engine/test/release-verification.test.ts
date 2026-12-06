@@ -141,7 +141,7 @@ test("the per-user CLI runs exactly the pinned bytes and accepts a separate requ
         !process.execArgv.includes("--disable-sigusr1") || !process.execArgv.includes("--no-addons") ||
         process.cwd() !== "/" || Object.keys(process.env).some(key => !["PATH","__CF_USER_TEXT_ENCODING"].includes(key)) || process.env.PATH !== "/usr/bin:/bin") process.exit(2);
     console.log(JSON.stringify({version:1, project:"fixture", repository:"example.org/team/project",
-      workspace:request.workspace, environment:"rehearsal"}));
+      workspace:request.workspace, kind:"developer"}));
   `;
   writeFileSync(path, provider);
   const pin = createHash("sha256").update(provider).digest("hex");
@@ -155,7 +155,7 @@ test("the per-user CLI runs exactly the pinned bytes and accepts a separate requ
     mkdirSync(workspace);
     const binding = await bindUserProvider(source, workspace);
     assert.equal(binding.project, "fixture");
-    assert.equal(binding.environment, "rehearsal");
+    assert.equal(binding.kind, "developer");
     renameSync(workspace, workspace + "-original");
     mkdirSync(workspace);
     await assert.rejects(verificationReply(binding.executable, {version:1, operation:"status", workspace}), /checkout changed/);
@@ -173,7 +173,7 @@ test("the per-user CLI runs exactly the pinned bytes and accepts a separate requ
 });
 
 test("binding rejects mismatched workspaces, unrecognized fields and invalid repository identities", async () => {
-  const canonical = {version:1, project:"fixture", repository:"example.org/team/project", workspace:process.cwd(), environment:"rehearsal"};
+  const canonical = {version:1, project:"fixture", repository:"example.org/team/project", workspace:process.cwd(), kind:"developer"};
   for (const patch of [{workspace:"/different"}, {repository:"https://name@example.org/team/project"}, {repository:"example.org/../project"},
     {version:2}, {command:"arbitrary"}, {environment:"production"}]) {
     const source = Buffer.from(`console.log(JSON.stringify(${JSON.stringify({...canonical,...patch})}));`);
@@ -188,4 +188,68 @@ test("CLI binding is cancellable and oversized responses never reach the caller"
   await assert.rejects(binding, /interrupted/);
   await assert.rejects(verificationReply({source:Buffer.from('process.stdout.write("X".repeat(524289))')},
     {version:1, operation:"binding", workspace:"/fixture"}), /interrupted/);
+});
+
+import { developerObservation, developerVerification } from "../src/verification-developer.ts";
+import { execFileSync } from "node:child_process";
+
+const developerProject = {project:"fixture", repository:"example.org/team/fixture"};
+const developerReport = {
+  version:1, kind:"developer", state:"passed", reason:null,
+  selection:{...developerProject,head,check:"fixture-check",recipeDigest:digest},
+  receipt:{id:"receipt1",producer:"contributor1",result:"passed",reportDigest:digest,recordedAt:"2026-12-06T12:00:00.000Z"}
+};
+
+test("developer and protected receipt readers reject each other's successes", () => {
+  const read = (v:unknown, op:"verify"|"status" = "verify") => developerObservation(v,developerProject,head,op);
+  assert.equal(read(developerReport),0);
+  assert.throws(() => verifyObservation(developerReport,binding,"verify","c1",head));
+  assert.throws(() => read(good));
+  const failed = {...developerReport,state:"failed",receipt:{...developerReport.receipt,result:"failed"}};
+  assert.equal(read(failed),1);
+  assert.equal(read(failed,"status"),0);
+  const missing = {...developerReport,state:"missing",receipt:null};
+  assert.equal(read(missing),1);
+  assert.equal(read(missing,"status"),0);
+  for (const patch of [{kind:"protected"}, {releaseEligible:true}, {receipt:null}, {selection:null},
+    {selection:{...developerReport.selection,head:"3".repeat(40)}}, {selection:{...developerReport.selection,repository:"example.org/other/repo"}},
+    {selection:{...developerReport.selection,recipeDigest:"abc"}}, {receipt:{...developerReport.receipt,result:"failed"}},
+    {receipt:{...developerReport.receipt,recordedAt:"2026-02-31T12:00:00.000Z"}}, {state:"blocked"}]) {
+    assert.throws(() => read({...developerReport,...patch}));
+  }
+});
+
+test("an ordinary invocation reads the returned receipt for the exact local commit", async t => {
+  const workspace = realpathSync(mkdtempSync(join(tmpdir(),"developer-receipt-")));
+  t.after(() => rmSync(workspace,{recursive:true,force:true}));
+  const git = (args:string[]) => execFileSync("/usr/bin/git",args,{cwd:workspace,encoding:"utf8",
+    env:{PATH:"/usr/bin:/bin",GIT_CONFIG_NOSYSTEM:"1",GIT_CONFIG_GLOBAL:"/dev/null"}});
+  git(["init","-q"]);
+  git(["-c","user.email=fixture@example.invalid","-c","user.name=Fixture","commit","--allow-empty","-qm","sample"]);
+  const revision = git(["rev-parse","HEAD"]).trim();
+  const source = Buffer.from(`
+    const fs = require("node:fs");
+    const q = JSON.parse(fs.readFileSync(3, "utf8"));
+    if (q.workspace !== ${JSON.stringify(workspace)} || q.version !== 1 ||
+       !["developer-status","developer-verify"].includes(q.operation)) process.exit(2);
+    fs.appendFileSync(q.workspace+"/operations",q.operation+" "+q.head+"\\n");
+    const response = ${JSON.stringify(developerReport)};
+    response.selection.head=q.head;
+    console.log(JSON.stringify(response));
+  `);
+  const context = {...developerProject,kind:"developer",executable:{source,checkout:statSync(workspace,{bigint:true})}} as const;
+  const log = t.mock.method(console,"log",()=>{});
+  const previous = [process.env.HARNESS_SESSION,process.env.CODEX_THREAD_ID];
+  t.after(()=>{["HARNESS_SESSION","CODEX_THREAD_ID"].forEach((key,i)=>{
+    if (previous[i]===undefined) delete process.env[key]; else process.env[key]=previous[i];
+  });});
+  delete process.env.HARNESS_SESSION;
+  delete process.env.CODEX_THREAD_ID;
+  assert.equal(await developerVerification(context,workspace,"verify"),0);
+  assert.equal(await developerVerification(context,workspace,"status",head),0);
+  assert.equal(await developerVerification(context,workspace,"verify",head),1);
+  process.env.HARNESS_SESSION="unbound-test-session";
+  assert.equal(await developerVerification(context,workspace,"verify"),1);
+  assert.equal(JSON.parse(String(log.mock.calls.at(-1)?.arguments[0])).state,"blocked");
+  assert.equal(readFileSync(join(workspace,"operations"),"utf8"),`developer-verify ${revision}\ndeveloper-status ${head}\n`);
 });

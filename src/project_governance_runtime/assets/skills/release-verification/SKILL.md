@@ -1,31 +1,24 @@
 # Put a change through verification
 
-Use the pinned runtime from the enrolled checkout. The contributor runs the selected checks through the configured provider. The central service selects the exact committed change and checks, accepts original evidence and makes its receipt available to other contributors.
+Use the installed launcher from your checkout.
 
 ```sh
 pg=.governance/runtime/bin/project-governance
-"$pg" doctor --capability verify
 "$pg" verify
-"$pg" verify status --candidate example-42
+"$pg" verify status
 ```
 
-Codex uses its current chat session. In Claude Code and terminal shells without a bound session variable, export
-`HARNESS_SESSION` with the same session identifier used to create or resume the task. For a new terminal
-session use `export HARNESS_SESSION="$(uuidgen)"` before running `"$pg" harness resume --task TASK_ID`.
-Keep it for the lifetime of that task. A task scoped to specific files can verify a protected candidate
-when its changed paths fit that scope. The service owns contributor authentication and project grants.
+Install your service owner’s CLI provider once and sign in as a contributor. In an ordinary developer checkout, verify runs the selected check for the current commit, displays progress in the terminal, submits the result and reads the service receipt. A change can be verified before you push it. Run `doctor --capability verify` for a local installation diagnostic.
 
-Run the doctor during onboarding. For ordinary work use verify directly. It reuses accepted checks, claims missing ones, captures each report once, submits it, and confirms the service readback. Use the candidate ID from the response for inspection. Keep local edits outside the selected commit. Configure hosted CI only under the project's own release policy.
+A developer observation has `kind: "developer"`. For a passed or failed check it names the project, commit, check, producer and report digest. Passing means the signed-in contributor reported success. Use `verify status --candidate COMMIT` to inspect the original after an interruption. A missing receipt means the service has no matching result. An unknown result calls for another status read before repeating work.
 
-A change to src/parser.rs might select parser-unit. In an enrolled project the expected readback is a qualified environment, current candidate example-42, accepted parser-unit row and a receipt with the original producer and report digest. Verify exits zero only on confirmed qualified acceptance. Status can succeed while work is pending. A rehearsal never qualifies a release.
+A direct contributor uses their normal terminal. Codex and other named harness sessions also require their current task to allow the check. In Claude Code, use the same `HARNESS_SESSION` that created or resumed the task.
 
-The service owner provisions the trusted client, endpoint, project grant and contributor sign-in. Keep publisher credentials on the trusted uploader account. Never run a repository script with publisher privileges. Missing registration requires enrollment. An invalid pin requires repair by the service owner. If sign-in expires, renew the contributor session through normal onboarding. If the current selection is missing or ambiguous, inspect an explicit candidate and ask the plan owner to confirm which is current.
+## Protected release verification
 
-If upload loses its reply, inspect status first. A conflict or rejected report requires the verifier's diagnosis. Only the original producer may resubmit identical saved bytes once the service confirms the receipt is absent and the selection still current. Leave acceptance unknown during an outage. Release approval and GitHub reporting are separate steps.
+A checkout with an existing managed registration uses its protected connector. It checks the selected release candidate, captures the protected evidence and reads back the service decision. Use `verify status --candidate ID` for the protected service ID. Release scripts that rely on the exit code must use `verify --protected`. This requires managed enrollment and exits zero only for current qualified protected acceptance. Developer receipts are stored separately and cannot approve a release or satisfy a required GitHub check.
 
-## Developer setup on macOS
-
-When the installed Governance release recognizes a per-user provider for your service, install it once through your service owner's CLI distribution and sign in as your usual contributor. Run doctor in each governed checkout, then use the commands above. Doctor checks the local binding offline. Status reads the service. If doctor reports an unrecognized provider, use the service owner's matching release.
+For a missing registration or an unrecognized provider, use the service owner's matching installation. For expired sign-in, renew your usual contributor session. After a lost reply, inspect the original before retrying. Release approval and GitHub reporting belong to their own policies.
 
 ## Managed checkout provisioning on macOS
 

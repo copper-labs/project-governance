@@ -53,6 +53,9 @@ export async function verifyGreenfield(packageRoot, archive, { live = false } = 
     assert.match(guide.stdout,/verify status --candidate/u);
     assert.equal(invoke(launcher,['doctor','--capability','verify'],undefined,1).state,'blocked');
     assert.equal(invoke(launcher,['verify'],undefined,1).state,'blocked');
+    const protectedOnly = invoke(launcher,['verify','--protected'],undefined,1);
+    assert.equal(protectedOnly.state,'blocked');
+    if (process.platform === 'darwin' && process.getuid?.() !== 0) assert.match(protectedOnly.reason,/protected verification enrollment/u);
     assert.equal(invoke(launcher,['verify','status','--candidate','example-42'],undefined,1).state,'blocked');
     assert.match(invoke(launcher,['skill-read','--path','catalog.yaml']).content,/put this change through verification/iu);
     const { profile, saveProfile } = installed;

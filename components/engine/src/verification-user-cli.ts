@@ -38,12 +38,11 @@ export async function bindUserProvider(source: Buffer, workspace: string, signal
   const client = { source, checkout: { dev, ino } };
   const reply = object(await verificationReply(client, { version:1, operation:"binding", workspace }, signal));
   const repository = reply.repository;
-  if (Object.keys(reply).length !== 5 || reply.version !== 1 || reply.workspace !== workspace ||
+  if (Object.keys(reply).length !== 5 || reply.version !== 1 || reply.kind !== "developer" || reply.workspace !== workspace ||
       !identifier(reply.project) || typeof repository !== "string" || repository.length > 512 ||
-      !/^[a-z0-9][a-z0-9.-]*(?:\/[A-Za-z0-9][A-Za-z0-9_.-]*){2,}$/u.test(repository) ||
-      (reply.environment !== "qualified" && reply.environment !== "rehearsal"))
+      !/^[a-z0-9][a-z0-9.-]*(?:\/[A-Za-z0-9][A-Za-z0-9_.-]*){2,}$/u.test(repository))
     throw new Error("Provider could not bind this checkout");
-  return { project:reply.project, environment:reply.environment, executable:client } as const;
+  return { kind:"developer", project:reply.project, repository, executable:client } as const;
 }
 
 export function userVerificationRegistration(workspace: string, signal?: AbortSignal) {

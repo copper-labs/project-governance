@@ -199,7 +199,7 @@ Checks:
   implementation-plan update --path <plan> --request <json> [--staged|--base-ref <ref>]
   task-facts --session <exact-session-id>
   lint setup [--root <path>] [--include-dependencies] [--apply --plan-digest <digest>]
-  verify [status] [--candidate ID]     Verify a project change and read its service receipt
+  verify [status] [--protected] [--candidate ID]  Run a check or read its service receipt
   verify --help                       Installed verification guide and onboarding
   doctor --capability lint|verify
   release-evaluation report --manifest <json> [--format json|markdown]   Governance runtime comparison

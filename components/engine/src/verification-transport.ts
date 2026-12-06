@@ -6,7 +6,12 @@ import type { Writable } from "node:stream";
 
 export type VerificationClient = string | { source: Buffer; checkout?: { dev: bigint; ino: bigint } };
 
-export async function verificationReply(client: VerificationClient, request: {version:1; operation:"verify"|"status"|"binding"; workspace:string; candidate?:string}, signal?: AbortSignal): Promise<unknown> {
+type VerificationRequest = {version:1;workspace:string} & (
+  {operation:"verify"|"status"|"binding";candidate?:string} |
+  {operation:"developer-verify"|"developer-status";head:string}
+);
+
+export async function verificationReply(client: VerificationClient, request: VerificationRequest, signal?: AbortSignal): Promise<unknown> {
   signal?.throwIfAborted();
   if (typeof client !== "string" && client.checkout) {
     const current = statSync(request.workspace, {bigint:true});
@@ -15,9 +20,10 @@ export async function verificationReply(client: VerificationClient, request: {ve
   }
   const bytes = await new Promise<Buffer>((resolve,reject) => {
     const packaged = typeof client !== "string";
+    const foregroundCheck = request.operation === "developer-verify";
     const child = spawn(packaged ? process.execPath : client, packaged ? ["--disable-sigusr1","--no-addons","--no-global-search-paths","--input-type=commonjs","-"] : [], {
       cwd: packaged ? "/" : dirname(client), env:{PATH:"/usr/bin:/bin"}, detached:true,
-      stdio: packaged ? ["pipe","pipe","ignore","pipe"] : ["pipe","pipe","ignore"]
+      stdio: packaged ? ["pipe","pipe",foregroundCheck ? "inherit" : "ignore","pipe"] : ["pipe","pipe","ignore"]
     });
     const input = child.stdin!;
     const output = child.stdout!;
@@ -36,7 +42,7 @@ export async function verificationReply(client: VerificationClient, request: {ve
       if (packaged) protocol.destroy();
       reject(new Error("Verification client interrupted"));
     };
-    const timer = setTimeout(abort,request.operation === "verify" ? 30 * 60_000 : 30_000);
+    const timer = setTimeout(abort,(foregroundCheck || request.operation === "verify") ? 30 * 60_000 : 30_000);
     signal?.addEventListener("abort",abort,{once:true});
     output.on("data",(chunk:Buffer) => {
       size += chunk.length;

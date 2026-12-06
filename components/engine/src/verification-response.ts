@@ -13,14 +13,14 @@ function validObjectVersion(value: unknown): boolean {
     Buffer.byteLength(value, "utf8") <= 1024 && !/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(value));
 }
 const commit = (v: unknown) => typeof v === "string" && !/^0+$/u.test(v) && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u.test(v);
-const digest = (v: unknown) => typeof v === "string" && /^sha256:[a-f0-9]{64}$/u.test(v);
+export const digest = (v: unknown) => typeof v === "string" && /^sha256:[a-f0-9]{64}$/u.test(v);
 const prose = (v: unknown) => v === null || (typeof v === "string" && v.length <= 1024 && !/[\p{Cc}\p{Cf}]/u.test(v));
-function fields(value: unknown, keys: string[]) {
+export function fields(value: unknown, keys: string[]) {
   const record = object(value,"verification record");
   if (Object.keys(record).length !== keys.length || keys.some(k => !Object.hasOwn(record,k))) throw new Error("Invalid verification fields");
   return record;
 }
-function requireValid(condition: unknown): asserts condition {
+export function requireValid(condition: unknown): asserts condition {
   if (!condition) throw new Error("Invalid verification observation");
 }
 export function verifyObservation(value: unknown, binding: VerificationProject, operation: Operation,

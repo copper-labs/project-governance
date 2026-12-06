@@ -8,6 +8,7 @@ import { providerRuntime } from "./provider-runtime.ts";
 import { withDecisionCancellation } from "./decision-cancellation.ts";
 import { RegistrationError, legacyVerificationRegistration } from "./verification-registration.ts";
 import { currentVerificationTask, permitsCheck, selectedPaths, verificationGit } from "./verification-task.ts";
+import { developerVerification } from "./verification-developer.ts";
 import { verificationReply } from "./verification-transport.ts";
 import { userVerificationRegistration } from "./verification-user-cli.ts";
 import type { VerificationClient } from "./verification-transport.ts";
@@ -23,7 +24,9 @@ export async function verificationCommand(args: string[], doctor = false): Promi
     console.log(skillReadCommand(["--path","release-verification/SKILL.md"]).content); return 0;
   }
   const operation = args[0] === "status" ? "status" : "verify";
-  const flags = operation === "status" ? args.slice(1) : args;
+  const options = operation === "status" ? args.slice(1) : args;
+  const requireProtected = options[0] === "--protected";
+  const flags = requireProtected ? options.slice(1) : options;
   const candidate = flags[1];
   if (flags.length && !(flags.length === 2 && flags[0] === "--candidate" && identifier(candidate)))
     return refused("blocked","Invalid verification request.","Run verify --help.");
@@ -41,15 +44,17 @@ export async function verificationCommand(args: string[], doctor = false): Promi
   } catch { return refused("blocked","Installed runtime unavailable.","Use this checkout's pinned Governance launcher."); }
   const { registry } = runtime;
   const result = await withDecisionCancellation(({ signal }) =>
-    runVerification(workspace, registry, operation, candidate, doctor, signal));
+    runVerification(workspace, registry, operation, candidate, doctor, requireProtected, signal));
   return result.exitCode ?? result.value;
 }
 
 async function runVerification(workspace: string, registry: string, operation: "status" | "verify",
-  candidate: string | undefined, doctor: boolean, signal?: AbortSignal) {
+  candidate: string | undefined, doctor: boolean, requireProtected: boolean, signal?: AbortSignal) {
   let binding;
   try {
     const managed = legacyVerificationRegistration(workspace);
+    if (requireProtected && !managed)
+      return refused("blocked","This checkout has no protected verification enrollment.","Use the checkout enrolled for this release.");
     if (managed && managed.registry !== registry) throw new RegistrationError("Installed runtime differs from enrollment.");
     binding = managed ?? await userVerificationRegistration(workspace,signal);
   } catch (error) {
@@ -57,6 +62,13 @@ async function runVerification(workspace: string, registry: string, operation: "
     const reason = error instanceof RegistrationError ? error.message :
       (error as NodeJS.ErrnoException).code === "ENOENT" ? "Verification enrollment is missing or incomplete." : "Could not authenticate the provider or bind this checkout.";
     return refused("blocked",reason,"Check the installed CLI provider or existing managed enrollment. See verify --help.");
+  }
+  if ("kind" in binding) {
+    if (doctor) {
+      console.log(JSON.stringify({status:"ready",kind:"developer",project:binding.project,next:"verify"}));
+      return 0;
+    }
+    return developerVerification(binding, workspace, operation, candidate, signal);
   }
   if (doctor) {
     console.log(JSON.stringify({status:"ready",project:binding.project,environment:binding.environment,candidate:null,next:"verify status"}));
