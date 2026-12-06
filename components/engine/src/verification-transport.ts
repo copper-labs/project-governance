@@ -30,6 +30,8 @@ export async function verificationReply(client: VerificationClient, request: Ver
     const protocol = packaged ? child.stdio[3] as Writable : input;
     const chunks: Buffer[] = [];
     let size = 0, failed = false, closed = false;
+    let teardown: NodeJS.Timeout | undefined;
+    const interrupted = () => reject(new Error("Verification client interrupted"));
     const abort = () => {
       if (failed) return;
       failed = true;
@@ -40,7 +42,7 @@ export async function verificationReply(client: VerificationClient, request: Ver
       }
       output.destroy(); input.destroy();
       if (packaged) protocol.destroy();
-      reject(new Error("Verification client interrupted"));
+      teardown = setTimeout(interrupted, 2000);
     };
     const timer = setTimeout(abort,(foregroundCheck || request.operation === "verify") ? 30 * 60_000 : 30_000);
     signal?.addEventListener("abort",abort,{once:true});
@@ -54,7 +56,9 @@ export async function verificationReply(client: VerificationClient, request: Ver
     child.once("close",code => {
       closed = true;
       clearTimeout(timer); signal?.removeEventListener("abort",abort);
-      if (failed || code !== 0) reject(new Error("Verification client did not complete"));
+      clearTimeout(teardown);
+      if (failed) interrupted();
+      else if (code !== 0) reject(new Error("Verification client did not complete"));
       else resolve(Buffer.concat(chunks));
     });
     if (packaged) protocol.once("error",abort);

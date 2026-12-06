@@ -8,7 +8,7 @@ import { providerRuntime } from "./provider-runtime.ts";
 import { withDecisionCancellation } from "./decision-cancellation.ts";
 import { RegistrationError, legacyVerificationRegistration } from "./verification-registration.ts";
 import { currentVerificationTask, permitsCheck, selectedPaths, verificationGit } from "./verification-task.ts";
-import { developerVerification } from "./verification-developer.ts";
+import { developerRefusal, developerVerification } from "./verification-developer.ts";
 import { verificationReply } from "./verification-transport.ts";
 import { userVerificationRegistration } from "./verification-user-cli.ts";
 import type { VerificationClient } from "./verification-transport.ts";
@@ -52,23 +52,31 @@ async function runVerification(workspace: string, registry: string, operation: "
   candidate: string | undefined, doctor: boolean, requireProtected: boolean, signal?: AbortSignal) {
   let binding;
   try {
-    const managed = legacyVerificationRegistration(workspace);
-    if (requireProtected && !managed)
+    binding = legacyVerificationRegistration(workspace);
+    if (requireProtected && !binding)
       return refused("blocked","This checkout has no protected verification enrollment.","Use the checkout enrolled for this release.");
-    if (managed && managed.registry !== registry) throw new RegistrationError("Installed runtime differs from enrollment.");
-    binding = managed ?? await userVerificationRegistration(workspace,signal);
+    if (binding && binding.registry !== registry) throw new RegistrationError("Installed runtime differs from enrollment.");
   } catch (error) {
     if (signal?.aborted) return refused("unknown","Verification was interrupted.",recover);
     const reason = error instanceof RegistrationError ? error.message :
       (error as NodeJS.ErrnoException).code === "ENOENT" ? "Verification enrollment is missing or incomplete." : "Could not authenticate the provider or bind this checkout.";
     return refused("blocked",reason,"Check the installed CLI provider or existing managed enrollment. See verify --help.");
   }
-  if ("kind" in binding) {
+  if (!binding) {
+    let developer;
+    try { developer = await userVerificationRegistration(workspace,signal); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT")
+        return refused("blocked","Verification enrollment is missing or incomplete.","See verify --help for setup.");
+      const reason = signal?.aborted ? "Offline provider binding was interrupted." :
+        error instanceof RegistrationError ? error.message : "Could not authenticate the CLI provider or bind this checkout.";
+      return developerRefusal(signal?.aborted ? "unknown" : "blocked", reason);
+    }
     if (doctor) {
-      console.log(JSON.stringify({status:"ready",kind:"developer",project:binding.project,next:"verify"}));
+      console.log(JSON.stringify({status:"ready",kind:"developer",project:developer.project,next:"verify"}));
       return 0;
     }
-    return developerVerification(binding, workspace, operation, candidate, signal);
+    return developerVerification(developer, workspace, operation, candidate, signal);
   }
   if (doctor) {
     console.log(JSON.stringify({status:"ready",project:binding.project,environment:binding.environment,candidate:null,next:"verify status"}));
@@ -110,6 +118,7 @@ export async function dispatchVerification(binding: VerificationProject & { exec
   operation: "verify" | "status", candidate: string | undefined, head: string | null, signal?: AbortSignal) {
   try {
     const value = await verificationReply(binding.executable,{version:1,operation,workspace,...(candidate ? {candidate} : {})},signal);
+    signal?.throwIfAborted();
     const code = verifyObservation(value,binding,operation,candidate,head);
     console.log(JSON.stringify(value)); return code;
   } catch { return refused("unknown",signal?.aborted ? "Verification was interrupted." : "Could not confirm a valid service observation.",recover); }

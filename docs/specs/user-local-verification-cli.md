@@ -38,7 +38,7 @@ The digest covers this exact UTF-8 projection with no trailing newline.
 {"version":1,"kind":"developer","requestFd":3,"operations":["binding","developer-verify","developer-status"],"binding":["version","kind","workspace","project","repository"],"run":["version","operation","workspace","head"],"response":["version","kind","state","selection","receipt","reason"],"states":["passed","failed","missing","blocked","unknown"],"selection":["project","repository","head","check","recipeDigest"],"receipt":["id","producer","result","reportDigest","recordedAt"],"protectedFlag":"--protected"}
 ```
 
-A direct developer invocation uses the contributor’s service grant. In a named agent session a mutating check also needs a current task permitting the selected change. Status never executes a check. Verify exits zero only for a matching passed receipt. Status exits zero for a valid passed, failed or missing observation. An interruption or ambiguous submission prompts a read-only lookup by commit.
+A direct developer invocation uses the contributor’s service grant. In a named agent session the checkout-wide check also needs a current task covering that checkout. Status never executes a check. Verify exits zero only for a matching passed receipt. Status exits zero for a valid passed, failed or missing observation. An interruption or ambiguous submission prompts a read-only lookup by commit.
 
 ## Installation and compatibility
 

@@ -12,7 +12,7 @@ Install your service owner’s CLI provider once and sign in as a contributor. I
 
 A developer observation has `kind: "developer"`. For a passed or failed check it names the project, commit, check, producer and report digest. Passing means the signed-in contributor reported success. Use `verify status --candidate COMMIT` to inspect the original after an interruption. A missing receipt means the service has no matching result. An unknown result calls for another status read before repeating work.
 
-A direct contributor uses their normal terminal. Codex and other named harness sessions also require their current task to allow the check. In Claude Code, use the same `HARNESS_SESSION` that created or resumed the task.
+A direct contributor uses their normal terminal. Codex and other named harness sessions also require their current task to cover the checkout for a checkout-wide check. In Claude Code, use the same `HARNESS_SESSION` that created or resumed the task.
 
 ## Protected release verification
 

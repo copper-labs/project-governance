@@ -120,6 +120,7 @@ test("a file-scoped task may verify its changed file and cannot verify an unrela
   const task:Task = {taskId:"fixture",version:1,supersedes:null,outcome:"edit documentation",status:"open",createdAt:"",
     worktree:root,branch:null,parentTask:null,parentVersion:null,parentCheckpoint:null,session:"example",mode:"implement",
     items:[{seq:1,kind:"scope",body:path,provenance:"operator",revoked:false}]};
+  assert.equal(permitsCheck(task,root,[root]),false);
   assert.equal(permitsCheck(task,root,[path]),true);
   assert.equal(permitsCheck(task,root,[path,join(root,"LICENSE")]),false);
   task.items.push({seq:2,kind:"constraint",body:"deny:check",provenance:"operator",revoked:false});
@@ -190,6 +191,8 @@ test("CLI binding is cancellable and oversized responses never reach the caller"
     {version:1, operation:"binding", workspace:"/fixture"}), /interrupted/);
 });
 
+import { Store } from "../../harness/src/store/store.ts";
+import { filesystemLocator } from "../../harness/src/store/location.ts";
 import { developerObservation, developerVerification } from "../src/verification-developer.ts";
 import { execFileSync } from "node:child_process";
 
@@ -208,6 +211,11 @@ test("developer and protected receipt readers reject each other's successes", ()
   const failed = {...developerReport,state:"failed",receipt:{...developerReport.receipt,result:"failed"}};
   assert.equal(read(failed),1);
   assert.equal(read(failed,"status"),0);
+  for (const state of ["blocked","unknown"]) {
+    const refused = {...developerReport,state,selection:null,receipt:null};
+    assert.equal(read(refused),1);
+    assert.equal(read(refused,"status"),1);
+  }
   const missing = {...developerReport,state:"missing",receipt:null};
   assert.equal(read(missing),1);
   assert.equal(read(missing,"status"),0);
@@ -251,5 +259,51 @@ test("an ordinary invocation reads the returned receipt for the exact local comm
   process.env.HARNESS_SESSION="unbound-test-session";
   assert.equal(await developerVerification(context,workspace,"verify"),1);
   assert.equal(JSON.parse(String(log.mock.calls.at(-1)?.arguments[0])).state,"blocked");
-  assert.equal(readFileSync(join(workspace,"operations"),"utf8"),`developer-verify ${revision}\ndeveloper-status ${head}\n`);
+  assert.equal(await developerVerification(context,workspace,"status",head),0);
+  const admin = join(workspace,".git");
+  const store = new Store(join(admin,"harness","harness.db"));
+  t.after(() => store.close());
+  const workspaceId = store.workspace(filesystemLocator(statSync(admin)),workspace);
+  for (const [scope,denied,expected] of [[join(workspace,"README.md"),false,1],[workspace,true,1],[workspace,false,0]] as const) {
+    const task = store.createTask("check the selected snapshot",[
+      {kind:"scope",provenance:"operator",body:scope},
+      ...(denied ? [{kind:"constraint" as const,provenance:"operator" as const,body:"deny:check"}] : [])
+    ],{worktree:workspace,session:"bound-test-session"});
+    store.bind(task.taskId,"bound-test-session",workspaceId,workspace);
+    process.env.HARNESS_SESSION = "bound-test-session";
+    assert.equal(await developerVerification(context,workspace,"verify"),expected);
+  }
+  assert.equal(readFileSync(join(workspace,"operations"),"utf8"),`developer-verify ${revision}\ndeveloper-status ${head}\ndeveloper-status ${head}\ndeveloper-verify ${revision}\n`);
+});
+
+test("a cancelled developer check closes its provider and directs the caller to the original receipt", async t => {
+  const workspace = realpathSync(mkdtempSync(join(tmpdir(),"developer-interrupt-")));
+  t.after(() => rmSync(workspace,{recursive:true,force:true}));
+  const marker = join(workspace,"started");
+  const source = Buffer.from(`require("node:fs").readFileSync(3); require("node:fs").writeFileSync(${JSON.stringify(marker)},String(process.pid)); setInterval(() => {},1000);`);
+  const context = {...developerProject,kind:"developer",executable:{source,checkout:statSync(workspace,{bigint:true})}} as const;
+  const controller = new AbortController();
+  const log = t.mock.method(console,"log",()=>{});
+  const previous = [process.env.HARNESS_SESSION,process.env.CODEX_THREAD_ID];
+  t.after(()=>{["HARNESS_SESSION","CODEX_THREAD_ID"].forEach((key,i)=>{
+    if (previous[i]===undefined) delete process.env[key]; else process.env[key]=previous[i];
+  });});
+  delete process.env.HARNESS_SESSION;
+  delete process.env.CODEX_THREAD_ID;
+  execFileSync("/usr/bin/git",["init","-q",workspace]);
+  execFileSync("/usr/bin/git",["-c","user.name=Fixture","-c","user.email=fixture@example.invalid","commit","--allow-empty","-qm","sample"],{cwd:workspace});
+  const pending = developerVerification(context,workspace,"verify",undefined,controller.signal);
+  let pid = 0;
+  try {
+    for (let i = 0; i < 100 && !pid; i++) {
+      await new Promise(resolve => setTimeout(resolve,20));
+      try { pid = Number(readFileSync(marker,"utf8")); } catch { /* Waiting for this child to start. */ }
+    }
+    assert.ok(pid > 0);
+  } finally { controller.abort(); }
+  assert.equal(await pending,1);
+  const reply = JSON.parse(String(log.mock.calls.at(-1)?.arguments[0]));
+  assert.equal(reply.state,"unknown");
+  assert.match(reply.reason,/interrupted.*verify status --candidate/u);
+  assert.throws(() => process.kill(pid,0),{code:"ESRCH"});
 });

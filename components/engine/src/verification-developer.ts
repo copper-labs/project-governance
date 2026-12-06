@@ -1,7 +1,5 @@
 /** An authenticated contributor's report is useful local feedback. Release gates use their own reader. */
 import { sessionId } from "../../harness/src/store/location.ts";
-import { join } from "node:path";
-import { safeSubjectPath } from "./change-subject.ts";
 import { digest, fields, identifier, requireValid } from "./verification-response.ts";
 import { currentVerificationTask, permitsCheck, verificationGit } from "./verification-task.ts";
 import { verificationReply } from "./verification-transport.ts";
@@ -38,21 +36,9 @@ export function developerObservation(value: unknown, binding: Pick<DeveloperBind
   return operation === "status" && row.state === "missing" ? 0 : 1;
 }
 
-function report(state: "blocked" | "unknown", reason: string) {
+export function developerRefusal(state: "blocked" | "unknown", reason: string) {
   console.log(JSON.stringify({version:1,kind:"developer",state,selection:null,receipt:null,reason}));
   return 1;
-}
-
-function checkTaskScope(workspace: string, head: string) {
-  // A direct contributor invocation has no chat task. Named sessions must use their bound task.
-  if (!sessionId()) return;
-  const task = currentVerificationTask(workspace);
-  if (permitsCheck(task, workspace, [workspace])) return;
-  const changed = verificationGit(workspace,
-    ["diff-tree","--root","-m","-r","--no-renames","--no-commit-id","--name-only","-z",head,"--"]);
-  if (!changed.endsWith("\0")) throw new Error("No scoped paths");
-  const paths = changed.slice(0,-1).split("\0").map(name => join(workspace,safeSubjectPath(name)));
-  if (!permitsCheck(task,workspace,paths)) throw new Error("Check exceeds task scope");
 }
 
 export async function developerVerification(binding: DeveloperBinding, workspace: string, operation: Operation,
@@ -60,20 +46,28 @@ export async function developerVerification(binding: DeveloperBinding, workspace
   let head: string;
   try {
     head = candidate ?? verificationGit(workspace, ["rev-parse","--verify","HEAD^{commit}"]).trim();
-    if (!commitId(head)) return report("blocked","Use a full commit ID for developer verification.");
+    if (!commitId(head)) return developerRefusal("blocked","Use a full commit ID for developer verification.");
     if (operation === "verify") {
       if (candidate && candidate !== verificationGit(workspace, ["rev-parse","--verify","HEAD^{commit}"]).trim())
-        return report("blocked","Run verify from the selected commit or inspect its receipt with verify status.");
-      checkTaskScope(workspace,head);
+        return developerRefusal("blocked","Run verify from the selected commit or inspect its receipt with verify status.");
+      // This provider runs a checkout-wide recipe. Its protocol supplies no narrower verified target.
+      if (sessionId()) {
+        const task = currentVerificationTask(workspace);
+        const checkoutScope = task.items.some(item => item.kind === "scope" && !item.revoked && item.body === workspace);
+        if (!checkoutScope || !permitsCheck(task,workspace,[workspace]))
+          return developerRefusal("blocked","The current task does not cover this checkout-wide check.");
+      }
     }
-  } catch { return report("blocked","Check the committed HEAD and the current session's task scope."); }
+  } catch { return developerRefusal("blocked","Check the committed HEAD and the current session's task scope."); }
   try {
     const request = {version:1,operation:operation === "verify" ? "developer-verify" : "developer-status",workspace,head} as const;
     const value = await verificationReply(binding.executable,request,signal);
+    signal?.throwIfAborted();
     const code = developerObservation(value,binding,head,operation);
     console.log(JSON.stringify(value));
     return code;
   } catch {
-    return report("unknown",`Could not confirm the developer receipt. Run verify status --candidate ${head}.`);
+    const reason = signal?.aborted ? "Developer verification was interrupted." : "Could not confirm the developer receipt.";
+    return developerRefusal("unknown", operation === "verify" ? `${reason} Run verify status --candidate ${head}.` : reason);
   }
 }
