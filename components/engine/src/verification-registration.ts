@@ -8,16 +8,20 @@ import { identifier, type VerificationEnvironment } from "./verification-respons
 
 export class RegistrationError extends Error {}
 const registrations = "/Library/ProjectGovernance/registrations";
-function protectedFile(path: string, maxBytes: number) {
+function protectedPath(path: string, maxBytes?: number) {
   if (realpathSync(path) !== path) throw new RegistrationError("Verification installation contains a path alias");
   const paths: string[] = [];
   for (let p = path; ; p = dirname(p)) {
     paths.push(p);
     const st = lstatSync(p);
-    if (st.uid !== 0 || (st.mode & 0o022) !== 0 || (p === path ? !st.isFile() || st.nlink !== 1 || (st.mode & 0o6000) !== 0 || st.size > maxBytes : !st.isDirectory()))
+    if (st.uid !== 0 || (st.mode & 0o022) !== 0 || (p === path && maxBytes !== undefined ? !st.isFile() || st.nlink !== 1 || (st.mode & 0o6000) !== 0 || st.size > maxBytes : !st.isDirectory()))
       throw new RegistrationError("Verification installation requires protected files");
     if (p === "/") break;
   }
+  verifyAccessGrants(paths);
+}
+
+export function verifyAccessGrants(paths: string[]) {
   // Darwin ACL entries can grant writes even when POSIX mode bits look read-only.
   const acl = execFileSync("/bin/ls",["-lde",...paths],{encoding:"utf8",env:{LC_ALL:"C"},timeout:3000});
   if (acl.split("\n").some(line => /^\s*\d+: /u.test(line) && !/^\s*\d+: (?:user|group):[^\s]+ (?:inherited )?deny [a-z_,]+$/u.test(line))) throw new RegistrationError("Verification installation contains an unsupported access grant");
@@ -29,13 +33,16 @@ export function legacyVerificationRegistration(workspace: string) {
   // A corrupt existing enrollment still owns its checkout and must fail closed.
   for (const part of [dirname(registrations), registrations, directory]) {
     const stat = lstatSync(part, { throwIfNoEntry: false });
-    if (!stat) return null;
+    if (!stat) {
+      protectedPath(dirname(part));
+      return null;
+    }
     if (!stat.isDirectory() || stat.uid !== 0 || (stat.mode & 0o022) !== 0)
       throw new RegistrationError("Verification enrollment directory is invalid");
   }
   const path = join(directory,"verification.json"), executable = join(directory,"connector");
-  protectedFile(path, 16384);
-  protectedFile(executable, 128 * 1024 * 1024);
+  protectedPath(path, 16384);
+  protectedPath(executable, 128 * 1024 * 1024);
   const raw = object(JSON.parse(readFileSync(path,"utf8")), "verification registration");
   return enrolledConnector(raw,workspace,executable);
 }

@@ -1,4 +1,7 @@
 /** Dispatch the enrolled connector once. Task authority covers local checks. The service owns contributor grants. */
+import { join } from "node:path";
+import { narrativeFile } from "./narrative-inputs.ts";
+import { runtimeLauncher } from "./runtime-launcher.ts";
 import { realpathSync } from "node:fs";
 import { skillReadCommand } from "./skill-read-command.ts";
 import { providerRuntime } from "./provider-runtime.ts";
@@ -30,6 +33,11 @@ export async function verificationCommand(args: string[], doctor = false): Promi
   try {
     runtime = providerRuntime(workspace);
     if (!runtime || runtime.root !== workspace) throw new Error();
+    const launcher = join(workspace, ".governance/runtime/bin/project-governance");
+    const entry = join(runtime.directory, "node_modules/@organta/project-governance/dist/engine/src/cli.js");
+    if (realpathSync(launcher) !== launcher ||
+        narrativeFile(workspace, launcher) !== runtimeLauncher(realpathSync(process.execPath), entry, runtime.registry, workspace))
+      throw new Error();
   } catch { return refused("blocked","Installed runtime unavailable.","Use this checkout's pinned Governance launcher."); }
   const { registry } = runtime;
   const result = await withDecisionCancellation(({ signal }) =>
@@ -41,9 +49,11 @@ async function runVerification(workspace: string, registry: string, operation: "
   candidate: string | undefined, doctor: boolean, signal?: AbortSignal) {
   let binding;
   try {
-    binding = legacyVerificationRegistration(workspace) ?? await userVerificationRegistration(workspace,registry,signal);
-    if (binding.registry !== registry) throw new RegistrationError("Installed runtime differs from enrollment.");
+    const managed = legacyVerificationRegistration(workspace);
+    if (managed && managed.registry !== registry) throw new RegistrationError("Installed runtime differs from enrollment.");
+    binding = managed ?? await userVerificationRegistration(workspace,signal);
   } catch (error) {
+    if (signal?.aborted) return refused("unknown","Verification was interrupted.",recover);
     const reason = error instanceof RegistrationError ? error.message :
       (error as NodeJS.ErrnoException).code === "ENOENT" ? "Verification enrollment is missing or incomplete." : "Could not authenticate the provider or bind this checkout.";
     return refused("blocked",reason,"Check the installed CLI provider or existing managed enrollment. See verify --help.");
@@ -76,7 +86,7 @@ async function runVerification(workspace: string, registry: string, operation: "
         if (fresh.taskId !== task.taskId || fresh.version !== task.version || !permitsCheck(fresh,workspace,paths))
           return refused("blocked","The selected change exceeds the current task scope.","Inspect the selected change against the task.");
         selected = view.selection.candidate;
-      } catch { return refused("unknown","Could not confirm the selected change is within the task scope.",recover); }
+      } catch { return refused("unknown",signal?.aborted ? "Verification was interrupted." : "Could not confirm the selected change is within the task scope.",recover); }
     }
   }
   if (signal?.aborted) return refused("unknown","Verification was interrupted.",recover);
@@ -84,11 +94,11 @@ async function runVerification(workspace: string, registry: string, operation: "
 }
 
 /** Only the managed entry resolves this binding. Transport never accepts a command from CLI arguments. */
-export async function dispatchVerification(binding: VerificationProject & { executable: VerificationClient; registry: string }, workspace: string,
+export async function dispatchVerification(binding: VerificationProject & { executable: VerificationClient }, workspace: string,
   operation: "verify" | "status", candidate: string | undefined, head: string | null, signal?: AbortSignal) {
   try {
     const value = await verificationReply(binding.executable,{version:1,operation,workspace,...(candidate ? {candidate} : {})},signal);
     const code = verifyObservation(value,binding,operation,candidate,head);
     console.log(JSON.stringify(value)); return code;
-  } catch { return refused("unknown","Could not confirm a valid service observation.",recover); }
+  } catch { return refused("unknown",signal?.aborted ? "Verification was interrupted." : "Could not confirm a valid service observation.",recover); }
 }

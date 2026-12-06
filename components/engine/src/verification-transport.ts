@@ -1,15 +1,21 @@
 /** Run one fixed client in its own process group. Only the bounded JSON reply crosses back. */
 import { spawn } from "node:child_process";
+import { statSync } from "node:fs";
 import { dirname } from "node:path";
 import type { Writable } from "node:stream";
 
-export type VerificationClient = string | { source: Buffer };
+export type VerificationClient = string | { source: Buffer; checkout?: { dev: bigint; ino: bigint } };
 
 export async function verificationReply(client: VerificationClient, request: {version:1; operation:"verify"|"status"|"binding"; workspace:string; candidate?:string}, signal?: AbortSignal): Promise<unknown> {
   signal?.throwIfAborted();
+  if (typeof client !== "string" && client.checkout) {
+    const current = statSync(request.workspace, {bigint:true});
+    if (current.dev !== client.checkout.dev || current.ino !== client.checkout.ino)
+      throw new Error("Verification checkout changed");
+  }
   const bytes = await new Promise<Buffer>((resolve,reject) => {
     const packaged = typeof client !== "string";
-    const child = spawn(packaged ? process.execPath : client, packaged ? ["--no-global-search-paths","--input-type=commonjs","-"] : [], {
+    const child = spawn(packaged ? process.execPath : client, packaged ? ["--disable-sigusr1","--no-addons","--no-global-search-paths","--input-type=commonjs","-"] : [], {
       cwd: packaged ? "/" : dirname(client), env:{PATH:"/usr/bin:/bin"}, detached:true,
       stdio: packaged ? ["pipe","pipe","ignore","pipe"] : ["pipe","pipe","ignore"]
     });
@@ -17,14 +23,17 @@ export async function verificationReply(client: VerificationClient, request: {ve
     const output = child.stdout!;
     const protocol = packaged ? child.stdio[3] as Writable : input;
     const chunks: Buffer[] = [];
-    let size = 0, failed = false;
+    let size = 0, failed = false, closed = false;
     const abort = () => {
       if (failed) return;
       failed = true;
-      if (child.pid && child.exitCode === null && child.signalCode === null) {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", abort);
+      if (child.pid && !closed) {
         try { process.kill(-child.pid,"SIGKILL"); } catch { /* The group may already have closed. */ }
       }
-      output.destroy(); input.destroy(); protocol.destroy();
+      output.destroy(); input.destroy();
+      if (packaged) protocol.destroy();
       reject(new Error("Verification client interrupted"));
     };
     const timer = setTimeout(abort,request.operation === "verify" ? 30 * 60_000 : 30_000);
@@ -37,6 +46,7 @@ export async function verificationReply(client: VerificationClient, request: {ve
     input.once("error",abort);
     output.once("error",abort);
     child.once("close",code => {
+      closed = true;
       clearTimeout(timer); signal?.removeEventListener("abort",abort);
       if (failed || code !== 0) reject(new Error("Verification client did not complete"));
       else resolve(Buffer.concat(chunks));
