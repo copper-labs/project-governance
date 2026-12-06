@@ -9,8 +9,8 @@ import { verificationGit } from "./verification-task.ts";
 import { RegistrationError, verifyAccessGrants } from "./verification-registration.ts";
 import { verificationReply } from "./verification-transport.ts";
 
-// Populated only from independently qualified release artifacts. No caller-supplied pin.
-const releasePin: string | undefined = undefined;
+// This release authenticates the exact bytes supplied by the service owner.
+const releasePin = "0cc46a4feaff37692846ae8212f74788c30901ca026445a374bbc2a55d9cf60b";
 const maxProviderBytes = 32 * 1024 * 1024;
 
 export function readPinnedProvider(path: string, pin: string | undefined): Buffer {
