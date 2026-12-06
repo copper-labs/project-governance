@@ -5,7 +5,7 @@ type: spec
 status: draft
 owner: project-governance
 created: 2026-09-20
-updated: 2026-09-20
+updated: 2026-12-05
 summary: Accepted unified direction with explicit recommendations and unresolved architecture decisions before implementation.
 ---
 
@@ -380,18 +380,28 @@ bound remains `outcome-unknown` with exit 2. No observation dispatches another c
 command as the whole result, or changes native receipts. `check-status --run <id>` reconnects to
 original evidence; it cannot resume an aborted Git operation or substitute proof into a later hook.
 
-Native pre-push alone accepts `GOVERNANCE_PRE_PUSH_TIMEOUT_SECONDS` as an explicit numeric seconds
-budget. It forwards that value to the existing check deadline validator before dispatch: a positive
-integral millisecond count, at most 86400 seconds. The absent setting retains 300 seconds; empty,
-nonfinite, nonpositive, sub-millisecond and out-of-range values refuse. Other hooks and manual checks
-retain their existing settings. Operators may select a measured budget for one ordinary push, for
-example `GOVERNANCE_PRE_PUSH_TIMEOUT_SECONDS=600 git push`. This changes available execution time,
-not required checks, immutable candidate scope, acceptance, cleanup or permission to publish. A true
-deadline failure remains distinct from an observation gap. Runtime publication and deliberate adopter
-installation are required before this source behavior is available in an installed generation.
-
 Until deliberate adopter cutover, CI exercises both runtime implementations and verifies the wheel
 as well as the compiled package. The 2.x tag channel retains wheel release support; the 3.x tag
 channel publishes the unified package. Neither channel runs without an explicitly authorized tag,
 and this implementation work publishes neither. Existing wheel installations are not migrated by
 a source change or by publication of a new major version.
+
+## Public API Impact
+
+Contract digest: `sha256:886277fd173d6785f3eff621d30bd8b133b204995c25af6d0e75e7069bd60dc0`
+
+The digest covers the compact UTF-8 default-budget declaration `{"defaultSeconds":{"pre-push":1800,"otherStages":300}}` without a final newline.
+
+A pre-push check gets 30 minutes in total across all selected packs. This applies to the Git
+hook and to `check --stage pre-push`. A completed run returns immediately. Other stages keep
+their five-minute default. This change preserves required checks, cleanup and publication permissions.
+
+To set a different budget for a single push, specify seconds on the Git command:
+
+```sh
+GOVERNANCE_PRE_PUSH_TIMEOUT_SECONDS=3600 git push
+```
+
+Only the native pre-push hook reads this variable. Manual checks accept `--timeout-seconds`.
+The limit must resolve to a whole number of milliseconds between 1 millisecond and 24 hours.
+Empty, nonfinite, nonpositive, sub-millisecond and out-of-range values fail before dispatch.

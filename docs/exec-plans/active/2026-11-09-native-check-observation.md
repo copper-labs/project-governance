@@ -5,7 +5,7 @@ type: exec-plan
 status: active
 owner: project-governance
 created: 2026-11-09
-updated: 2026-11-11
+updated: 2026-12-05
 summary: Repairs transient check observation gaps and exposes the existing bounded deadline to native pre-push.
 ---
 
@@ -104,3 +104,12 @@ finds no material issue and verifies exact source/archive correspondence and val
 reuse. Normal authored narrative preflights pass. The next action is ordinary source commit and
 publication controls; actual integration, tag and immutable readback outcomes remain in Git and the
 external release record. Live installation acceptance and fresh idle-seam backup plans remain separate.
+
+## Next 4.x release — pre-push time budget
+
+Ship the 30-minute stage default for a complete pre-push run. Preserve shorter and longer explicit
+budgets, invalid-input handling, the five-minute default at other stages, early completion and the
+existing observation and cleanup paths. The regression failed at five minutes on the prior source.
+All 11 hook and foreground tests and the TypeScript check passed. A normal push from a clean
+installation of the development archive recorded a 1,800-second budget, passed every selected check
+and confirmed cleanup. Qualify the final versioned archive in the next 4.x release batch.

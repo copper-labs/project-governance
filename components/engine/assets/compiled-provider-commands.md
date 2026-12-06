@@ -177,8 +177,8 @@ After a foreground observation gap, reconnect to the original run with `check-st
 resubmit validation solely because the observer returned `outcome-unknown`. Foreground checks retain
 that run within its existing deadline; a missing owner never establishes success. Observation does
 not resume an already-aborted Git operation or make a later hook reuse its receipt. For a deliberately
-measured native pre-push budget, set `GOVERNANCE_PRE_PUSH_TIMEOUT_SECONDS=600` on the ordinary push.
-The default stays 300 seconds, existing numeric deadline bounds apply, and required checks remain.
+different native pre-push budget, set `GOVERNANCE_PRE_PUSH_TIMEOUT_SECONDS` on the ordinary push.
+The whole pre-push check defaults to 1800 seconds (30 minutes). Existing numeric bounds and required checks apply.
 `plan --compare-run <id>` compares advice with existing matching native results without executing
 extra checks. Smaller delivery is an observation, not evidence of accepted-work savings.
 

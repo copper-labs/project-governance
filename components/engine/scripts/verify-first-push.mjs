@@ -12,7 +12,7 @@ const hash = path => createHash('sha256').update(readFileSync(path)).digest('hex
 /** Own the temporary Git process environment and preserve authored file/index observations. */
 function createFixture(evidence) {
   const workspace = join(evidence, 'project'), state = join(evidence, 'state');
-  const environment = { PATH: process.env.PATH, XDG_STATE_HOME: state, GOVERNANCE_PRE_PUSH_TIMEOUT_SECONDS: "600",
+  const environment = { PATH: process.env.PATH, XDG_STATE_HOME: state,
     GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: join(evidence, 'gitconfig') };
   writeFileSync(environment.GIT_CONFIG_GLOBAL, '');
   mkdirSync(workspace);
@@ -113,7 +113,7 @@ function verifyPublishedCandidate({ runs, workspace, remote, run, git, evidence 
   const directory = join(runs, ids[0]), dispatch = json(join(directory, 'dispatch.json'));
   const result = json(join(directory, 'result.json'));
   assert.equal(dispatch.trigger, 'hook');
-  assert.equal(dispatch.deadlineMs, 600000, 'The normal Git hook must forward the operator budget');
+  assert.equal(dispatch.deadlineMs, 1_800_000, 'The installed Git hook must give the whole pre-push run thirty minutes by default');
   assert.equal(dispatch.scope.base_ref, base);
   assert.equal(dispatch.scope.candidate_ref, candidate);
   assert.equal(result.status, 'passed');

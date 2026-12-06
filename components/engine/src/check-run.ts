@@ -28,6 +28,11 @@ export class CheckRunFailure extends Error {
   }
 }
 
+/** Pre-push shares one wall-clock budget across all selected packs. */
+export function defaultCheckTimeoutMs(stage: string | null | undefined): number {
+  return stage === "pre-push" ? 30 * 60_000 : 5 * 60_000;
+}
+
 /** Keep check evidence outside the source tree so subsequent scans cannot select their own output. */
 export function checkRunRoot(): string {
   const state = process.env["XDG_STATE_HOME"] ?? join(homedir(), ".local", "state");
@@ -43,7 +48,7 @@ export async function runChecks(packs: Packs, plan: ValidationPlan, request: Omi
   if (!/^[0-9a-f-]{36}$/u.test(id)) throw new Error("Invalid reserved check identity");
   const directory = join(checkRunsRoot, id);
   if (!options.reservedRunId) mkdirSync(directory, { mode: 0o700 });
-  const startedAt = new Date().toISOString(), deadlineMs = options.deadlineMs ?? 300_000;
+  const startedAt = new Date().toISOString(), deadlineMs = options.deadlineMs ?? defaultCheckTimeoutMs(request.stage);
   const executionIdentity = runtimeExecutionIdentity();
   if (!Number.isSafeInteger(deadlineMs) || deadlineMs <= 0 || deadlineMs > 86_400_000) throw new Error("Invalid check timeout");
   const deadline = options.deadlineAt ?? Date.now() + deadlineMs;

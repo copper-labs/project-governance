@@ -64,7 +64,7 @@ import { loadSubjectPacks } from "./pack-configuration.ts";
 import { buildPlan } from "./planning.ts";
 import { join, resolve, dirname, basename } from "node:path";
 import { checkTelemetry, reviewCheckRun } from "./check-telemetry.ts";
-import { checkRunRoot } from "./check-run.ts";
+import { checkRunRoot, defaultCheckTimeoutMs } from "./check-run.ts";
 import { requestCheckCancellation } from "./check-cancellation.ts";
 import { inspectCheckRun } from "./check-status.ts";
 import { CheckRecoveryRefusal, reconcileCheckRun } from "./check-recovery.ts";
@@ -106,7 +106,7 @@ export function prepareCommand(args: string[], root: string, builtinDirectory: s
   const jsonOutput = values["json-output"];
   if (jsonOutput !== undefined && (typeof jsonOutput !== "string" || !jsonOutput.trim() || values.detach)) throw new Error("JSON output requires a path and a foreground check");
   const timeout = values["timeout-seconds"];
-  const deadlineMs = timeout === undefined ? 300000 : Number(timeout) * 1000;
+  const deadlineMs = timeout === undefined ? defaultCheckTimeoutMs(values.stage) : Number(timeout) * 1000;
   if (!Number.isSafeInteger(deadlineMs) || deadlineMs <= 0 || deadlineMs > 86400000) throw new Error("Invalid timeout");
   const mode = values.mode, stage = values.stage ?? null, paths = values["changed-path"] ?? [], packs = values.pack ?? [];
   const baseRef = values["base-ref"] ?? process.env["GOVERNANCE_BASE_REF"]?.trim(), candidateRef = values["candidate-ref"];

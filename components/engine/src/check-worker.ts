@@ -8,7 +8,7 @@ import { digest, durableJson, fileDigest } from "./core.ts";
 import { commandEnvironment } from "./process-owner.ts";
 import { credentialEnvironment } from "./credential-environment.ts";
 import { commandCredentialNames } from "./command-argv.ts";
-import { CheckRunFailure, checkRunRoot, runChecks } from "./check-run.ts";
+import { CheckRunFailure, checkRunRoot, defaultCheckTimeoutMs, runChecks } from "./check-run.ts";
 import { ValidationSubject, type ChangeScope } from "./change-subject.ts";
 import { PackagedCheckerAssets } from "./checker-assets.ts";
 import type { Packs } from "./pack-configuration.ts";
@@ -46,12 +46,13 @@ export function dispatchChecks(packs: Packs, plan: ValidationPlan, request: Omit
   const environment = { ...commandEnvironment({}), ...selectedCredentialEnvironment(packs, plan) };
   const root = options.root ?? checkRunRoot(); mkdirSync(root, { recursive: true, mode: 0o700 });
   const runsRoot = realpathSync(root), id = randomUUID(), directory = join(runsRoot, id); mkdirSync(directory, { mode: 0o700 });
+  const deadlineMs = options.deadlineMs ?? defaultCheckTimeoutMs(request.stage);
   const work: CheckWork = { version: 1, ...observation, id, root: request.subject.root, runsRoot, assetsRoot: request.assets.root, workerDigest: fileDigest(WORKER),
     generation: retainRuntimeReader(`check:${id}`, { workspace: request.subject.root, stage: request.stage }),
     ...(options.decisionContext ? { decisionContext: options.decisionContext } : {}),
     ...(options.taskBinding ? { taskBinding: options.taskBinding } : {}),
-    deadlineAt: Date.now() + (options.deadlineMs ?? 300000),
-    packs, plan, scope: request.scope, stage: request.stage, asOf: request.asOf, deadlineMs: options.deadlineMs ?? 300000,
+    deadlineAt: Date.now() + deadlineMs,
+    packs, plan, scope: request.scope, stage: request.stage, asOf: request.asOf, deadlineMs,
     managedPaths: [...(request.managedPaths ?? [])], runFixtureProof: request.runFixtureProof ?? false, workId: request.workId ?? "",
     narrative: { ...(request.commit ? { commit: request.commit } : {}), ...(request.pullRequest ? { pullRequest: request.pullRequest } : {}) } };
   durableJson(join(directory, "dispatch.json"), work);
