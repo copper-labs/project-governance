@@ -1,6 +1,6 @@
 # Put a change through verification
 
-Use the pinned runtime from the enrolled checkout. A contributor runs checks on the approved build account. The central service selects the exact committed change and checks, accepts original evidence and makes its receipt available to other contributors.
+Use the pinned runtime from the enrolled checkout. The contributor runs the selected checks through the configured provider. The central service selects the exact committed change and checks, accepts original evidence and makes its receipt available to other contributors.
 
 ```sh
 pg=.governance/runtime/bin/project-governance
@@ -23,7 +23,11 @@ The service owner provisions the trusted client, endpoint, project grant and con
 
 If upload loses its reply, inspect status first. A conflict or rejected report requires the verifier's diagnosis. Only the original producer may resubmit identical saved bytes once the service confirms the receipt is absent and the selection still current. Leave acceptance unknown during an outage. Release approval and GitHub reporting are separate steps.
 
-## Service-owner provisioning on macOS
+## Developer setup on macOS
+
+When the installed Governance release recognizes a per-user provider for your service, install it once through your service owner's CLI distribution and sign in as your usual contributor. Run doctor in each governed checkout, then use the commands above. Doctor checks the local binding offline. Status reads the service. If doctor reports an unrecognized provider, use the service owner's matching release.
+
+## Managed checkout provisioning on macOS
 
 Alongside the protected verification client, install a root-owned registration at
 `/Library/ProjectGovernance/registrations/<key>/verification.json`. The key is lowercase

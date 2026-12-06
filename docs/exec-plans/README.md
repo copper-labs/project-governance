@@ -5,7 +5,7 @@ type: guide
 status: current
 owner: project-governance
 created: 2026-02-16
-updated: 2026-12-05
+updated: 2026-12-06
 summary: Active and completed execution plans for the current source repository.
 ---
 
@@ -23,6 +23,7 @@ shows existing project-owned checks; it does not require a check after every edi
 
 ## Active
 
+- [Verify from the developer account](active/2026-12-06-user-local-verification-cli.md)
 - [Typed external workflow handoff](active/2026-11-30-external-workflow-handoff.md)
 - [Preserve generated license notices](active/2026-11-30-preserve-generated-license-notices.md)
 - [Shared API signoff](active/2026-11-30-shared-api-signoff.md)

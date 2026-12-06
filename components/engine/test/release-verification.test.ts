@@ -125,3 +125,59 @@ test("a file-scoped task may verify its changed file and cannot verify an unrela
   task.items.push({seq:2,kind:"constraint",body:"deny:check",provenance:"operator",revoked:false});
   assert.equal(permitsCheck(task,root,[path]),false);
 });
+
+import { realpathSync, symlinkSync, linkSync, truncateSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { readPinnedProvider, bindUserProvider } from "../src/verification-user-cli.ts";
+import { verificationReply } from "../src/verification-transport.ts";
+
+test("the per-user CLI runs exactly the pinned bytes and accepts a separate request for each checkout", async t => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "user-provider-")));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const path = join(dir, "connector.cjs");
+  const provider = `
+    const request = JSON.parse(require("node:fs").readFileSync(3, "utf8"));
+    if (request.operation !== "binding" || Object.keys(request).sort().join() !== "operation,version,workspace" ||
+        process.cwd() !== "/" || Object.keys(process.env).some(key => !["PATH","__CF_USER_TEXT_ENCODING"].includes(key)) || process.env.PATH !== "/usr/bin:/bin") process.exit(2);
+    console.log(JSON.stringify({version:1, project:"fixture", repository:"example.org/team/project",
+      workspace:request.workspace, environment:"rehearsal"}));
+  `;
+  writeFileSync(path, provider);
+  const pins = [createHash("sha256").update(provider).digest("hex")];
+  const source = readPinnedProvider(path, pins);
+  writeFileSync(path, "throw Error('replacement');");
+  assert.throws(() => readPinnedProvider(path, pins));
+  for (const workspace of [join(dir, "first"), join(dir, "second")]) {
+    const binding = await bindUserProvider(source, workspace, dir);
+    assert.equal(binding.project, "fixture");
+    assert.equal(binding.environment, "rehearsal");
+  }
+  const aliased = join(dir, "alias");
+  symlinkSync(path, aliased);
+  assert.throws(() => readPinnedProvider(aliased, pins), /Aliased/);
+  linkSync(path, join(dir, "second-link"));
+  assert.throws(() => readPinnedProvider(path, pins), /Invalid/);
+  const oversized = join(dir, "large.cjs");
+  writeFileSync(oversized, "");
+  assert.throws(() => readPinnedProvider(oversized, []), /Invalid/);
+  truncateSync(oversized, 32 * 1024 * 1024 + 1);
+  assert.throws(() => readPinnedProvider(oversized, []), /Invalid/);
+});
+
+test("binding rejects mismatched workspaces, unrecognized fields and invalid repository identities", async () => {
+  const canonical = {version:1, project:"fixture", repository:"example.org/team/project", workspace:"/fixture", environment:"rehearsal"};
+  for (const patch of [{workspace:"/different"}, {repository:"https://name@example.org/team/project"}, {repository:"example.org/../project"},
+    {version:2}, {command:"arbitrary"}, {environment:"production"}]) {
+    const source = Buffer.from(`console.log(JSON.stringify(${JSON.stringify({...canonical,...patch})}));`);
+    await assert.rejects(bindUserProvider(source, "/fixture", "/fixture-registry"));
+  }
+});
+
+test("CLI binding is cancellable and oversized responses never reach the caller", async () => {
+  const controller = new AbortController();
+  const binding = bindUserProvider(Buffer.from("setInterval(() => {}, 1000)"), "/fixture", "/registry", controller.signal);
+  controller.abort();
+  await assert.rejects(binding, /interrupted/);
+  await assert.rejects(verificationReply({source:Buffer.from('process.stdout.write("X".repeat(524289))')},
+    {version:1, operation:"binding", workspace:"/fixture"}), /interrupted/);
+});

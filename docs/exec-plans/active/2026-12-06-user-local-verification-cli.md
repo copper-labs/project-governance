@@ -1,0 +1,20 @@
+---
+id: plan.user-local-verification-cli
+title: Deliver CLI verification from an ordinary account
+type: exec-plan
+status: active
+owner: project-governance
+created: 2026-12-06
+updated: 2026-12-06
+summary: Qualify the developer CLI against a frozen service provider and an independently observed check.
+---
+
+# Deliver CLI verification from an ordinary account
+
+The [specification](../../specs/user-local-verification-cli.md) defines the provider request and the developer experience. Governance owns discovery and dispatch. The service owner delivers the provider, isolated execution and evidence collection.
+
+- [ ] Implement release-pinned loading, offline binding and compatibility with managed enrollment. Exercise both transports, reject changed provider bytes and validate the checkout and returned protocol.
+- [ ] Review the boundary and reconcile findings. Build the package. Qualify the exact service-owner artifact from two clean checkouts on a supported host, including failed preflight before claim, complete tools, isolation of descendants and original evidence.
+- [ ] Exercise one newly selected check with the installed CLI and ordinary user permissions. Match the independent service readback to the original. Record the environment and any remaining limits before publishing the reviewed archive.
+
+Keep project identities, service receipts and host-specific measurements in the external integration ledger. A rehearsal receipt qualifies the developer path only within its declared environment.

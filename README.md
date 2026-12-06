@@ -12,7 +12,7 @@ checks and acceptance authority stay with their existing owners.
 
 ## Verify a change
 
-In an enrolled checkout, run `.governance/runtime/bin/project-governance verify`.
+From a governed checkout with a supported service provider, run `.governance/runtime/bin/project-governance verify`.
 Use `verify --help` for setup, capture, publication and independent readback. Use
 `doctor --capability verify` to check local enrollment and `verify status` to inspect the service.
 The separate `release-evaluation` command compares Governance runtimes.

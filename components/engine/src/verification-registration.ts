@@ -23,9 +23,16 @@ function protectedFile(path: string, maxBytes: number) {
   if (acl.split("\n").some(line => /^\s*\d+: /u.test(line) && !/^\s*\d+: (?:user|group):[^\s]+ (?:inherited )?deny [a-z_,]+$/u.test(line))) throw new RegistrationError("Verification installation contains an unsupported access grant");
 
 }
-export function verificationRegistration(workspace: string) {
+export function legacyVerificationRegistration(workspace: string) {
   if (process.platform !== "darwin") throw new RegistrationError("Verification provisioning requires a supported host");
   const directory = join(registrations,createHash("sha256").update(workspace).digest("hex"));
+  // A corrupt existing enrollment still owns its checkout and must fail closed.
+  for (const part of [dirname(registrations), registrations, directory]) {
+    const stat = lstatSync(part, { throwIfNoEntry: false });
+    if (!stat) return null;
+    if (!stat.isDirectory() || stat.uid !== 0 || (stat.mode & 0o022) !== 0)
+      throw new RegistrationError("Verification enrollment directory is invalid");
+  }
   const path = join(directory,"verification.json"), executable = join(directory,"connector");
   protectedFile(path, 16384);
   protectedFile(executable, 128 * 1024 * 1024);

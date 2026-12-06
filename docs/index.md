@@ -89,6 +89,8 @@ own 4.2 implementation of interchangeable JEV/OpenAI adapters and a reusable tex
 operation. The batch plan distinguishes completed source work from installed and live qualification.
 Implementation does not enable providers or change an installed release.
 
+The [developer CLI verification contract](specs/user-local-verification-cli.md) describes the optional per-user provider and its release criteria.
+
 The [4.0 verification and semantic review specification](specs/engine-4-verification-feedback.md)
 and [delivery plan](exec-plans/active/2026-10-04-major-verification-feedback.md) record the delivered
 foundation: installed workflow proof, multilingual JEV advice, focused batch checks,
