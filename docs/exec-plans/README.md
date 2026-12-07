@@ -143,6 +143,8 @@ shows existing project-owned checks; it does not require a check after every edi
 
 ## Completed
 
+- [Temporary worktree ownership](completed/2026-12-07-worktree-ownership.md)
+
 - [Verify from the developer account](completed/2026-12-06-user-local-verification-cli.md)
 
 - [Multilingual source extraction](completed/2026-11-14-multilingual-source-extraction.md) adds six-language syntax, KMP clues and build-file discovery.

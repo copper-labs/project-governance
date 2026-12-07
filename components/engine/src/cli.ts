@@ -245,7 +245,7 @@ Use the owning command contract for structured request fields.
     if (command === "evaluate") { const value = await evaluationCommand(args.slice(1), process.cwd()); console.log(JSON.stringify(value.result)); return value.exitCode; }
     if (command === "harness") {
       // The canonical parser owns global flags and help as well as task/history operations.
-      return continuityCommand(args.slice(1), {groups: ["governance", "task", "resume", "checkpoint", "context", "artifact", "budget", "paths", "status", "reconcile", "usage", "export", "import", "events"], observeBinding: associatePromptTask, resolvePlanReference});
+      return continuityCommand(args.slice(1), {groups: ["governance", "worktree", "task", "resume", "checkpoint", "context", "artifact", "budget", "paths", "status", "reconcile", "usage", "export", "import", "events"], observeBinding: associatePromptTask, resolvePlanReference});
     }
     if (command === "task-facts") {
       const { values } = parseArgs({ args: args.slice(1), strict: true, allowPositionals: false, options: { session: { type: "string" } } });

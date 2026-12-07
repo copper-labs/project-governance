@@ -4,8 +4,9 @@ import { fileURLToPath } from "node:url";
 import { realpathSync } from "node:fs";
 import { readFileSync, statSync, existsSync } from "node:fs";
 import { governancePlan } from "./ops/governance.ts";
-import { Store } from "./store/store.ts";
+import { Store, StoreSchemaMismatch } from "./store/store.ts";
 import { workContext, defaultDbPath, sessionId } from "./store/location.ts";
+import { changeOwner, worktreeReport, type Disposition } from "./ops/worktrees.ts";
 import { authorize, defaultPolicy } from "./ops/authority.ts";
 import { proposeAction, authorizeAction } from "./ops/actions.ts";
 import { GovernanceExecutor, submitCheck, collectResult, recoverExecutions, cancelCheck, executorFor, executablePath } from "./ops/execution.ts";
@@ -19,6 +20,12 @@ const HELP = `harness — task continuity and evidence, not an agent or process 
   init [--apply] [--file AGENTS.md|CLAUDE.md]   preview or install host routing
   task create --outcome TEXT --scope PATH [--constraint TEXT] [--acceptance TEXT] [--exploring]
               [--plan-path PATH --plan-batch ID]
+  worktree list [--sizes]                     read Git registrations and recorded owners
+  worktree claim --path PATH --reason TEXT    record a new linked checkout from the bound session
+  worktree ready --path PATH                 mark for host inspection and safe cleanup
+  worktree keep --path PATH --reason TEXT --until YYYY-MM-DD
+  worktree offer --path PATH --to TASK       ownership remains until the recipient accepts
+  worktree accept --path PATH
   task list [--all]
   task show|fork --task ID [--outcome TEXT]
   task revise --task ID --expected-version N [--note TEXT] [--constraint TEXT] [--acceptance TEXT]
@@ -48,8 +55,8 @@ const HELP = `harness — task continuity and evidence, not an agent or process 
 Global: --db PATH (default: Git common dir/harness/harness.db), --session ID
 Check run/result exit codes: 0 success, 1 established failed assertions, 2 blocked/refused/invalid/unconfirmed, 3 pending.
 Check cancel reports cancellation status: 0 acknowledged/terminal, 3 pending, 2 refused/unknown.\n`;
-const BOOLEANS = new Set(["all", "exploring", "apply", "include-artifacts", "release", "help", "staged"]);
-const ALLOWED = new Set([...BOOLEANS, "file", "outcome", "scope", "constraint", "acceptance", "task", "expected-version", "note", "ruled-out", "open-question", "revoke", "status", "authority-ref", "session", "parent-attempt", "after", "budget", "summary", "next", "evidence", "subject", "at", "path", "mandatory", "artifact", "offset", "length", "bytes", "mode", "request-file", "executor", "state-root", "wait", "action", "target", "source", "conflict", "digest", "db", "stage", "plan-path", "plan-batch"]);
+const BOOLEANS = new Set(["sizes", "all", "exploring", "apply", "include-artifacts", "release", "help", "staged"]);
+const ALLOWED = new Set([...BOOLEANS, "reason", "until", "to", "file", "outcome", "scope", "constraint", "acceptance", "task", "expected-version", "note", "ruled-out", "open-question", "revoke", "status", "authority-ref", "session", "parent-attempt", "after", "budget", "summary", "next", "evidence", "subject", "at", "path", "mandatory", "artifact", "offset", "length", "bytes", "mode", "request-file", "executor", "state-root", "wait", "action", "target", "source", "conflict", "digest", "db", "stage", "plan-path", "plan-batch"]);
 function parse(argv: string[]) {
     const flags: Record<string, string[]> = {}, words: string[] = [], command: string[] = [];
     for (let i = 0; i < argv.length; i++) {
@@ -129,6 +136,25 @@ function main(argv: string[], options: ContinuityCommandOptions = {}): void {
         throw new Error("--plan-path and --plan-batch must appear together exactly once");
     if (hasPlan && !options.resolvePlanReference)
         throw new Error("Plan references require the unified engine's plan resolver");
+    if (group === "worktree") {
+        const allowed: Record<string,string[]> = {list:["sizes"],claim:["path","reason"],ready:["path"],keep:["path","reason","until"],offer:["path","to"],accept:["path"]};
+        if (!verb || !Object.hasOwn(allowed, verb) || words.length !== 2 || command.length)
+            throw new Error("Use harness worktree --help");
+        if (Object.entries(flags).some(([key,v]) => v.length !== 1 || ![...allowed[verb]!, "session", "task", "db"].includes(key)))
+            throw new Error("Invalid worktree option");
+        if (verb === "list") {
+            const db = one("db") ? resolve(one("db")!) : defaultDbPath(process.cwd());
+            let reader: Store | undefined;
+            try {
+                if (existsSync(db)) reader = new Store(db, { readOnly: true });
+            } catch (error) {
+                if (!(error instanceof StoreSchemaMismatch)) throw error;
+                return emit(worktreeReport(process.cwd(), undefined, Boolean(flags["sizes"]), true));
+            }
+            try { return emit(worktreeReport(process.cwd(), reader?.worktrees, Boolean(flags["sizes"]))); }
+            finally { reader?.close(); }
+        }
+    }
     const where = workContext(process.cwd()), root = where.worktree;
     const planReference = hasPlan ? parsePlanReference(options.resolvePlanReference!(root, require("plan-path"), require("plan-batch"))) : null;
     if (planReference && (planReference.path !== one("plan-path") || planReference.batch !== one("plan-batch")))
@@ -189,6 +215,12 @@ function main(argv: string[], options: ContinuityCommandOptions = {}): void {
     };
     const item = (kind: TaskItem["kind"], body: string, provenance: TaskItem["provenance"]): Omit<TaskItem, "seq" | "revoked"> => ({ kind, body, provenance });
     try {
+        if (group === "worktree") {
+            if (!who) throw new Error("A bound host session is required");
+            return emit(changeOwner(store,root,workspaceId,who,verb as Disposition,resolve(require("path")),{
+                ...(taskId ? {task:taskId} : {}), ...(one("reason") ? {reason:one("reason")!} : {}),
+                ...(one("until") ? {until:one("until")!} : {}), ...(one("to") ? {to:one("to")!} : {})}));
+        }
         if (group === "init") {
             if (!flags["apply"])
                 return emit({ ok: true, preview: adapterBlock(), next: "Install explicitly with init --apply; host hooks remain opt-in." });
@@ -201,7 +233,7 @@ function main(argv: string[], options: ContinuityCommandOptions = {}): void {
             taskId = task.taskId;
             if (who)
                 store.bind(taskId, who, workspaceId, root);
-            return emit({ ok: true, task, provenance: "host-reported intent", ...bindingObservation() });
+            return emit({ ok: true, task, worktreeCleanup:store.worktrees.reminder(), provenance: "host-reported intent", ...bindingObservation() });
         }
         if (group === "task" && verb === "list")
             return emit({ ok: true, tasks: store.listTasks().filter(t => flags["all"] || t.worktree === root).map(t => ({ taskId: t.taskId, version: t.version, status: t.status, outcome: t.outcome, worktree: t.worktree, parentTask: t.parentTask })), boundTask: who ? store.boundAttempt(who, workspaceId)?.taskId ?? null : null });
@@ -234,7 +266,7 @@ function main(argv: string[], options: ContinuityCommandOptions = {}): void {
         if (group === "resume") {
             const task = needTask();
             const attempt = who ? store.bind(task.taskId, who, workspaceId, root, one("parent-attempt") ?? null) : null;
-            const p = resume(store, task.taskId, number("after", 0), number("budget", 16000), attempt, root);
+            const p = resume(store, task.taskId, number("after", 0), number("budget", 16000), attempt, root, true);
             return emit({ ...p, ...(p.ok ? bindingObservation() : {}) }, p.ok ? 0 : 2);
         }
         if (group === "checkpoint") {

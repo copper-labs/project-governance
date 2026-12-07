@@ -305,3 +305,7 @@ work. A direct shell context command or unchanged chat metadata does not establi
 do not synthesize a prompt event to claim it. Keep the prior receipts and spending intact. A passing
 focused check does not clear an unrelated full-hook failure, and an expired project proof record
 needs evidence-backed project maintenance.
+
+## Temporary checkout closeout
+
+Reuse the existing checkout when safe. Record the creating task immediately for each extra checkout, including delegated work. See the [ownership contract](../../specs/worktree-ownership.md) for claim, retention, handoff and the read-only inventory. Store evidence needed after removal in durable storage. Retire a local branch separately once its work is integrated and no user, worktree or pull request still needs it.

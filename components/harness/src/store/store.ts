@@ -1,3 +1,4 @@
+import { WorktreeOwnership } from "../ops/worktrees.ts";
 import { DatabaseSync } from "node:sqlite";
 import { randomUUID, createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync, openSync, fsyncSync, closeSync } from "node:fs";
@@ -19,6 +20,7 @@ export const contentAddress = (s: string): string => "sha256:" + createHash("sha
  */
 export class Store {
     #db: DatabaseSync;
+    readonly worktrees: WorktreeOwnership;
     readonly directory: string | null;
     #depth = 0;
     constructor(path: string, options: { readOnly?: boolean; busyTimeoutMs?: number } = {}) {
@@ -26,6 +28,7 @@ export class Store {
         if (this.directory && !options.readOnly)
             mkdirSync(this.directory, { recursive: true, mode: 0o700 });
         this.#db = new DatabaseSync(path, { readOnly: options.readOnly ?? false });
+        this.worktrees = new WorktreeOwnership(this.#db, this.directory);
         const busy = options.busyTimeoutMs ?? 5000;
         if (!Number.isInteger(busy) || busy < 0 || busy > 5000) { this.#db.close(); throw new Error("Invalid store contention deadline"); }
         this.#db.exec(`PRAGMA busy_timeout = ${busy}; PRAGMA foreign_keys = ON; PRAGMA synchronous = FULL`);
@@ -157,6 +160,10 @@ export class Store {
                 throw new Error("invalid task status");
             if ((opts.revoke?.length || opts.status === "accepted") && !opts.authorityRef?.trim())
                 throw new Error("a host authority reference is required to revoke or accept; it is host-reported, not independently authenticated");
+            if (opts.status === "accepted" || opts.status === "cancelled") {
+                const unresolved = this.worktrees.unresolved(taskId);
+                if (unresolved.length) throw new Error("Account for " + unresolved.length + " temporary worktree(s) before closeout. Use harness worktree list, then ready, dated keep or an accepted handoff.");
+            }
             if (opts.outcome !== undefined && !opts.outcome.trim())
                 throw new Error("task outcome must not be empty");
             const revoke = new Set(opts.revoke ?? []);

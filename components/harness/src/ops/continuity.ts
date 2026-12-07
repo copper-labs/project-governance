@@ -6,7 +6,7 @@ import type { Attempt } from "../model/types.ts";
 import type { Store } from "../store/store.ts";
 import { contentAddress } from "../store/store.ts";
 import { resolveSubject } from "./retrieval.ts";
-export function resume(store: Store, taskId: string, after = 0, maxBytes = 16000, attempt: Attempt | null = null, workspaceRoot?: string) {
+export function resume(store: Store, taskId: string, after = 0, maxBytes = 16000, attempt: Attempt | null = null, workspaceRoot?: string, includeCleanup = false) {
     if (!Number.isSafeInteger(maxBytes) || maxBytes < 1024 || maxBytes > 64000)
         throw new Error("resume budget must be 1024..64000 bytes");
     const task = store.readTask(taskId);
@@ -30,6 +30,8 @@ export function resume(store: Store, taskId: string, after = 0, maxBytes = 16000
             omitted.push(key);
         }
     };
+    const cleanup = includeCleanup ? store.worktrees.reminder() : undefined;
+    if (cleanup) add("worktreeCleanup", cleanup);
     add("checkpoint", store.latestCheckpoint(taskId));
     if (task.parentTask && task.parentVersion)
         add("inherited", { parentRevision: task.parentVersion, checkpoint: task.parentCheckpoint ? store.checkpointById(task.parentCheckpoint) : null, applicability: "Original evidence only; re-evaluate on this task's inputs." });

@@ -26,6 +26,12 @@ after the work has been framed and scoped.
 - `.governance/runtime/skills/resources/change-narrative.md` before any commit or pull request handoff
 - Route-selected pack manifests or policies
 
+## Extra checkouts
+
+Reuse the existing checkout when safe. If the project permits an extra, immediately run `harness worktree claim --path PATH --reason TEXT` through the installed Governance launcher from the creating task’s bound checkout. Collect paths from delegates. Use `harness worktree list` for moved checkouts, ownerless entries and overdue cleanup. Add `--sizes` only when investigating disk usage.
+
+At closeout, save needed evidence outside disposable checkouts. From a surviving checkout verify Git identity, integration or durable reachability of the exact commit, tracked, staged, untracked and ignored content, native chat attachments, running processes, jobs and reservations. A ready entry still needs these checks. Use normal host removal (Git-owned directories use `git worktree remove -- PATH`) only after the checks establish safe disposal. Preserve the checkout on uncertainty. Mark it ready for the next safe entry or record why it must stay and a future review date with `keep`. The current owner handles cleanup until an offered handoff is accepted. Inspect the exact branch and integration target separately before retiring any local branch.
+
 ## Workflow
 
 1. Inspect current files before editing and preserve unrelated user changes. Before the first push

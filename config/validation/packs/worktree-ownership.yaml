@@ -1,0 +1,10 @@
+id: worktree-ownership
+label: Verify linked worktree ownership and closeout
+implementation_status: active
+enforcement: blocking
+stages: [worktree-ownership]
+run_when: matched
+path_globs: ["components/harness/**", "components/engine/**", "docs/specs/worktree-ownership.md", "docs/developer/guides/source-control-and-worktrees.md", "package.json", "package-lock.json", ".github/release-notes/*.md", "src/project_governance_runtime/assets/skills/work/SKILL.md", "docs/exec-plans/**", "config/validation/packs/worktree-ownership.yaml"]
+depends_on: []
+commands:
+  - run: [node, components/engine/scripts/check-worktree-ownership.mjs]
