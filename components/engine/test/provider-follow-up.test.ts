@@ -10,11 +10,11 @@ import { providerFollowUp } from "../src/provider-follow-up.ts";
 test("follow-up preserves native binding and rejects uncertain or altered parent evidence", () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "provider-follow-")));
   try {
-    for (const provider of ["claude", "gemini", "codex"] as const) {
-      const directory = join(root, provider);
+    for (const [provider, legacy] of [["claude", false], ["gemini", false], ["codex", false], ["claude", true]] as const) {
+      const directory = join(root, legacy ? "legacy" : provider);
       const prior = { ...providerCommand({ id: "parent", provider, workspace: root, prompt: "original",
         model: "exact-model", effort: "high", executable: process.execPath, deadlineMs: 1000, outputLimit: 10000,
-        requiredTools: ["command"], assignment: { role: "reviewer", constraints: "No publishing", context: "Original evidence" } }, directory), version: 1, ownerDigest: "fixture" };
+        requiredTools: ["command"], assignment: { title:"Review checkout cleanup", role: "reviewer", constraints: "No publishing", context: "Original evidence" } }, directory, undefined, !legacy), version: 1, ownerDigest: "fixture" };
       const hash = digest(prior);
       durableJson(join(directory, "request.json"), prior);
       const resultPath = join(directory, "provider-result.json");
@@ -28,6 +28,8 @@ test("follow-up preserves native binding and rejects uncertain or altered parent
       const next = { id: "next", directory: join(root, `${provider}-next`), prompt: "continue" };
       const planned = providerFollowUp(directory, hash, next);
       assert.equal(planned.command.provider!.conversationId, "verified-session");
+      assert.equal(planned.command.provider!.displayTitle, legacy ? undefined : "Review checkout cleanup");
+      if (legacy) assert.ok(!Object.hasOwn(planned.command.assignment!, "title"));
       assert.equal(planned.command.provider!.model, "exact-model");
       assert.equal(planned.parent.resultDigest, receipt.providerResultDigest);
       assert.equal(planned.command.operation.cwd, root);

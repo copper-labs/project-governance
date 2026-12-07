@@ -1,5 +1,6 @@
 import { lstatSync, mkdirSync, opendirSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { isDisplayTitle, jobDisplayTitle } from "./provider-display.ts";
 import { checkRunRoot } from "./check-run.ts";
 import { digest, object, text } from "./core.ts";
 import { narrativeFile } from "./narrative-inputs.ts";
@@ -22,7 +23,7 @@ export function listProviderJobs(workspace: string, limit = 100) {
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > 1000) throw new Error("Provider list limit must be 1..1000");
   workspace = realpathSync(workspace);
   const root = workspaceRoot(workspace);
-  const jobs: Array<{ id: string; directory: string; requestDigest: string; state: string; cleanup: string | null }> = [];
+  const jobs: Array<{ id: string; title: string; directory: string; requestDigest: string; state: string; cleanup: string | null }> = [];
   let entries: ReturnType<typeof opendirSync>;
   try {
     if (!lstatSync(root).isDirectory() || lstatSync(root).isSymbolicLink()) throw new Error("Invalid provider job store");
@@ -44,7 +45,9 @@ export function listProviderJobs(workspace: string, limit = 100) {
         if (request.version !== 1 || !request.provider || !request.assignment || request.runtime === undefined ||
             operation.cwd !== workspace || digest(id).slice(7) !== entry.name) throw new Error("Provider store request identity differs");
         const requestDigest = digest(request), observed = observeCommand(directory, requestDigest);
-        jobs.push({ id, directory, requestDigest, state: observed.receipt?.state ?? observed.state, cleanup: observed.receipt?.cleanup ?? null });
+        const recorded = object(request.provider).displayTitle;
+        const title = jobDisplayTitle(id, isDisplayTitle(recorded) ? recorded : undefined);
+        jobs.push({ id, title, directory, requestDigest, state: observed.receipt?.state ?? observed.state, cleanup: observed.receipt?.cleanup ?? null });
       } catch { invalid++; }
     }
   } finally { entries.closeSync(); }

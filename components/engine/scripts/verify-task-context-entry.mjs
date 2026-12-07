@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
-import { existsSync, readFileSync, watch, writeFileSync } from 'node:fs';
+import { setTimeout as delay } from 'node:timers/promises';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { verifyJevProviderIdentity } from './verify-log-pilot.mjs';
 
 /** Public installed commands: register once, select before reading, capture intent through detach. */
@@ -47,12 +48,10 @@ export async function verifyTaskContextEntry({ repo, temporary, run, write, git,
     // Subsequent host rebinding must not redirect an already submitted check's output.
     run(['harness', 'task', 'create', '--outcome', 'Another assigned task', '--scope', 'rules.md']);
     const resultPath = join(submitted.run_directory, 'result.json');
-    if (!existsSync(resultPath)) await new Promise((resolve, reject) => {
-      const done = error => { watcher.close(); clearTimeout(timer); error ? reject(error) : resolve(); };
-      const watcher = watch(submitted.run_directory, () => { if (existsSync(resultPath)) done(); });
-      const timer = setTimeout(() => done(new Error('Detached fixture did not finish')), 15000);
-      if (existsSync(resultPath)) done();
-    });
+    // The durable result also works on filesystems which coalesce or omit directory notifications.
+    const deadline = performance.now() + 15000;
+    while (!existsSync(resultPath) && performance.now() < deadline) await delay(100);
+    assert.ok(existsSync(resultPath), 'Detached fixture did not finish');
     const observed = run(['check-status', '--run', submitted.run_id]);
     assert.equal(observed.status, 'passed');
     const output = run(['check-output', '--run', submitted.run_id]);

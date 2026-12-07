@@ -1,0 +1,10 @@
+id: delegated-chat-organization
+label: Verify native session presentation and managed job continuity
+implementation_status: active
+enforcement: blocking
+stages: [delegated-chat-organization]
+run_when: matched
+path_globs: ["components/engine/**", "docs/specs/*.md", "docs/exec-plans/**", ".github/release-notes/*.md", "package.json", "package-lock.json", "config/validation/packs/delegated-chat-organization.yaml"]
+depends_on: []
+commands:
+  - run: [node, components/engine/scripts/check-delegated-chat-organization.mjs]

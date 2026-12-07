@@ -35,6 +35,8 @@ Observation takes `--directory` and the returned `--digest`. Event paging accept
 Follow-up takes the parent directory/digest and `--request` naming a JSON file with the new `id`,
 `prompt`, and `directory`. Assignment text is never passed on the command line.
 
+For new managed jobs, the [display title contract](delegated-chat-organization.md) covers the shared listing, native names and optional Codex section.
+
 Provider request `deadlineMs` and optional `idleTimeoutMs` accept 0 to disable the respective timer,
 or up to seven days in milliseconds. Native stdout/stderr activity resets only the idle timer.
 Follow-up preserves both limits. Explicit cancellation remains available when both are disabled.

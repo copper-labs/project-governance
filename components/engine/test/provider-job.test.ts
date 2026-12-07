@@ -42,14 +42,15 @@ console.log(JSON.stringify({type:'result',subtype:'success',structured_output:{o
 `);
     chmodSync(executable, 0o700);
     const options = { id: "first", provider: "claude" as const, workspace: root, executable, model: "fixture", effort: "high",
-      prompt: "Inspect fixture", assignment: { role: "reviewer", constraints: "Do not publish", context: "" },
+      prompt: "Inspect fixture", assignment: { role: "reviewer", constraints: "Do not publish", context: "", title: "Review job listing" },
       registry: join(root, "registry.sqlite"), deadlineMs: 3000, outputLimit: 10000 };
     const requestFile = join(root, "request.json"); writeFileSync(requestFile, JSON.stringify(options));
     const first = JSON.parse(execFileSync(process.execPath, [fileURLToPath(new URL("../src/cli.ts", import.meta.url)), "provider-submit", "--request", requestFile], { cwd: root, encoding: "utf8" }));
     directories.push(first.directory);
     const handleArgs = ["--directory", first.directory, "--digest", first.requestDigest];
     assert.equal((await providerJobCommand("provider-wait", [...handleArgs, "--milliseconds", "5000"])).exitCode, 0);
-    const listing = (await providerJobCommand("provider-list", ["--workspace", root])).result as { jobs: Array<{ directory: string; requestDigest: string; state: string }> };
+    const listing = (await providerJobCommand("provider-list", ["--workspace", root])).result as { jobs: Array<{ directory: string; requestDigest: string; state: string; title: string }> };
+    assert.equal(listing.jobs[0]?.title, "Review job listing");
     assert.equal(listing.jobs.length, 1);
     assert.equal(listing.jobs[0]!.directory, first.directory);
     assert.equal(listing.jobs[0]!.requestDigest, first.requestDigest);

@@ -10,6 +10,8 @@ Use provider `{{provider}}`. Before delegation, run the absolute repository-loca
 binding, submission, observation, continuation, cancellation and recovery. It is the command authority
 for this runtime; do not infer commands from an older installation.
 
+Give each new job a short, display-safe `assignment.title`. Every parent can find managed jobs with `provider-list --workspace <root>`.
+
 Preserve the operator's exact model, effort, scope and restrictions. Supply explicit model and effort,
 or the operator's explicit provider configuration. Do not silently substitute another provider,
 model, text-only API or restricted tool mode. A review role describes the assignment, not a reduction

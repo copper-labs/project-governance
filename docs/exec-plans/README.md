@@ -143,6 +143,8 @@ shows existing project-owned checks; it does not require a check after every edi
 
 ## Completed
 
+- [Delegated chat organization](completed/2026-12-07-delegated-chat-organization.md)
+
 - [Temporary worktree ownership](completed/2026-12-07-worktree-ownership.md)
 
 - [Verify from the developer account](completed/2026-12-06-user-local-verification-cli.md)

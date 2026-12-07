@@ -33,7 +33,6 @@ export async function submitProviderJob(directory: string, request: ProviderJobR
   // Validate native configuration and caller identity before optional selection can incur cost.
   const selectedOverride = admission?.binding.operatorOverride;
   const fixed = { ...request, ...(selectedOverride ? { model: selectedOverride.model, effort: selectedOverride.effort } : {}) };
-  providerCommand(fixed, directory, admission?.binding.guard);
   const settings = loadProfileDecisionSettings(request.workspace);
   if (!admission && settings.modelRouting.providers[request.provider]?.require_governed_entry)
     throw new Error(`Provider ${request.provider} requires trusted guarded admission under require_governed_entry`);
@@ -48,8 +47,9 @@ export async function submitProviderJob(directory: string, request: ProviderJobR
     }
     // Older immutable jobs retain the original replay path; they cannot acquire a new task binding.
     if (request.decision) throw new Error("Existing provider job lacks the explicitly requested decision binding");
-    return submitCommand(directory, { ...providerCommand(request, directory), runtime, ...(completion ? { completion } : {}) });
+    return submitCommand(directory, { ...providerCommand(request, directory, undefined, retained.provider?.displayTitle !== undefined), runtime, ...(completion ? { completion } : {}) });
   }
+  providerCommand(fixed, directory, admission?.binding.guard);
   // Replays use captured intent, including null. Ambient session changes cannot retarget an old job.
   const taskResolution = resolveTaskContext(request.workspace, request.decision ? { context: request.decision } : {});
   const task = taskResolution.context ?? undefined;

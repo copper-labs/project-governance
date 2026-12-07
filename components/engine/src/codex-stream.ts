@@ -1,4 +1,5 @@
 import { object, text } from "./core.ts";
+import { CodexPresentation } from "./codex-presentation.ts";
 import { CodexHandshake } from "./codex-handshake.ts";
 import { codexCallback } from "./codex-callback.ts";
 import { permissionDenied } from "./provider-permission.ts";
@@ -7,13 +8,16 @@ const CATEGORIES: Record<string, string> = { commandExecution: "command", fileCh
 
 /** One native turn; outgoing messages are handed back to the existing process owner. */
 export class CodexStream {
+  readonly #presentation = new CodexPresentation();
+  readonly #title: string | undefined;
   readonly #handshake: CodexHandshake;
   readonly #emit: (event: { kind: string; text?: string; tool?: string; state?: string }) => void;
   readonly #tools = new Map<string, ProviderToolEvidence>();
   readonly #denied: unknown[] = [];
   readonly #streamed = new Set<string>();
   #bytes = 0; #answer: string | null = null; #failed = false; #done = false; #stop = false; #usage: unknown = null;
-  constructor(request: { model: string; effort: string; workspace: string; prompt: string; conversationId?: string; requiredTools: string[] }, emit: (event: { kind: string; text?: string; tool?: string; state?: string }) => void) {
+  constructor(request: { model: string; effort: string; workspace: string; prompt: string; displayTitle?: string; conversationId?: string; requiredTools: string[] }, emit: (event: { kind: string; text?: string; tool?: string; state?: string }) => void) {
+    this.#title = request.conversationId ? undefined : request.displayTitle;
     this.#handshake = new CodexHandshake(request); this.#emit = emit;
   }
   initial() { return this.#handshake.initial(); }
@@ -35,10 +39,16 @@ export class CodexStream {
       this.#denied.push(callback.denial); this.#stop = true; this.#emit({ kind: "denied" }); return callback.messages;
     }
     if (this.#stop) return [];
+    const presentation = this.#presentation.response(item);
+    if (presentation !== undefined) return this.#done ? [] : presentation;
+    if (this.#done && ["thread/name/updated", "thread/section/changed"].includes(String(item.method)) &&
+        (item.params as {threadId?: unknown} | undefined)?.threadId === this.#handshake.conversationId) return [];
     if (this.#done) throw new Error("Codex event arrived after terminal turn");
     if (Object.hasOwn(item, "id")) {
       const messages = this.#handshake.response(item);
       if (item.id === 1) this.#emit({ kind: "started" });
+      if (item.id === 2 && this.#title && this.#handshake.conversationId)
+        return [...messages, ...this.#presentation.begin(this.#handshake.conversationId, this.#title)];
       return messages;
     }
     const { method, params } = this.#handshake.notification(item);

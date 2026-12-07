@@ -37,10 +37,10 @@ export function providerFollowUp(parentDirectory: string, parentDigest: string,
   if (next.id === prior.id || resolve(next.directory) === parentDirectory) throw new Error("Provider continuation needs a distinct job");
   const command = providerCommand({ id: next.id, prompt: next.prompt, provider: prior.provider.kind,
     workspace: prior.operation.cwd, additionalRoots: prior.provider.additionalRoots, access: prior.provider.access, registry: prior.coordination.registry,
-    ...(prior.assignment ? { assignment: { role: prior.assignment.role, constraints: prior.assignment.constraints, context: prior.assignment.context } } : {}),
+    ...(prior.assignment ? { assignment: { ...(prior.provider.displayTitle ? { title: prior.provider.displayTitle } : {}), role: prior.assignment.role, constraints: prior.assignment.constraints, context: prior.assignment.context } } : {}),
     executable: text(prior.operation.argv[0], "recorded provider executable"), model: prior.provider.model, effort: prior.provider.effort,
     conversationId: text(identity.conversationId, "verified provider conversation", 256),
-    requiredTools: prior.provider.requiredTools, deadlineMs: prior.deadlineMs, outputLimit: prior.outputLimit }, next.directory, prior.provider.guard);
+    requiredTools: prior.provider.requiredTools, deadlineMs: prior.deadlineMs, outputLimit: prior.outputLimit }, next.directory, prior.provider.guard, prior.provider.displayTitle !== undefined);
   if (prior.idleTimeoutMs !== undefined) command.idleTimeoutMs = prior.idleTimeoutMs;
   if (prior.decisionBinding) command.decisionBinding = { ...structuredClone(prior.decisionBinding),
     ...(continuation ? { continuation, submissionDigest: digest({ parentDigest, next }) } : {}) };

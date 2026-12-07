@@ -1,6 +1,7 @@
 import { realpathSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 import { text } from "./core.ts";
+import { jobDisplayTitle } from "./provider-display.ts";
 import { providerBinding, type NativeProvider } from "./provider-binding.ts";
 import { claudeCommand } from "./claude-command.ts";
 import { geminiCommand, geminiInput } from "./gemini-command.ts";
@@ -26,8 +27,8 @@ export function providerCommand(request: {
   conversationId?: string; requiredTools?: string[]; deadlineMs: number; outputLimit?: number;
   access?: "reader" | "writer" | "exclusive"; registry?: string;
   idleTimeoutMs?: number;
-  assignment?: { role: string; constraints: string; context: string };
-}, directory: string, guard?: ProviderGuard): Omit<CommandRequest, "version" | "ownerDigest"> {
+  assignment?: { role: string; constraints: string; context: string; title?: string };
+}, directory: string, guard?: ProviderGuard, organize = true): Omit<CommandRequest, "version" | "ownerDigest"> {
   text(request.id, "provider job id", 256);
   text(request.prompt, "provider assignment", 500000);
   if (Buffer.byteLength(request.prompt) > 500000) throw new Error("Provider assignment exceeds 500 KB");
@@ -50,7 +51,8 @@ export function providerCommand(request: {
   if (session.conversationId?.startsWith("-")) throw new Error("Invalid provider conversation");
   if (guard && (request.provider !== "claude" || request.access !== "reader" || requiredTools.some(tool =>
     !guard.tools.includes(tool === "read" ? "Read" : tool)))) throw new Error("Assignment is incompatible with guarded read tools");
-  const common = { executable: binding.backend, model: binding.model, effort: binding.effort, additionalRoots, ...session, ...(guard ? { guard } : {}) };
+  const displayTitle = organize && request.assignment ? jobDisplayTitle(request.id, request.assignment.title) : undefined;
+  const common = { ...(displayTitle ? { displayTitle } : {}), executable: binding.backend, model: binding.model, effort: binding.effort, additionalRoots, ...session, ...(guard ? { guard } : {}) };
   // Codex's full-access session receives authorized roots in its assignment, not a native CLI flag.
   if (request.provider === "codex" && additionalRoots.length && !request.assignment) throw new Error("Codex additional roots require a structured assignment");
   const argv = request.provider === "claude" ? claudeCommand(common)
@@ -65,7 +67,7 @@ export function providerCommand(request: {
     ...(request.idleTimeoutMs !== undefined ? { idleTimeoutMs: request.idleTimeoutMs } : {}),
     stdin: request.provider === "gemini" ? geminiInput(prompt) : prompt,
     ...(assignment ? { assignment } : {}),
-    provider: { kind: request.provider, model: binding.model, effort: binding.effort, ...session, requiredTools: [...new Set(requiredTools)], additionalRoots, access: request.access ?? "exclusive", ...(guard ? { guard } : {}) },
+    provider: { ...(displayTitle ? { displayTitle } : {}), kind: request.provider, model: binding.model, effort: binding.effort, ...session, requiredTools: [...new Set(requiredTools)], additionalRoots, access: request.access ?? "exclusive", ...(guard ? { guard } : {}) },
     coordination: { registry: resolve(request.registry ?? resourceRegistryPath()), resources: [workspaceClaim([workspace, ...additionalRoots], request.access ?? "exclusive", request.id,
       session.conversationId ? { provider: request.provider, conversationId: session.conversationId } : undefined)] },
   };

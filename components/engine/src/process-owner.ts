@@ -39,7 +39,7 @@ export interface CommandRequest {
     routing?: Awaited<ReturnType<typeof import("./decision-model-routing.ts").routeProviderModel>> };
   runtime?: ReturnType<typeof providerRuntime>;
   parent?: { directory: string; requestDigest: string; resultDigest: string };
-  provider?: { kind: "claude" | "gemini" | "codex"; model: string; effort: string; conversationId?: string; requiredTools: string[]; additionalRoots?: string[]; access?: "reader" | "writer" | "exclusive"; guard?: import("./provider-guard.ts").ProviderGuard };
+  provider?: { displayTitle?: string; kind: "claude" | "gemini" | "codex"; model: string; effort: string; conversationId?: string; requiredTools: string[]; additionalRoots?: string[]; access?: "reader" | "writer" | "exclusive"; guard?: import("./provider-guard.ts").ProviderGuard };
 }
 export interface CommandReceipt {
   runtimeVersion?: string; archiveDigest?: string | null;

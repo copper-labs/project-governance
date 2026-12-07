@@ -44,7 +44,7 @@ export function validateGuardedDispatch(request: CommandRequest, directory: stri
     return;
   }
   const expected = providerCommand({ ...bound.sourceRequest, model: selected.model, effort: selected.effort,
-    assignment: { ...bound.sourceRequest.assignment!, context: request.assignment.context } }, directory, guard);
+    assignment: { ...bound.sourceRequest.assignment!, context: request.assignment.context } }, directory, guard, request.provider?.displayTitle !== undefined);
   for (const key of ["operation", "provider", "stdin", "assignment", "coordination", "deadlineMs", "outputLimit", "idleTimeoutMs"] as const)
     if (digest(expected[key] ?? null) !== digest(request[key] ?? null)) throw new Error("Guarded native command differs from admitted command");
 }

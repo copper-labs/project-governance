@@ -33,7 +33,7 @@ permission flags and filtered output do not implement this runner's fixed native
    This does not test authentication or model availability.
 2. Write a private JSON request file. Include `id`, `provider`, canonical `workspace`, `model`,
    `effort`, `prompt`, `deadlineMs`, and `assignment` containing `role`, `constraints`
-   and `context`. Use `additionalRoots` for separately authorized directories, `requiredTools` for
+   and `context`. Add `assignment.title` for new work, for example `"Review checkout cleanup"`. Use a short public label suitable for a sidebar, terminal title, process arguments and host history. Keep private details in the prompt. Use `additionalRoots` for separately authorized directories, `requiredTools` for
    required observed tool names/categories, and `access` for `reader`, `writer`, or `exclusive`.
    Exclusive access is the default. Optional `idleTimeoutMs` bounds silence. Zero disables either
    timeout; cancellation remains available. Finite timeouts may not exceed seven days.
@@ -56,7 +56,11 @@ permission flags and filtered output do not implement this runner's fixed native
    authority. Missing tools, denied input, failed checks and unknown cleanup remain unresolved.
 
 Use `provider-list --workspace <root> --limit 100` to recover directory/digest handles for managed
-jobs in that workspace. Listing is read-only, bounded and excludes prompt/answer contents. It reports
+jobs in that workspace, from Claude Code, Codex or another parent. Each row has a title. Without one, the runtime uses a short job fingerprint. Approved native Claude Code releases name fresh sessions for the resume picker. When the executable version is unknown, the title is still available here.
+
+New Codex jobs request a native title and placement in the existing `Delegated work` section. Create that section once in the desktop sidebar to enable grouping. Missing, ambiguous or unsupported sections never hold up a job. The native server and desktop sidebar can update separately. If the desktop still shows a fresh delegated chat in the project list, the desktop parent can use its supported move-to-section control with the exact conversation ID from the job result. Respect any manual move or rename. Follow-up always uses the recorded conversation ID and leaves presentation alone.
+
+Listing is read-only, bounded and excludes prompt/answer contents. It reports
 invalid entries and truncation; it is not a global inventory of explicit-directory or legacy jobs.
 
 Cancel with `provider-cancel --directory <job> --digest <digest> --authority <parent-reference>`.
