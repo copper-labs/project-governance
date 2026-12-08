@@ -1,3 +1,6 @@
+import { undispatchedAndroidCleanup } from "./undispatched-android-cleanup.ts";
+import type { WorkflowStore } from "./workflow-store.ts";
+import type { ResourceRegistry } from "./resources.ts";
 import { join } from "node:path";
 import { digest, durableJson } from "./core.ts";
 import { assertLocalBuildScope, observeLocalBuild } from "./local-build-cleanup.ts";
@@ -23,7 +26,7 @@ export function assertBuildCleanupAdmission(recipe: Recipe, checkCapability=true
 }
 
 /** Finish and continuation share the same dispatch; device semantics remain with their owners. */
-export async function observeWorkflowCleanup(directory:string,run:WorkflowRun,stages:WorkflowStage[],leases:readonly Lease[]):Promise<string|CleanupObservation|null> {
+export async function observeWorkflowCleanup(directory:string,run:WorkflowRun,stages:WorkflowStage[],leases:readonly Lease[],store:WorkflowStore,registry:ResourceRegistry):Promise<string|CleanupObservation|null> {
   if(run.binding.recipe.localBuild) {
     const observed=await observeLocalBuild(directory,run,stages);
     try {
@@ -39,7 +42,7 @@ export async function observeWorkflowCleanup(directory:string,run:WorkflowRun,st
     : await observeAndroidAppSession(resources,app,recipe.workspace)
     : recipe.androidEmulator ? await observeAndroidEmulatorCleanup(resources,recipe.androidEmulator,recipe.workspace)
     : await observeSimulatorCleanup(resources) ?? await observePhysicalCleanup(resources);
-  if(!observation)return null;
+  if(!observation)return app?.ownership==="borrowed" ? undispatchedAndroidCleanup(directory,store,registry,run,leases) : null;
   const receipt={runId:run.id,bindingDigest:digest(run.binding),leases,observation};
   durableJson(join(directory,"resource-cleanup.json"),receipt);
   return digest(receipt);

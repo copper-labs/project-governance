@@ -62,3 +62,27 @@ for(const kind of ["stderr","transport","remote-exit","truncated","throws"]){tes
 test("wide NAME preserves kernel spaces while still checking every numeric UID",async()=>{const f=setup();try{assert.ok(await observeAndroidAppSession(resources,f.config,f.workspace,probe({processes:table+"90 0 [irq/7-fixture IRQ Controller]\n"})));for(const uid of [10123,20123])assert.equal(await observeAndroidAppSession(resources,f.config,f.workspace,probe({processes:table+`90 ${uid} process name with spaces\n`})),null);assert.equal(await observeAndroidAppSession(resources,f.config,f.workspace,probe({processes:table+`90 99001 ${name}:isolated service\n`,"isolated:10123":"[]"})),null);}finally{f.close();}});
 test("wide NAME does not permit missing names, invalid UIDs or duplicate PIDs",async()=>{const f=setup();try{for(const rows of ["90 0    \n","90 unknown name with spaces\n","90 0 first name\n90 0 second name\n"])assert.equal(await observeAndroidAppSession(resources,f.config,f.workspace,probe({processes:table+rows})),null);}finally{f.close();}});
 test("unrelated wide isolated NAME still needs explicit selected ownership absence",async()=>{const f=setup();try{const processes=table+"90 99001 other isolated service name\n";assert.equal(await observeAndroidAppSession(resources,f.config,f.workspace,probe({processes})),null);assert.ok(await observeAndroidAppSession(resources,f.config,f.workspace,probe({processes,"isolated:10123":"[]"})));}finally{f.close();}});
+
+test("an undispatched missing app has a distinct observation and the normal cleanup still needs a UID", async()=>{
+  const {observeAbsentAndroidPackage}=await import(moduleUrl("android-app-session"));
+  const f=setup();
+  try {
+    const absent={packages:"package:android uid:1000"};
+    const claims=resources.slice(0,2), config={...f.config,localLocks:[]};
+    assert.equal(await observeAndroidAppSession(claims,config,f.workspace,probe(absent)),null);
+    assert.equal((await observeAbsentAndroidPackage(claims,config,f.workspace,probe(absent)))?.packages[0].uid,null);
+    for(const overrides of [{user:"11"}, {processes:table+"8 10123 "+name+":service\n"},{packages:""},{inventory:"List of devices attached\nother\tdevice\n"}])
+      assert.equal(await observeAbsentAndroidPackage(claims,config,f.workspace,probe({...absent,...overrides})),null);
+    assert.equal(await observeAbsentAndroidPackage(claims,config,f.workspace,probe(absent,(key,n)=>key==="packages"&&n===2?"package:"+name+" uid:10123":undefined)),null);
+  } finally {f.close();}
+});
+
+test("only affirmative blocked-before-launch history qualifies for missing-package recovery",async()=>{
+  const {blockedBeforeAndroidDispatch:qualifies}=await import(moduleUrl("undispatched-android-cleanup"));
+  const run={owner:"owner",binding:{actionId:"action",recipeDigest:"digest",recipe:{androidAppSession:{ownership:"borrowed",localLocks:[]},stages:[{id:"device"}],resources:["android:serial","app:example.app"]}}};
+  const prefix=[{kind:"submitted",data:{actionId:"action",recipeDigest:"digest"}},{kind:"claimed",data:{owner:"owner"}}];
+  const blocked={kind:"stage:blocked",data:{stageId:"device",result:null}};
+  assert.equal(qualifies([...prefix,blocked,{kind:"run:unknown",data:{}}],run),true);
+  for(const history of [prefix,[blocked],[...prefix,{kind:"stage:running",data:{}},blocked],[...prefix,blocked,{kind:"device-offer-ready",data:{}}],[...prefix,blocked,...Array(100).fill({kind:"run:unknown",data:{}})]])
+    assert.equal(qualifies(history,run),false);
+});

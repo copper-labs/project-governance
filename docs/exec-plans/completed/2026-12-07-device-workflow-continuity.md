@@ -13,6 +13,13 @@ summary: Review, implement and qualify durable device waits and exact custody ha
 
 Target the [device workflow specification](../../specs/device-workflow-continuity.md). Preserve existing outcomes and runtime pins.
 
+## Follow-up for a borrowed Android app missing before dispatch
+
+Keep this correction in ordinary worker cleanup and the existing continuation. Verify the
+published worker's blocked-stage ordering using an isolated original-generation run. Cover
+an already dispatched stage, partial device inventories, identity changes and repeated recovery.
+Verify that only the original pair is released and that the blocked test retains its outcome.
+
 ## Implementation, verification and closeout
 
 <!-- governance:item B1.I -->

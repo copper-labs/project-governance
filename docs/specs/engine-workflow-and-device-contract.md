@@ -731,6 +731,15 @@ public route for still-held matching compiler-only runs, not a retrospective acc
 
 ### Explicit borrowed Android app session
 
+A single-stage borrowed Android run may reserve a device before discovering that its inputs changed.
+When its package was never installed, the normal UID check cannot identify it. For this case the
+worker or its cleanup continuation may release the original device and app together only if the
+verified worker recorded the stage as blocked before dispatch, the complete history and empty
+command directory agree, and the original lease generations have not been transferred. Recheck the
+device, user, package inventory and process inventory. Fence the release against the original
+workflow snapshot and record the receipt. A blocked stage keeps its result on recovery.
+
+
 `androidAppSession` is an opt-in recipe descriptor for a borrowed physical device or an
 already-running emulator. It does not replace `androidEmulator` or own emulator shutdown.
 The two descriptors are mutually exclusive. The original project policy still owns permission.

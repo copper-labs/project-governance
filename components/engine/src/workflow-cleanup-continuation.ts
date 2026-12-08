@@ -23,13 +23,14 @@ export async function resumeStoppedWorkflowCleanup(directory: string, database: 
     if(current.revision!==revision)throw new Error("Worker recovery binding or revision differs");
     // A crash after registry release must finish bookkeeping, not reacquire or rebuild.
     const receiptPath=join(directory,"resource-cleanup.json");
-    if(current.binding.recipe.localBuild && existsSync(receiptPath)) {
+    if((current.binding.recipe.localBuild || current.binding.recipe.androidAppSession?.ownership==="borrowed") && existsSync(receiptPath)) {
       const receipt=JSON.parse(narrativeFile(directory,receiptPath)) as WorkflowCleanupReceipt;
-      if(registry.hasRelease(receipt.leases,digest(receipt))) {
+      if((current.binding.recipe.localBuild || (receipt.observation as {kind?:string})?.kind==="undispatched-android-cleanup") && registry.hasRelease(receipt.leases,digest(receipt))) {
         const identity=workflowRecoveryIdentity(directory,database,current);
         identity.assertAbsent();identity.assertUnchanged();
         const observed=current.state==="running"?await recoverStoppedWorkflow(directory,database,runId,revision):{run:current};
         const run=reconcileReleasedWorkflow(store,registry,runId,observed.run.revision,receipt);
+        if (current.binding.recipe.androidAppSession?.ownership === "borrowed") registry.finishWait(runId, digest(current.binding));
         releaseRecoveredWorkflowReader(directory,database,run);
         return {run,stages:store.stages(runId)};
       }
@@ -41,7 +42,7 @@ export async function resumeStoppedWorkflowCleanup(directory: string, database: 
     if(recovered.unresolved.length)throw new Error("Original command effects remain unresolved");
     const run=await executeWorkflow(store,runId,{commandsDirectory:join(directory,"commands"),registry,
       cleanupContinuation:{revision:recovered.run.revision,stagesDigest:digest(store.stages(runId))},
-      observeCleanup:(observed,leases)=>observeWorkflowCleanup(directory,observed,store.stages(observed.id),leases)});
+      observeCleanup:(observed,leases)=>observeWorkflowCleanup(directory,observed,store.stages(observed.id),leases,store,registry)});
     if(["succeeded","failed","cancelled","blocked"].includes(run.state))releaseRecoveredWorkflowReader(directory,database,run);
     return {run,stages:store.stages(runId)};
   } finally {registry.close();store.close();}

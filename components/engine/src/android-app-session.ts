@@ -51,6 +51,15 @@ export function assertAndroidAppSession(recipe:Pick<Recipe,"resources"|"androidA
 const quote=(value:string)=>"'"+value.replaceAll("'","'\\''")+"'";
 /** No app/server/emulator control is performed. Raw package/process inventories never enter receipts. */
 export async function observeAndroidAppSession(resources:readonly string[],raw:AndroidAppSession,workspace:string,probe?:AndroidAppProbe) {
+  return inspectBorrowedApps(resources,raw,workspace,false,probe);
+}
+
+/** Diagnostic readback only. The workflow ledger owns proof that the missing package was never dispatched. */
+export function observeAbsentAndroidPackage(resources:readonly string[],raw:AndroidAppSession,workspace:string,probe?:AndroidAppProbe) {
+  return inspectBorrowedApps(resources,raw,workspace,true,probe);
+}
+
+async function inspectBorrowedApps(resources:readonly string[],raw:AndroidAppSession,workspace:string,absentOnly:boolean,probe?:AndroidAppProbe) {
   try {
     const config=androidAppSession(raw,workspace);if(config.ownership!=="borrowed")return null;assertAndroidAppSession({workspace,resources:[...resources],androidAppSession:config});
     const call=probe??(async(args:string[])=>{const result=await exec(config.adb,args,{timeout:5000,maxBuffer:4*1024*1024,env:commandEnvironment({})});return{...result,exitCode:0};});
@@ -70,7 +79,7 @@ export async function observeAndroidAppSession(resources:readonly string[],raw:A
       for(const line of output.split(/\r?\n/u)){const m=/^package:([A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)*) uid:(\d+)$/u.exec(line);if(!m||values.has(m[1]!))throw Error("Package identity unavailable");const uid=Number(m[2]);if(!Number.isSafeInteger(uid)||Math.floor(uid/100000)!==config.userId)throw Error("Package user identity differs");values.set(m[1]!,uid);}return values;};
     const uids=packageUids(await shell(["cmd","package","list","packages","--user",String(config.userId),"-U"]));
     const names=resources.filter(x=>x.startsWith("app:")).map(x=>x.slice(4));
-    if(names.some(name=>!uids.has(name)))throw Error("Selected package identity unavailable");
+    if(absentOnly ? names.length!==1 || uids.has(names[0]!) : names.some(name=>!uids.has(name)))throw Error("Selected package identity unavailable");
     const output=await shell(["ps","-A","-w","-n","-o","PID,UID,NAME"]),rows=output.split(/\r?\n/u);
     if(rows.shift()?.trim().split(/\s+/u).join(" ")!=="PID UID NAME"||!rows.length)throw Error("Complete wide process table required");
     const pids=new Set<number>();let isolatedOwnershipNeeded=false;
@@ -80,7 +89,7 @@ export async function observeAndroidAppSession(resources:readonly string[],raw:A
       if(names.some(pkg=>uid===uids.get(pkg)||(Number(uids.get(pkg))%100000>=10000&&Number(uids.get(pkg))%100000<20000&&uid===Number(uids.get(pkg))+10000)||((name===pkg||name.startsWith(pkg+":"))&&Math.floor(uid/100000)===config.userId)))throw Error("Selected app/service remains present");}
     const isolatedOwnership:Array<{uid:number;output:string}>=[];
     const confirmIsolatedAbsence=async()=>{
-      if(!isolatedOwnershipNeeded)return;
+      if(!isolatedOwnershipNeeded || absentOnly)return;
       for(const uid of new Set(names.map(name=>uids.get(name)!))){
         const output=await shell(["cmd","activity","get-isolated-pids",String(uid)]);
         if(output!=="[]")throw Error("Selected isolated processes remain present or ownership is unavailable");
@@ -95,7 +104,7 @@ export async function observeAndroidAppSession(resources:readonly string[],raw:A
     await confirmIsolatedAbsence();
     for(const lock of config.localLocks)absentLock(lock.path);
     return{kind:"android-app-session-cleanup",version:1,serial:config.serial,userId:config.userId,
-      packages:names.map(name=>({name,uid:uids.get(name),processAbsent:true})),localLocks:config.localLocks,localLocksAbsent:true,
+      packages:names.map(name=>({name,uid:uids.get(name)??null,processAbsent:true})),localLocks:config.localLocks,localLocksAbsent:true,
       inventoryDigest:digest(inventory),processInventoryDigest:digest(isolatedOwnership.length?{processes:output,isolatedOwnership}:output),borrowedLifecycle:"retained",sdkLifecycle:"unclaimed",observedAt:new Date().toISOString()};
   } catch {return null;}
 }

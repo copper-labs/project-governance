@@ -202,7 +202,7 @@ async function worker(directory: string, expectedDigest: string): Promise<void> 
   try {
     if (digest(store.read(request.runId).binding) !== request.bindingDigest) throw new Error("workflow binding changed");
     await executeWorkflow(store, request.runId, { commandsDirectory: request.commandsDirectory, registry, ...request.execution, resumeUndispatched: device,
-      observeCleanup: (run,leases)=>observeWorkflowCleanup(directory,run,store.stages(run.id),leases) });
+      observeCleanup: (run,leases)=>observeWorkflowCleanup(directory,run,store.stages(run.id),leases,store,registry) });
     const completed = store.read(request.runId);
     if (device) {
       try { rearmDeviceWaiters(request.registry,dirname(directory),request.runId); }

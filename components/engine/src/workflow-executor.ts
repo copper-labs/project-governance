@@ -13,7 +13,7 @@ import { ResourceRegistry, usesDevice, type Lease } from "./resources.ts";
 import { WorkflowStore, type WorkflowRun } from "./workflow-store.ts";
 import { validateInputs, type StageResult } from "./workflow-types.ts";
 
-export interface CleanupObservation { digest: string; assertCurrent(): void; close(): Promise<void> }
+export interface CleanupObservation { digest: string; snapshot?:string; assertCurrent(): void; close(): Promise<void> }
 
 export interface ExecutionOptions {
   commandsDirectory: string;
@@ -164,8 +164,12 @@ export async function executeWorkflow(store: WorkflowStore, id: string, options:
       const observation = await options.observeCleanup(store.read(id), leases);
       if (observation) {
         try {
-          if(typeof observation!=="string")observation.assertCurrent();
-          options.registry.release(leases, typeof observation==="string"?observation:observation.digest);
+          const release=()=>{
+            if(typeof observation!=="string")observation.assertCurrent();
+            options.registry.release(leases, typeof observation==="string"?observation:observation.digest);
+          };
+          if(typeof observation!=="string" && observation.snapshot)store.withResourceReleaseSnapshot(id,observation.snapshot,release);
+          else release();
         } finally {if(typeof observation!=="string")await observation.close();}
       }
       else cleanupBlocked(recipe.resources.some(key => key.startsWith("ios-device:")) ?
@@ -173,7 +177,7 @@ export async function executeWorkflow(store: WorkflowStore, id: string, options:
         "No cleanup observer supports the reserved resources");
     } catch(error) {cleanupBlocked(error instanceof Error?error.message:"Resource cleanup observation failed");}
   }
-  if (device) options.registry.finishWait(id,binding);
+  if (device || (continuation && !unresolved && usesDevice(recipe.resources))) options.registry.finishWait(id,binding);
   run = store.read(id);
   return store.transition(id, owner, run.revision,
     unresolved ? "unknown" : run.cancelRequested ? "cancelled" : failed ? "failed" : "succeeded");
