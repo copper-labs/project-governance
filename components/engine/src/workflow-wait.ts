@@ -19,7 +19,7 @@ export async function workflowWaitCommand(args: string[]) {
       const terminal = !["queued", "running", "reconciling"].includes(run.state);
       const timeout = performance.now() >= deadline;
       if (terminal || events.length || timeout) {
-        return { run, stages: store.stages(run.id), events,
+        return { run, stages: store.stages(run.id), events, ...(run.state === "queued" ? {deviceWait:store.deviceWait(run.id)} : {}),
           reason: terminal ? "outcome" : events.length ? "event" : "timeout" };
       }
       await new Promise(resolve => setTimeout(resolve, Math.min(100, Math.max(1, deadline - performance.now()))));

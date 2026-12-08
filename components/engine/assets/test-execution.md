@@ -65,6 +65,21 @@ merely because a wait expired. Unknown outcomes require evidence reconciliation 
 Device identity, installed build identity, scenario assertions and cleanup must match the requested
 simulator or physical-device claim. One does not establish the other.
 
+## When another task has the device
+
+Submit once from Codex or Claude. Record the run ID in the task checkpoint and continue other work. Read `workflow-status` for the last observed blocking run and `workflow-wait` for changes. The existing runner takes all requested resources together when the request reaches its turn. Reopening the chat does not need a new operation ID. After an interrupted runner, a compatible submission can rearm the original request. A request that needs credentials can be resumed by submitting its original binding again.
+
+Normally the project declares cleanup to stop its own app and verify the device. The app may stay installed. To keep a live physical iOS app, the receiving task binds and submits a recipe with `takeCustodyFrom` set to the original run UUID, the exact device and app resources, and a cleanup stage. The original task binds an exact action with the sole claim `Offer device custody from DONOR_RUN to RECEIVER_RUN`, substituting the actual IDs, and the same resources. Use its bound receipt directly. Run the following from a surviving checkout of the same repository.
+
+```sh
+project-governance workflow-device-offer --receiver "$RECEIVER_RUN" --authorization "$OFFER_RECEIPT" --archive "$ARCHIVED_INPUT_ROOT"
+project-governance workflow-status --database "$LEDGER" --run "$RECEIVER_RUN"
+```
+
+If the prior task has ended and Git has retired its recorded checkout, run the same offer command without `--authorization`. The exact receiving task can recover the pair itself. A live or moved checkout, an outstanding keep or offer, or missing ownership evidence preserves the holder. Use status for the specific blocker.
+
+The archive directory mirrors the original recipe inputs and lives outside the disposable checkout. The receiver checks the retained install and launch, current device, app container and running process. A mismatched observation preserves the holder. A busy request alone cannot take over a live app. Before removing a checkout, repeat `harness worktree pre-remove --path PATH` from a surviving checkout, alongside the normal host and Git checks.
+
 ## Finish reconciled cleanup
 
 For resolved local producer/storage claims whose owner has an original execution/closure report,

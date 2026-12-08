@@ -1,0 +1,10 @@
+id: device-workflow-continuity
+label: Verify device resource continuity and checkout retirement
+implementation_status: active
+enforcement: blocking
+stages: [device-workflow-continuity]
+run_when: matched
+path_globs: ["components/engine/**", "components/harness/src/**", "docs/specs/*.md", "docs/exec-plans/**", ".github/release-notes/*.md", "package.json", "package-lock.json", "config/validation/packs/device-workflow-continuity.yaml", "config/policies/code-quality-dispositions.yaml"]
+depends_on: []
+commands:
+  - run: [node, components/engine/scripts/check-device-workflow-continuity.mjs]

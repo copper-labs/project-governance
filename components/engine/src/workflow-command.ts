@@ -8,12 +8,12 @@ import { recipeDigest, type RunState } from "./workflow-types.ts";
 import { resolveWorkflowRecipe } from "./workflow-catalog.ts";
 import { WorkflowStore, type WorkflowRun, type WorkflowStage } from "./workflow-store.ts";
 import { assertBuildCleanupAdmission } from "./workflow-cleanup-observation.ts";
-import { dispatchWorkflow } from "./workflow-worker.ts";
+import { dispatchWorkflow, rearmDeviceWaiters } from "./workflow-worker.ts";
 import { ResourceRegistry, resourceRegistryPath } from "./resources.ts";
 import { checkRunRoot } from "./check-run.ts";
 
 /** Host authorization already lives in the task ledger; this entry point cannot create an authorized action. */
-export function workflowCommand(command: string, args: string[]): {run:WorkflowRun;stages?:WorkflowStage[];workerDirectory?:string;cleanupBlocker?:unknown} {
+export function workflowCommand(command: string, args: string[]): {run:WorkflowRun;stages?:WorkflowStage[];workerDirectory?:string;cleanupBlocker?:unknown;deviceWait?:unknown} {
   const submitting = command === "workflow-submit";
   if (!["workflow-submit", "workflow-status", "workflow-cancel", "workflow-reconcile-cleanup"].includes(command)) throw new Error("Unknown workflow command");
   const names = submitting
@@ -41,10 +41,15 @@ export function workflowCommand(command: string, args: string[]): {run:WorkflowR
       if (command === "workflow-cancel") {
         if (!values.authority) throw new Error("Cancellation authority required");
         store.cancel(values.run, values.authority);
+        if (store.read(values.run).state==="queued" || store.read(values.run).state==="running") {
+          try { rearmDeviceWaiters(resourceRegistryPath(),join(checkRunRoot(),"..","workflows"),undefined,values.run); }
+          catch { /* The durable cancel flag still prevents admission. */ }
+        }
       }
       const run = store.read(values.run);
       const cleanupBlocker=store.cleanupBlocker(run.id);
-      return { run, stages: store.stages(run.id), ...(cleanupBlocker?{cleanupBlocker}:{}) };
+      const wait = run.state === "queued" ? store.deviceWait(run.id) : null;
+      return { run, stages: store.stages(run.id), ...(wait ? {deviceWait:wait} : {}), ...(cleanupBlocker?{cleanupBlocker}:{}) };
     }
     const version = Number(values["task-version"]);
     if (!values.task || !Number.isSafeInteger(version) || version < 1 || !values.action || !values.recipe || !values.authority || !values["operation-id"]) throw new Error("Complete workflow binding required");

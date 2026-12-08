@@ -43,3 +43,5 @@ The host performs supported Git removal from a surviving directory. Before remov
 ```governance-spec
 {"version":1,"criteria":[{"id":"R1","claim":"A bound task can record responsibility for an extra registered worktree. A different bound task cannot take ownership without an offer.","verification":"mechanical"},{"id":"R2","claim":"Ordinary closeout accounts for owned checkouts and a recipient must accept transfer.","verification":"mechanical"},{"id":"R3","claim":"Read-only inventory distinguishes registered legacy, retained, pending and unavailable worktrees without deleting user data.","verification":"mechanical"}]}
 ```
+
+For workflow reservation checks at readiness and immediately before removal, follow [device workflow continuity](device-workflow-continuity.md).

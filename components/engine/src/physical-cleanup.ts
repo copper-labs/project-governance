@@ -47,6 +47,29 @@ export async function observeRemovedPhysicalApp(original:{udid:string;bundleId:s
  }catch{return null;}
 }
 
+/** Observe one running original container without launching, stopping or changing its app. */
+export async function observeLivePhysicalApp(udid:string,bundle:string,originalUrl:string,probe= deviceProbe) {
+  const container = new URL(originalUrl);
+  if (container.protocol !== "file:" || container.host || container.search || container.hash ||
+      !container.pathname.endsWith(".app/") || container.href !== originalUrl) return null;
+  const details = object(await probe(udid,"details")), id = details.identifier;
+  if (typeof id!=="string" || !id || object(details.hardwareProperties).udid!==udid || object(details.deviceProperties).bootState!=="booted") return null;
+  const apps=object(await probe(udid,"apps")), processes=object(await probe(udid,"processes"));
+  if (apps.deviceIdentifier!==id || processes.deviceIdentifier!==id || !Array.isArray(apps.apps) || !Array.isArray(processes.runningProcesses)) return null;
+  const installed=apps.apps.map(app=>object(app)).filter(app=>app.bundleIdentifier===bundle);
+  if (installed.length!==1 || installed[0]?.url!==container.href) return null;
+  const running=[];
+  for (const item of processes.runningProcesses) {
+    const row=object(item);
+    if (typeof row.executable!=="string" || !Number.isSafeInteger(row.processIdentifier) || Number(row.processIdentifier)<1) return null;
+    const path=new URL(row.executable);
+    if(path.protocol!=="file:" || path.host || path.hash || path.search) return null;
+    if(path.pathname.startsWith(container.pathname)) running.push({pid:Number(row.processIdentifier),executable:path.href});
+  }
+  if(running.length!==1) return null;
+  return {udid,deviceIdentifier:id,bundle,container:container.href,process:running[0]!};
+}
+
 /** Missing connectivity or ambiguous app identity cannot release a physical-device claim. */
 export async function observePhysicalCleanup(resources: readonly string[], probes?: {
   device: (udid: string, kind: ProbeKind) => Promise<unknown>;

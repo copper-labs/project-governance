@@ -6,7 +6,7 @@ import { readFileSync, statSync, existsSync } from "node:fs";
 import { governancePlan } from "./ops/governance.ts";
 import { Store, StoreSchemaMismatch } from "./store/store.ts";
 import { workContext, defaultDbPath, sessionId } from "./store/location.ts";
-import { changeOwner, worktreeReport, type Disposition } from "./ops/worktrees.ts";
+import { selectedWorktree, changeOwner, worktreeReport, type Disposition } from "./ops/worktrees.ts";
 import { authorize, defaultPolicy } from "./ops/authority.ts";
 import { proposeAction, authorizeAction } from "./ops/actions.ts";
 import { GovernanceExecutor, submitCheck, collectResult, recoverExecutions, cancelCheck, executorFor, executablePath } from "./ops/execution.ts";
@@ -22,6 +22,7 @@ const HELP = `harness — task continuity and evidence, not an agent or process 
               [--plan-path PATH --plan-batch ID]
   worktree list [--sizes]                     read Git registrations and recorded owners
   worktree claim --path PATH --reason TEXT    record a new linked checkout from the bound session
+  worktree pre-remove --path PATH            recheck workflow holds before host removal
   worktree ready --path PATH                 mark for host inspection and safe cleanup
   worktree keep --path PATH --reason TEXT --until YYYY-MM-DD
   worktree offer --path PATH --to TASK       ownership remains until the recipient accepts
@@ -137,11 +138,24 @@ function main(argv: string[], options: ContinuityCommandOptions = {}): void {
     if (hasPlan && !options.resolvePlanReference)
         throw new Error("Plan references require the unified engine's plan resolver");
     if (group === "worktree") {
-        const allowed: Record<string,string[]> = {list:["sizes"],claim:["path","reason"],ready:["path"],keep:["path","reason","until"],offer:["path","to"],accept:["path"]};
+        const allowed: Record<string,string[]> = {list:["sizes"],"pre-remove":["path"],claim:["path","reason"],ready:["path"],keep:["path","reason","until"],offer:["path","to"],accept:["path"]};
         if (!verb || !Object.hasOwn(allowed, verb) || words.length !== 2 || command.length)
             throw new Error("Use harness worktree --help");
         if (Object.entries(flags).some(([key,v]) => v.length !== 1 || ![...allowed[verb]!, "session", "task", "db"].includes(key)))
             throw new Error("Invalid worktree option");
+        if (verb === "pre-remove") {
+            const target = selectedWorktree(process.cwd(), require("path"));
+            if (target.locked || target.prunable || !target.available) throw Error("Retain checkout: Git registration is locked, unavailable or prunable");
+            const canonical = defaultDbPath(process.cwd());
+            if (one("db") && realpathSync(one("db")!) !== realpathSync(canonical)) throw Error("Retirement requires the registered repository ledger");
+            const reader = new Store(canonical, {readOnly:true});
+            try {
+                const owned = reader.worktrees.rows().find(row => row.locator === target.locator);
+                if (owned?.state !== "ready") throw Error("Retain checkout: current owner must first mark this worktree ready");
+                reader.worktrees.assertWorkflowRetirable([...new Set([owned.path,target.path,target.key])]);
+                return emit({ok:true,path:target.path,workflowBlockers:[],next:"Complete independent Git and host checks before removal."});
+            } finally { reader.close(); }
+        }
         if (verb === "list") {
             const db = one("db") ? resolve(one("db")!) : defaultDbPath(process.cwd());
             let reader: Store | undefined;

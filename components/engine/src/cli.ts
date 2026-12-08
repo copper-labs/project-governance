@@ -2,6 +2,8 @@
 import { coworkErrorCode } from "./cowork-errors.ts";
 import { coworkFileIdentity } from "./cowork-files.ts";
 import { coworkCommand } from "./cowork-command.ts";
+import { rearmDeviceWaiters } from "./workflow-worker.ts";
+import { resourceRegistryPath } from "./resources.ts";
 import { workflowResourceReleaseCommand } from "./workflow-resource-release.ts";
 import { evaluationCommand } from "./evaluation-command.ts";
 import { RELEASE_VERSION } from "./release-version.ts";
@@ -221,6 +223,7 @@ Operations:
   telemetry | context-evaluate | resource-status | resource-maintenance
   workflow-release-resources  Record exact local owner cleanup before workflow reconciliation
   workflow-bind --request <json> --receipt <json>
+  workflow-device-offer --receiver <run> [--authorization <bound donor receipt>] --archive <original input root>
   workflow-wait | workflow-diagnose | workflow-recover-observation | workflow-resume-cleanup
   command-resume-cleanup | command-recover | command-reconcile
     --directory <command-directory> --digest <request-digest> [--authority <authority>]
@@ -245,7 +248,13 @@ Use the owning command contract for structured request fields.
     if (command === "evaluate") { const value = await evaluationCommand(args.slice(1), process.cwd()); console.log(JSON.stringify(value.result)); return value.exitCode; }
     if (command === "harness") {
       // The canonical parser owns global flags and help as well as task/history operations.
-      return continuityCommand(args.slice(1), {groups: ["governance", "worktree", "task", "resume", "checkpoint", "context", "artifact", "budget", "paths", "status", "reconcile", "usage", "export", "import", "events"], observeBinding: associatePromptTask, resolvePlanReference});
+      const status = continuityCommand(args.slice(1), {groups: ["governance", "worktree", "task", "resume", "checkpoint", "context", "artifact", "budget", "paths", "status", "reconcile", "usage", "export", "import", "events"], observeBinding: associatePromptTask, resolvePlanReference});
+      if (status === 0 && process.env.GOVERNANCE_GENERATION_TOKEN && !args.includes("--help") &&
+          (args[1]==="resume" || args[1]==="task" && args[2]==="create")) {
+        try { rearmDeviceWaiters(resourceRegistryPath(),join(checkRunRoot(),"..","workflows")); }
+        catch { /* A recorded wait remains available for its original runner. */ }
+      }
+      return status;
     }
     if (command === "task-facts") {
       const { values } = parseArgs({ args: args.slice(1), strict: true, allowPositionals: false, options: { session: { type: "string" } } });
@@ -389,6 +398,11 @@ Use the owning command contract for structured request fields.
         console.error(JSON.stringify(adapter.workflowBindingRefusal(error)));
         return 1;
       }
+    }
+    if (command === "workflow-device-offer") {
+      const { workflowDeviceOfferCommand } = await import("./device-custody-command.ts");
+      const result=await workflowDeviceOfferCommand(args.slice(1));
+      console.log(JSON.stringify(result)); return "held" in result ? 2 : 0;
     }
     if (command === "workflow-diagnose") {
       const response = await withDecisionCancellation(options => workflowDiagnoseCommand(args.slice(1), options));

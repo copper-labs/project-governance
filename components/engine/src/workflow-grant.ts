@@ -93,6 +93,7 @@ export function validateWorkflowGrantUse(record: WorkflowGrantRecord, recipe: Re
   const grant = record.grant;
   if (record.revokedAt || Date.parse(grant.expiresAt) <= now) throw new Error("Workflow grant revoked or expired");
   if (record.grantDigest !== digest(grant)) throw new Error("Workflow grant identity changed");
+  if (recipe.takeCustodyFrom) throw Error("Taking live device custody requires an exact task-bound action");
   if (recipe.workspace !== grant.workspace || session !== grant.sessionId || recipe.policyRevision !== grant.policyRevision)
     throw new Error("Workflow grant session/workspace/policy changed");
   if (checkFiles) validateWorkflowGrantIdentity(grant);

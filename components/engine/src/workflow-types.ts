@@ -6,6 +6,9 @@ import { isAbsolute, relative, resolve } from "node:path";
 import { realpathSync } from "node:fs";
 import { digest, fileDigest, object, text } from "./core.ts";
 
+/** Fixed, project-neutral reason suitable for both chat hosts. */
+export class DeviceHandoffBlocked extends Error {}
+
 export type StageState = "pending" | "running" | "succeeded" | "failed" | "cancelled" | "blocked" | "unknown";
 export type RunState = "queued" | "running" | "reconciling" | "succeeded" | "failed" | "cancelled" | "blocked" | "unknown";
 export interface InputFile { path: string; digest: string }
@@ -21,6 +24,7 @@ export interface Recipe {
   operations: Record<string, CommandOperation>; stages: Stage[]; deadlineMs: number;
   policyRevision: string; claims: string[];
   localBuild?: LocalBuild;
+  takeCustodyFrom?: string;
   androidEmulator?: AndroidEmulatorAdapter;
   androidAppSession?: AndroidAppSession;
 }
@@ -51,7 +55,7 @@ function fields(value: Record<string, unknown>, allowed: string[], label: string
 /** Recipes select host-reviewed operations; input text cannot introduce a new executable. */
 export function parseRecipe(raw: unknown): Recipe {
   const value = object(raw, "recipe");
-  fields(value, ["version", "id", "workspace", "inputs", "resources", "operations", "stages", "deadlineMs", "policyRevision", "claims", "androidEmulator", "androidAppSession", "localBuild"], "recipe");
+  fields(value, ["version", "id", "workspace", "inputs", "resources", "operations", "stages", "deadlineMs", "policyRevision", "claims", "takeCustodyFrom", "androidEmulator", "androidAppSession", "localBuild"], "recipe");
   if (value["version"] !== 1) throw new Error("unsupported recipe version");
   const workspace = realpathSync(text(value["workspace"], "workspace"));
   const operations: Record<string, CommandOperation> = Object.create(null) as Record<string, CommandOperation>;
@@ -106,6 +110,13 @@ export function parseRecipe(raw: unknown): Recipe {
     resources: strings(value["resources"] ?? [], "resources", 64), operations, stages,
     deadlineMs: positive(value["deadlineMs"], "workflow deadline"),
     policyRevision: text(value["policyRevision"], "policy revision"), claims: strings(value["claims"], "claims", 128) };
+  if (value.takeCustodyFrom !== undefined) {
+    if (typeof value.takeCustodyFrom !== "string" || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u.test(value.takeCustodyFrom) ||
+        recipe.resources.length !== 2 || !recipe.resources.some(key => key.startsWith("ios-device:")) ||
+        !recipe.resources.some(key => key.startsWith("ios-app:")) || !recipe.stages.some(stage => stage.cleanup))
+      throw Error("Device handoff requires the original run, exact physical device/app and a declared cleanup stage");
+    recipe.takeCustodyFrom = value.takeCustodyFrom;
+  }
   assertAndroidAppSession(recipe);
   return recipe;
 }

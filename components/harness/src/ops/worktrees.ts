@@ -1,7 +1,8 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, realpathSync, statSync, lstatSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
-import type { DatabaseSync } from "node:sqlite";
+import { resourceRegistryPath } from "../store/resource-location.ts";
+import { DatabaseSync } from "node:sqlite";
 import { filesystemLocator } from "../store/location.ts";
 import { resolveTarget } from "./authority.ts";
 
@@ -52,6 +53,37 @@ export class WorktreeOwnership {
             state TEXT NOT NULL, reason TEXT NOT NULL, until TEXT, recipient TEXT, createdHead TEXT NOT NULL, createdBranch TEXT) STRICT`);
         this.db.prepare("INSERT OR REPLACE INTO worktree_owner VALUES(?,?,?,?,?,?,?,?,?,?,?)").run(record.locator, record.admin,
             record.commonId, record.path, record.task, record.state, record.reason, record.until, record.recipient, record.createdHead, record.createdBranch);
+    }
+    /** Inspect current work and retained generations from the surviving common ledger. */
+    assertWorkflowRetirable(paths: string[]) {
+        const engine = this.db.prepare("SELECT value FROM meta WHERE key='engine_schema'").get();
+        if (engine && !["1","2","3"].includes(String(engine.value))) throw Error("Retain checkout: workflow ledger version is unknown");
+        const hasRuns = this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='engine_run'").get();
+        if (!hasRuns && engine) throw Error("Retain checkout: workflow ledger is incomplete");
+        if (!hasRuns) return;
+        const select = this.db.prepare(`SELECT id,state FROM engine_run WHERE json_extract(binding,'$.recipe.workspace')=?
+          OR substr(json_extract(binding,'$.recipe.workspace'),1,length(?)+1)=?||'/'`);
+        const runs = new Map(paths.flatMap(path => select.all(path,path,path).map(row => [String(row.id),String(row.state)] as const)));
+        if (!runs.size) return;
+        const blockers = new Set([...runs].filter(([,state]) => ["queued","running","reconciling"].includes(state)).map(([id]) => id));
+        let registry: DatabaseSync | undefined;
+        try {
+            const path = resourceRegistryPath();
+            if (!lstatSync(path).isFile()) throw Error("Registry unavailable");
+            registry = new DatabaseSync(path, {readOnly:true});
+            if (registry.prepare("PRAGMA user_version").get()?.user_version !== 2) throw Error("Unsupported registry");
+            for (const row of registry.prepare("SELECT operation FROM resources WHERE state='held'").all())
+                if (runs.has(String(row.operation))) blockers.add(String(row.operation));
+            const unresolved = this.db.prepare("SELECT 1 FROM engine_stage WHERE run_id=? AND state IN ('pending','running','unknown') LIMIT 1");
+            const settled = registry.prepare(`SELECT 1 FROM events WHERE
+              (kind='released' AND json_extract(data,'$.leases[0].operation')=?) OR
+              (kind='device-handoff' AND json_extract(data,'$.before[0].operation')=?) LIMIT 1`);
+            for (const [id,state] of runs) {
+                if (state==="unknown" && (unresolved.get(id) || !settled.get(id,id))) blockers.add(id);
+            }
+        } catch { throw Error("Retain checkout: host resource ownership could not be verified"); }
+        finally { registry?.close(); }
+        if (blockers.size) throw Error("Retain checkout: observe or hand off workflow " + [...blockers].sort().join(", "));
     }
     abandoned(row: Ownership) {
         if (row.state !== "claimed" && row.state !== "offered") return false;
@@ -160,7 +192,7 @@ export function changeOwner(store: import("../store/store.ts").Store, root: stri
         };
         if (verb === "claim") {
             if (!target.head || !target.available || target.prunable) throw new Error("The linked checkout must be available to claim");
-            if (previous && (previous.task !== id || previous.state !== "claimed")) throw new Error("Already owned; the current owner must offer a handoff");
+            if (previous && (previous.task !== id || !["claimed","ready"].includes(previous.state))) throw new Error("Already owned; the current owner must offer a handoff");
         } else {
             if (!previous) throw new Error("No task has claimed this worktree");
             if (verb === "accept") {
@@ -168,7 +200,10 @@ export function changeOwner(store: import("../store/store.ts").Store, root: stri
             } else {
                 if (previous.task !== id) throw new Error("Only the owning task can change disposition");
                 if (verb === "keep") next = { ...next, state: "kept", until: reviewDate(flags.until) };
-                if (verb === "ready") next.state = "ready";
+                if (verb === "ready") {
+                    store.worktrees.assertWorkflowRetirable([...new Set([previous.path,target.path,target.key])]);
+                    next.state = "ready";
+                }
                 if (verb === "offer") {
                     if (!flags.to || flags.to === id || store.readTask(flags.to)?.status !== "open") throw new Error("Choose a different open recipient task");
                     next = { ...next, state: "offered", recipient: flags.to };
@@ -178,7 +213,7 @@ export function changeOwner(store: import("../store/store.ts").Store, root: stri
         store.worktrees.save(next);
         return {
             ok: true, owner: next.task, path: next.path, state: next.state, until: next.until, offeredTo: next.recipient,
-            ...(verb === "ready" ? { next: "Check live sessions, active jobs, durable commits and retained files from a surviving checkout before normal host removal." } : {})
+            ...(verb === "ready" ? { next: "Check live sessions, jobs, commits and files. Repeat harness worktree pre-remove from a surviving checkout immediately before Git removal." } : {})
         };
     });
 }

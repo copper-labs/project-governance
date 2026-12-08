@@ -1,13 +1,16 @@
 import type { DiagnosticEpisode, DiagnosticOwner, DiagnosticAttempt, DiagnosticProbe } from "./diagnostic-types.ts";
 import { DatabaseSync } from "node:sqlite";
 import { randomUUID } from "node:crypto";
+import { WorktreeOwnership } from "../../harness/src/ops/worktrees.ts";
+import { workContext } from "../../harness/src/store/location.ts";
+import { usesDevice } from "./resources.ts";
 import { Store } from "../../harness/src/store/store.ts";
 import { SCHEMA_VERSION } from "../../harness/src/store/schema.ts";
 import { withinScope } from "../../harness/src/ops/authority.ts";
 import { lstatSync, realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import { canonical, digest, object, text } from "./core.ts";
-import { recipeDigest, type RunBinding, type RunState, type StageResult, type StageState } from "./workflow-types.ts";
+import { DeviceHandoffBlocked, recipeDigest, type RunBinding, type RunState, type StageResult, type StageState } from "./workflow-types.ts";
 import { validateWorkflowGrant, validateWorkflowGrantIdentity, validateWorkflowGrantUse, type WorkflowGrant, type WorkflowGrantRecord } from "./workflow-grant.ts";
 
 export interface WorkflowRun {
@@ -173,6 +176,7 @@ export class WorkflowStore {
   // A distinct binding digest makes legacy engines fail closed for these actions
   // without disabling their unrelated runs in the shared repository ledger.
   #bindingDigest(binding: RunBinding): string {
+    if (binding.recipe.takeCustodyFrom) return digest({contract:"device-custody-1",binding});
     return binding.authorityRef.startsWith("workspace-workflow:")
       ? digest({ contract: "workspace-workflow-1", binding }) : digest(binding);
   }
@@ -188,6 +192,8 @@ export class WorkflowStore {
   }
 
   #current(binding: RunBinding, requireBinding = true, checkedGrantDigest: string | null = null): void {
+    if (binding.recipe.takeCustodyFrom && /^(?:workspace-workflow|operator-cycle):/u.test(binding.authorityRef))
+      throw Error("Receiving device custody requires an exact task action");
     const task = this.#db.prepare("SELECT version,status,session,worktree,branch FROM task WHERE task_id=? ORDER BY version DESC LIMIT 1").get(binding.taskId);
     const action = this.#db.prepare("SELECT * FROM action WHERE action_id=?").get(binding.actionId);
     if (!task || task["version"] !== binding.taskVersion || task["status"] !== "open") throw new Error("workflow task is stale or not open");
@@ -293,10 +299,19 @@ export class WorkflowStore {
         return this.read(String(prior["id"]));
       }
       this.#current(binding, true, checkedGrantDigest);
+      if (usesDevice(binding.recipe.resources) && this.#db.prepare("SELECT 1 FROM sqlite_master WHERE name='worktree_owner'").get() &&
+          this.#db.prepare("SELECT 1 FROM worktree_owner WHERE state='ready' LIMIT 1").get()) {
+        const locator=workContext(binding.recipe.workspace).locator;
+        if (this.#db.prepare("SELECT 1 FROM worktree_owner WHERE state='ready' AND (locator=? OR path=? OR substr(?,1,length(path)+1)=path||'/')").get(locator,binding.recipe.workspace,binding.recipe.workspace))
+          throw Error("Checkout is ready for removal; its owner must reclaim it before a new device workflow");
+      }
       const id = randomUUID(), now = new Date().toISOString();
       this.#db.prepare("INSERT INTO engine_run VALUES(?,?,?,'queued',1,NULL,0,?,?)").run(id, binding.operationId, encoded, now, now);
       for (const stage of binding.recipe.stages) this.#db.prepare("INSERT INTO engine_stage VALUES(?,?,'pending',NULL)").run(id, stage.id);
-      this.#event(id, "submitted", { recipeDigest: binding.recipeDigest, actionId: binding.actionId });
+      const physical = binding.recipe.resources.some(key=>key.startsWith("ios-device:")) && binding.recipe.resources.some(key=>key.startsWith("ios-app:"));
+      const checkout = physical ? workContext(binding.recipe.workspace) : null;
+      this.#event(id, "submitted", { recipeDigest: binding.recipeDigest, actionId: binding.actionId,
+        ...(checkout ? {checkout:{locator:checkout.locator,path:checkout.worktree}} : {}) });
       return this.read(id);
   }
 
@@ -309,28 +324,158 @@ export class WorkflowStore {
   }
 
   /** Compare-and-set makes two observers harmless; no stale worker can advance a newer owner. */
-  claim(id: string, expectedRevision: number, owner: string): WorkflowRun {
+  claim(id: string, expectedRevision: number, owner: string, admit?: () => void): WorkflowRun {
     text(owner, "worker owner");
     const checkedGrantDigest = this.#preflight(this.read(id).binding);
     return this.#atomic(() => {
       const run = this.read(id); this.#current(run.binding, true, checkedGrantDigest);
       if (run.state !== "queued" || run.revision !== expectedRevision || run.owner !== null) throw new Error("workflow already claimed or stale");
+      if (admit) {
+        if (run.cancelRequested) throw Error("Device wait cancelled");
+        admit();
+      }
       this.#db.prepare("UPDATE engine_run SET state='running',owner=?,revision=revision+1,updated_at=? WHERE id=?")
         .run(owner, new Date().toISOString(), id);
       this.#event(id, "claimed", { owner }); return this.read(id);
     });
   }
 
+  /** The device worker holds its OS-backed per-run lock. A stage intent always precedes dispatch. */
+  resetUndispatchedDevice(id: string, owner: string, binding: string) {
+    return this.#atomic(() => {
+      const run = this.read(id);
+      if (run.state !== "running" || run.owner !== owner || digest(run.binding) !== binding ||
+          this.stages(id).some(stage => stage.state !== "pending" || stage.result))
+        throw Error("Device workflow already crossed the dispatch boundary");
+      this.#db.prepare("UPDATE engine_run SET state='queued',owner=NULL,revision=revision+1 WHERE id=?").run(id);
+      this.#event(id, "resumed-before-dispatch", {});
+      return this.read(id);
+    });
+  }
+
+  assertDeviceCaller(binding:RunBinding, locator:string, session:string | null) {
+    const attempt=this.#db.prepare(`SELECT a.task_id,a.task_version FROM workspace w
+      JOIN binding b ON b.workspace_id=w.workspace_id JOIN attempt a ON a.attempt_id=b.attempt_id
+      WHERE w.locator=? AND b.session=?`).get(locator,session);
+    if (!attempt || attempt.task_id!==binding.taskId || attempt.task_version!==binding.taskVersion)
+      throw new DeviceHandoffBlocked("Resume the receiving task in its bound checkout before recovering the device");
+  }
+
+  retiredDeviceRecord(donor: WorkflowRun, recipient: string) {
+    const task=this.#db.prepare("SELECT version,status FROM task WHERE task_id=? ORDER BY version DESC LIMIT 1").get(donor.binding.taskId);
+    if (!task || !["accepted","cancelled"].includes(String(task.status))) throw new DeviceHandoffBlocked("The original task is still open or unknown");
+    const choice=this.#latestDeviceOffer(donor.id,true);
+    if (choice && choice.recipient!==recipient) throw new DeviceHandoffBlocked("The original task named a different recipient");
+    const offer=this.#latestDeviceOffer(donor.id);
+    if (offer && offer.recipient!==recipient) {
+      const previous=this.read(offer.recipient);
+      // An explicit donor choice persists. An abandoned automatic offer never strands the next task.
+      if (!offer.evidence.retirement || (!previous.cancelRequested && previous.state==="queued" &&
+          Date.parse(previous.createdAt)+previous.binding.recipe.deadlineMs>Date.now()))
+        throw new DeviceHandoffBlocked("A different recipient already holds the device offer");
+    }
+    const workspace=donor.binding.recipe.workspace;
+    const records=new WorktreeOwnership(this.#db,null).rows().filter(r=>workspace===r.path || workspace.startsWith(r.path+"/"));
+    const record=records[0];
+    if(records.length!==1 || !record || record.task!==donor.binding.taskId || !["claimed","ready"].includes(record.state))
+      throw new DeviceHandoffBlocked("The original checkout has no unique retired owner or has another disposition");
+    const submitted=this.#db.prepare("SELECT data FROM engine_event WHERE run_id=? AND kind='submitted' ORDER BY sequence LIMIT 1").get(donor.id);
+    const original=submitted && JSON.parse(String(submitted.data)).checkout;
+    const history=original ? [original] : this.#db.prepare(`SELECT DISTINCT w.locator,a.worktree AS path FROM attempt a
+      JOIN workspace w ON w.workspace_id=a.workspace_id WHERE a.task_id=? AND a.task_version=? AND a.created_at<=?
+      AND (a.worktree=? OR substr(?,1,length(a.worktree)+1)=a.worktree||'/')`).all(donor.binding.taskId,donor.binding.taskVersion,donor.createdAt,workspace,workspace);
+    if(history.length!==1 || history[0].locator!==record.locator || history[0].path!==record.path)
+      throw new DeviceHandoffBlocked("The original run cannot be tied to this exact Git checkout");
+    return {taskVersion:Number(task.version),status:String(task.status),record};
+  }
+
+  offerDevice(id: string, recipient: string, evidence: Record<string,unknown>, validate: () => void) {
+    this.#atomic(() => {
+      validate();
+      this.#event(id,"device-offer",{recipient,evidence});
+      this.#event(recipient,"device-offer-ready",{donor:id});
+    });
+  }
+
+  #latestDeviceOffer(id: string, donorChoiceOnly = false) {
+    const filter = donorChoiceOnly ? " AND CASE WHEN json_valid(data) THEN json_type(data,'$.evidence.auth')='object' ELSE 1 END" : "";
+    const row = this.#db.prepare("SELECT data FROM engine_event WHERE run_id=? AND kind='device-offer'"+filter+" ORDER BY sequence DESC LIMIT 1").get(id);
+    if (!row) return null;
+    try {
+      const offer = object(JSON.parse(String(row.data)));
+      const recipient = text(offer.recipient, "device offer recipient");
+      const evidence = object(offer.evidence);
+      if (evidence.auth !== undefined) object(evidence.auth);
+      else text(evidence.retirement, "device retirement");
+      return {recipient,evidence};
+    } catch {
+      throw new DeviceHandoffBlocked("Recorded device offer evidence is incomplete");
+    }
+  }
+
+  deviceOffer(id: string, recipient: string): Record<string,unknown> | null {
+    const offer = this.#latestDeviceOffer(id);
+    return offer?.recipient === recipient ? offer.evidence : null;
+  }
+
+  assertWaitAuthority(binding: RunBinding) {
+    const task=this.#db.prepare("SELECT version,status FROM task WHERE task_id=? ORDER BY version DESC LIMIT 1").get(binding.taskId);
+    const action=this.#db.prepare("SELECT status FROM action WHERE action_id=?").get(binding.actionId);
+    if (task?.version!==binding.taskVersion || task.status!=="open" || !["authorized","prepared","in-progress"].includes(String(action?.status)))
+      throw Error("Device wait task or action is no longer current");
+  }
+
+  recordDeviceOfferBlocker(id: string, reason: string) {
+    this.#atomic(() => {
+      const run=this.read(id);
+      if (run.state!=="queued" || !run.binding.recipe.takeCustodyFrom) return;
+      const previous=this.#recordDeviceWait(id,run.binding.recipe.takeCustodyFrom);
+      if (previous?.recovery!==reason) this.#event(id,"device-offer-blocked",{reason});
+    });
+  }
+
+  #recordDeviceWait(id: string, blocker: string) {
+    const previous = this.deviceWait(id);
+    if (previous?.blocker !== blocker) this.#event(id,"waiting-for-device",{blocker});
+    return previous;
+  }
+
+  recordDeviceWait(id: string, blocker: string) {
+    this.#atomic(() => this.#recordDeviceWait(id,blocker));
+  }
+
+  deviceWait(id: string): { blocker: string; recovery?:string } | null {
+    const row = this.#db.prepare("SELECT data FROM engine_event WHERE run_id=? AND kind='waiting-for-device' ORDER BY sequence DESC LIMIT 1").get(id);
+    const detail=this.#db.prepare("SELECT kind,data FROM engine_event WHERE run_id=? AND kind IN ('device-offer-blocked','device-offer-ready') ORDER BY sequence DESC LIMIT 1").get(id);
+    const recovery=detail?.kind==="device-offer-blocked" ? JSON.parse(String(detail.data)).reason : undefined;
+    return row ? {...JSON.parse(String(row.data)),...(recovery?{recovery}:{})} : null;
+  }
+
+  /** An interrupted two-store commit already moved a live app. Preserve its real owner for recovery. */
+  retainInheritedDevice(id:string, owner:string, binding:string, reason:string) {
+    return this.#atomic(() => {
+      const run = this.read(id);
+      if (run.state!=="queued" || run.owner || digest(run.binding)!==binding || this.stages(id).some(s=>s.state!=="pending"))
+        throw Error("Inherited device workflow already advanced");
+      for (const spec of run.binding.recipe.stages) if (!spec.cleanup)
+        this.#db.prepare("UPDATE engine_stage SET state='blocked' WHERE run_id=? AND id=?").run(id,spec.id);
+      this.#db.prepare("UPDATE engine_run SET state='unknown',owner=?,revision=revision+1,updated_at=? WHERE id=?").run(owner,new Date().toISOString(),id);
+      this.#event(id,"resource-cleanup-blocked",{reason});
+      return this.read(id);
+    });
+  }
+
   /** A startup refusal may close only an untouched queued run; it grants no execution authority. */
-  blockUnstarted(id: string, bindingDigest: string, reason: string): WorkflowRun {
+  blockUnstarted(id: string, bindingDigest: string, reason: string, retireUnstartedGrant?: () => void): WorkflowRun {
     text(reason, "startup refusal reason");
     return this.#atomic(() => {
       const run = this.read(id);
       if (digest(run.binding) !== bindingDigest || run.state !== "queued" || run.owner !== null ||
           this.stages(id).some(stage => stage.state !== "pending")) throw new Error("Workflow already started or binding changed");
-      this.#db.prepare("UPDATE engine_stage SET state='blocked' WHERE run_id=?").run(id);
-      this.#db.prepare("UPDATE engine_run SET state='blocked',revision=revision+1,updated_at=? WHERE id=?")
-        .run(new Date().toISOString(),id);
+      retireUnstartedGrant?.();
+      const outcome = retireUnstartedGrant && run.cancelRequested ? "cancelled" : "blocked";
+      this.#db.prepare("UPDATE engine_stage SET state=? WHERE run_id=?").run(outcome,id);
+      this.#db.prepare("UPDATE engine_run SET state=?,revision=revision+1,updated_at=? WHERE id=?").run(outcome,new Date().toISOString(),id);
       this.#event(id,"startup-blocked",{reason});
       return this.read(id);
     });
@@ -473,7 +618,10 @@ export class WorkflowStore {
   }
   events(id: string, after = 0): unknown[] {
     return this.#db.prepare("SELECT sequence,at,kind,data FROM engine_event WHERE run_id=? AND sequence>? ORDER BY sequence LIMIT 100").all(id, after)
-      .map(r => ({ ...r, data: JSON.parse(String(r["data"])) as unknown }));
+      .map(r => {
+        const data = JSON.parse(String(r["data"]));
+        return { ...r, data: r.kind === "device-offer" ? { recipient:data.recipient, subject:data.evidence.subject } : data };
+      });
   }
   projectionStatus(): { generation: number; watermark: number; complete: boolean } {
     const row = this.#db.prepare("SELECT generation,watermark,incomplete FROM engine_projection WHERE scope='repository'").get()!;

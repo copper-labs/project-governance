@@ -1,19 +1,22 @@
 import { DatabaseSync } from "node:sqlite";
 import { randomUUID } from "node:crypto";
 import { chmodSync, existsSync, lstatSync, mkdirSync, realpathSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, resolve } from "node:path";
-import { homedir } from "node:os";
+import { basename, dirname, join, resolve } from "node:path";
+import { resourceRegistryPath } from "../../harness/src/store/resource-location.ts";
+export { resourceRegistryPath };
 import { canonical, text } from "./core.ts";
 import { workspaceClaimsConflict } from "./workspace-claims.ts";
 
 export interface Lease { resource: string; owner: string; operation: string; generation: number }
 interface HeldRow extends Lease { state: "held" | "released"; observation: string | null }
 
-/** The host registry has one location across repository and package versions. */
-export function resourceRegistryPath(): string {
-  const state = process.env["XDG_STATE_HOME"] ?? join(homedir(), ".local", "state");
-  if (!isAbsolute(state)) throw new Error("XDG_STATE_HOME must be absolute");
-  return join(state, "project-governance", "resources", "registry.sqlite");
+export function usesDevice(resources: readonly string[]) {
+  return resources.some(name => /^(?:ios-device|ios-simulator|simulator|device|android|android-device|android-emulator|emulator):/u.test(name));
+}
+
+export class DeviceBusy extends Error {
+  readonly blocker: string;
+  constructor(blocker: string) { super("Waiting for resource owner " + blocker); this.blocker = blocker; }
 }
 
 /** Admission records never infer cleanup from a timeout, dead PID, or vanished observer. */
@@ -58,6 +61,9 @@ export class ResourceRegistry {
         this.#db.exec("PRAGMA user_version=2");
         this.#event("protocol-migrated", { from: 1, to: 2, authority: options.authority });
       }
+      this.#db.exec(`CREATE TABLE IF NOT EXISTS device_waiter (
+        seq INTEGER PRIMARY KEY, operation TEXT UNIQUE NOT NULL, database_path TEXT NOT NULL,
+        binding TEXT NOT NULL, names TEXT NOT NULL, deadline INTEGER NOT NULL)`);
       const identity = this.#db.prepare("SELECT value FROM metadata WHERE key='host_id'").get();
       if (!identity) throw new Error("resource registry identity missing");
       this.hostId = String(identity["value"]);
@@ -80,12 +86,52 @@ export class ResourceRegistry {
     this.#db.prepare("INSERT INTO events(at,kind,data) VALUES(?,?,?)").run(new Date().toISOString(), kind, canonical(data));
   }
 
+  enqueue(operation: string, database: string, binding: string, resources: readonly string[], deadline: number) {
+    if (!usesDevice(resources) || !Number.isSafeInteger(deadline)) throw Error("Invalid device wait");
+    const names = canonical([...new Set(resources)].sort());
+    this.#atomic(() => {
+      this.#db.prepare("INSERT INTO device_waiter(operation,database_path,binding,names,deadline) VALUES(?,?,?,?,?) ON CONFLICT(operation) DO NOTHING")
+        .run(operation, database, binding, names, deadline);
+      const row = this.#db.prepare("SELECT * FROM device_waiter WHERE operation=?").get(operation)!;
+      if (row.database_path !== database || row.binding !== binding || row.names !== names || row.deadline !== deadline)
+        throw Error("Device wait identity conflict");
+    });
+  }
+
+  waiters() {
+    return this.#db.prepare("SELECT operation,database_path,binding FROM device_waiter ORDER BY seq").all()
+      .map(row => ({id:String(row.operation),database:String(row.database_path),binding:String(row.binding)}));
+  }
+
+  finishWait(operation: string, binding: string) {
+    this.#db.prepare("DELETE FROM device_waiter WHERE operation=? AND binding=?").run(operation,binding);
+  }
+
+  deviceBlocker(operation: string): string | null {
+    const row = this.#db.prepare("SELECT seq,names FROM device_waiter WHERE operation=?").get(operation);
+    if (!row) return null;
+    const names = JSON.parse(String(row.names)) as string[];
+    const overlaps = (other: string) => names.some(name => name === other || workspaceClaimsConflict(name, other));
+    for (const held of this.#db.prepare("SELECT operation,resource FROM resources WHERE state='held' AND operation!=?").all(operation))
+      if (overlaps(String(held.resource))) return String(held.operation);
+    for (const ahead of this.#db.prepare("SELECT operation,names FROM device_waiter WHERE seq<? AND deadline>? AND operation NOT IN (SELECT operation FROM requests) ORDER BY seq").all(row.seq!,Date.now()))
+      if ((JSON.parse(String(ahead.names)) as string[]).some(overlaps)) return String(ahead.operation);
+    return null;
+  }
+
   /** All claims are acquired together; a partial grant cannot deadlock another recipe. */
-  acquire(resources: readonly string[], owner: string, operation: string): Lease[] {
+  acquire(resources: readonly string[], owner: string, operation: string, waitBinding?: string): Lease[] {
     text(owner, "owner"); text(operation, "operation");
     if (!resources.length || resources.length > 64) throw new Error("claim requires 1..64 resources");
     const names = [...new Set(resources.map(r => text(r, "resource", 65536)))].sort();
     return this.#atomic(() => {
+      if (waitBinding) {
+        const ticket = this.#db.prepare("SELECT binding,names,deadline FROM device_waiter WHERE operation=?").get(operation);
+        if (ticket?.binding !== waitBinding || ticket.names !== canonical(names) || Number(ticket.deadline) <= Date.now())
+          throw Error("Device wait expired or changed");
+        const blocker = this.deviceBlocker(operation);
+        if (blocker) throw new DeviceBusy(blocker);
+      }
       const prior = this.#db.prepare("SELECT * FROM requests WHERE operation=?").get(operation);
       if (prior) {
         if (prior["owner"] !== owner || prior["resources"] !== canonical(names)) throw new Error("resource operation identity conflict");
@@ -153,6 +199,35 @@ export class ResourceRegistry {
   hasRelease(leases: readonly Lease[], observation: string): boolean {
     return Boolean(this.#db.prepare("SELECT 1 FROM events WHERE kind='released' AND data=? LIMIT 1")
       .get(canonical({ leases, observation })));
+  }
+
+  /** Switch a physical pair in one commit, preserving both the acquisition and the transfer evidence. */
+  inheritDevice(before: Lease[], operation: string, owner: string, binding: string, evidence: unknown): Lease[] {
+    return this.#atomic(() => {
+      const ticket = this.#db.prepare("SELECT names,binding,deadline FROM device_waiter WHERE operation=?").get(operation);
+      const names = before.map(lease => lease.resource).sort();
+      const device = names.find(name => name.startsWith("ios-device:"));
+      if (!device || names.length !== 2 || !names.some(name => name.startsWith("ios-app:" + device.slice(11) + ":")) ||
+          ticket?.binding !== binding || ticket.names !== canonical(names) || Number(ticket.deadline) <= Date.now() ||
+          before.some(lease => lease.operation !== before[0]!.operation || lease.owner !== before[0]!.owner))
+        throw Error("Device handoff scope or receiver changed");
+      if (this.#db.prepare("SELECT 1 FROM requests WHERE operation=?").get(operation)) throw Error("Receiving run already has an acquisition");
+      const aliases = this.inspect().filter(row => row.state === "held" && !names.includes(row.resource));
+      const udid = device.slice(11).toLowerCase();
+      if (aliases.some(row => [`ios:${udid}`,`device:${udid}`,`ios-device:${udid}`].includes(row.resource.toLowerCase()) ||
+          row.resource.toLowerCase().startsWith(`ios-app:${udid}:`))) throw Error("Another owner has a claim on this device");
+      for (const lease of before) this.assertHeld(lease);
+      const after = before.map(lease => ({resource:lease.resource,owner,operation,generation:lease.generation+1}));
+      for (const lease of after) this.#db.prepare("UPDATE resources SET owner=?,operation=?,generation=?,observation=NULL WHERE resource=?")
+        .run(owner,operation,lease.generation,lease.resource);
+      this.#db.prepare("INSERT INTO requests VALUES(?,?,?,?)").run(operation,owner,canonical(names),canonical(after));
+      this.#event("device-handoff",{before,after,binding,evidence});
+      return after;
+    });
+  }
+
+  receivedDevice(operation: string): boolean {
+    return Boolean(this.#db.prepare("SELECT 1 FROM events WHERE kind='device-handoff' AND json_extract(data,'$.after[0].operation')=? LIMIT 1").get(operation));
   }
 
   /** Durable transfer fences the run before a retained session takes responsibility. */

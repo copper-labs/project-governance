@@ -509,3 +509,15 @@ dispositions:
     evidence context; streaming file inspection already has its own owner. Public refusal fixtures exercise
     changed evidence before release. Further extraction would distribute that snapshot and reader-release
     boundary through parameter plumbing without improving responsibility or testability.
+- finding: quality.large-type
+  path: components/engine/src/workflow-store.ts
+  symbol: WorkflowStore
+  disposition: cohesion-accepted
+  owner: project-governance-maintainers
+  reviewer: Codex and Claude Opus 5.5 High independent architecture review
+  approved_on: '2026-12-07'
+  responsibility: Own the repository workflow ledger and its atomic changes to task authority, stage state and device custody.
+  rationale: Accepting a device offer must compare its current recipient, task and checkout with the workflow
+    claim on the same SQLite connection. Splitting that transaction between stores would introduce a second
+    owner of the database handle. The resource registry, device probe and scheduling loop already have
+    separate owners. Wait events and their projection updates commit together.

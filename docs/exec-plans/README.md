@@ -143,6 +143,8 @@ shows existing project-owned checks; it does not require a check after every edi
 
 ## Completed
 
+- [Device workflow continuity](completed/2026-12-07-device-workflow-continuity.md)
+
 - [Delegated chat organization](completed/2026-12-07-delegated-chat-organization.md)
 
 - [Temporary worktree ownership](completed/2026-12-07-worktree-ownership.md)

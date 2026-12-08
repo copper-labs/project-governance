@@ -15,11 +15,12 @@ import { startupHookAdmission } from "./startup-hook-admission.ts";
 
 const readCommands = new Set(["release-evaluation", "resource-status", "runtime-inspect-legacy", "runtime-legacy-jobs", "runtime-migration-plan", "docs", "doctor", "--version", "source-map", "telemetry", "check-status", "runtime-inspect", "provider-list", "provider-events", "provider-doctor", "provider-help", "startup-help", "skill-read"]);
 // Workflow store opens can migrate schema even when the requested operation only observes a run.
-const writeCommands = new Set([...COMMAND_RECOVERY_COMMANDS, "evaluate", "lint-adapter", "harness", "workflow-diagnose", "workflow-resume-cleanup", "workflow-recover-observation", "workflow-reconcile-cleanup", "workflow-release-resources", "provider-status", "provider-wait", "hooks", "hook", "plan", "context-route", "context-packet", "context-evaluate", "check-cancel", "check-reconcile", "check-output", "workflow-cancel", "check", "workflow-bind", "workflow-submit", "workflow-status", "workflow-wait", "provider-resume-cleanup", "provider-recover", "provider-deliver", "provider-submit", "provider-follow-up", "provider-cancel", "provider-reconcile", "resource-maintenance", "host-instructions"]);
+const writeCommands = new Set([...COMMAND_RECOVERY_COMMANDS, "evaluate", "lint-adapter", "harness", "workflow-diagnose", "workflow-resume-cleanup", "workflow-recover-observation", "workflow-reconcile-cleanup", "workflow-release-resources", "workflow-device-offer", "provider-status", "provider-wait", "hooks", "hook", "plan", "context-route", "context-packet", "context-evaluate", "check-cancel", "check-reconcile", "check-output", "workflow-cancel", "check", "workflow-bind", "workflow-submit", "workflow-status", "workflow-wait", "provider-resume-cleanup", "provider-recover", "provider-deliver", "provider-submit", "provider-follow-up", "provider-cancel", "provider-reconcile", "resource-maintenance", "host-instructions"]);
 
 export function managedCommandEffect(command: string, args: readonly string[] = []): "read" | "write" | null {
   if (["--help", "-h", "help"].includes(command)) return "read";
   if (command === "harness" && args[0] === "worktree" && args[1] === "list" && args.slice(2).every(arg => arg === "--sizes")) return "read";
+  if (command === "harness" && args.length === 4 && args[0] === "worktree" && args[1] === "pre-remove" && args[2] === "--path" && args[3]) return "read";
   if (command === "cowork") return args.length === 1 ? coworkEffect(args[0]) : null;
   if (command === "verify") return args[0] === "status" || args[0] === "--help" ? "read" : "write";
   if (command === "task-facts") return "read";

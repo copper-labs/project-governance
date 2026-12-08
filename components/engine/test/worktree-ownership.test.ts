@@ -79,7 +79,9 @@ test("installed command contract covers accountable creation, retention, handoff
         assert.equal(row.status, "ready");
         assert.ok(row.diskKiB >= 0);
         assert.ok(existsSync(join(moved, "evidence.txt")));
+        call(group("pre-remove","--path",moved),false);
         git("worktree", "unlock", moved);
+        assert.equal(call(group("pre-remove","--path",moved)).ok,true);
         rmSync(join(moved, "evidence.txt"));
         git("worktree", "remove", moved);
         git("worktree", "add", "--quiet", "--detach", moved);
