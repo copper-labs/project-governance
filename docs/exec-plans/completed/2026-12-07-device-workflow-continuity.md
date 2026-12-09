@@ -20,6 +20,13 @@ published worker's blocked-stage ordering using an isolated original-generation 
 an already dispatched stage, partial device inventories, identity changes and repeated recovery.
 Verify that only the original pair is released and that the blocked test retains its outcome.
 
+## Follow-up for uninstall after a successful test
+
+Use the same Android identity proof during normal finish and stopped-run recovery. Bind it to the
+confirmed native command and original leases, then verify current device state on every retry.
+Exercise the packaged workflow through successful uninstall, interrupted cleanup, rotated history
+and changed identity. Keep device test outcomes separate from release verification.
+
 ## Implementation, verification and closeout
 
 <!-- governance:item B1.I -->

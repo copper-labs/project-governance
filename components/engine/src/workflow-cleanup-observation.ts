@@ -1,3 +1,4 @@
+import { removedAndroidAppEvidence } from "./android-app-session-cleanup.ts";
 import { undispatchedAndroidCleanup } from "./undispatched-android-cleanup.ts";
 import type { WorkflowStore } from "./workflow-store.ts";
 import type { ResourceRegistry } from "./resources.ts";
@@ -39,9 +40,28 @@ export async function observeWorkflowCleanup(directory:string,run:WorkflowRun,st
   const resources=leases.map(lease=>lease.resource),recipe=run.binding.recipe,app=recipe.androidAppSession;
   const observation=app ? app.ownership==="owned-emulator"
     ? await ownedAndroidAppSessionCleanup(directory,run,stages,undefined,undefined,true).then(x=>x.observation,()=>null)
-    : await observeAndroidAppSession(resources,app,recipe.workspace)
+    : store.androidRemoval(run.id) ? null : await observeAndroidAppSession(resources,app,recipe.workspace)
     : recipe.androidEmulator ? await observeAndroidEmulatorCleanup(resources,recipe.androidEmulator,recipe.workspace)
     : await observeSimulatorCleanup(resources) ?? await observePhysicalCleanup(resources);
+  if (!observation && app?.ownership==="borrowed") {
+    const removed=await removedAndroidAppEvidence(directory,run,stages,{store,leases});
+    if (removed) {
+      const completed=performance.now();
+      const proof={kind:"removed-android-cleanup",subject:removed.subject,identity:removed.observation.removedPackage,processClosureConfirmed:true};
+      const receipt={runId:run.id,bindingDigest:digest(run.binding),leases:[...leases].sort((a,b)=>a.resource.localeCompare(b.resource,"en")),observation:proof};
+      const saved=preserveWorkflowReleaseReceipt(join(directory,"removed-android-cleanup.json"),receipt);
+      if (digest(saved)!==digest(receipt)) throw Error("Original Android release evidence differs");
+      return {digest:digest(saved),snapshot:removed.snapshot,close:async()=>{},assertCurrent:()=>{
+        removed.native.assertCurrent();
+        if (performance.now()-completed>5000) throw Error("Fresh Android closure expired");
+      }};
+    }
+  }
+  if(!observation && app?.ownership==="borrowed" && stages.length===1 && stages[0]?.state==="succeeded" && resources.length===2 && !app.localLocks.length && !recipe.takeCustodyFrom) {
+    throw Error(store.androidRemoval(run.id)
+      ? "Original Android removal is recorded. Check the selected user, package reinstall, UID reassignment and remaining processes before retrying workflow-resume-cleanup."
+      : "Android closure is unconfirmed. Restore the original device and user, then retry workflow-resume-cleanup. A removed app requires its original system removal evidence.");
+  }
   if(!observation)return app?.ownership==="borrowed" ? undispatchedAndroidCleanup(directory,store,registry,run,leases) : null;
   const receipt={runId:run.id,bindingDigest:digest(run.binding),leases,observation};
   durableJson(join(directory,"resource-cleanup.json"),receipt);

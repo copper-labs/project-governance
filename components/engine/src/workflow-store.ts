@@ -604,6 +604,19 @@ export class WorkflowStore {
     return this.#db.prepare("SELECT id,state,result FROM engine_stage WHERE run_id=? ORDER BY rowid").all(id)
       .map(r => ({ id: String(r["id"]), state: String(r["state"]) as StageState, result: r["result"] === null ? null : JSON.parse(String(r["result"])) as StageResult }));
   }
+  /** A native observation remains attached to its original run even when device logs rotate. */
+  androidRemoval(id:string): {subject:string;record:import("./android-removal-record.ts").AndroidRemovalRecord}|null {
+    const row=this.#db.prepare("SELECT data FROM engine_event WHERE run_id=? AND kind='android-package-removed' ORDER BY sequence LIMIT 1").get(id);
+    return row ? JSON.parse(String(row.data)) : null;
+  }
+  rememberAndroidRemoval(id:string, snapshot:string, subject:string, record:import("./android-removal-record.ts").AndroidRemovalRecord) {
+    this.withResourceReleaseSnapshot(id,snapshot,()=>{
+      const existing=this.androidRemoval(id);
+      if (existing && digest(existing)!==digest({subject,record})) throw Error("Android removal history changed");
+      if (!existing) this.#event(id,"android-package-removed",{subject,record});
+    });
+  }
+
   recordCleanupBlocker(id:string,owner:string,reason:string):void {
     this.#atomic(()=>{
       const run=this.read(id);

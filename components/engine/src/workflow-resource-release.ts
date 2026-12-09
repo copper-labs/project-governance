@@ -93,7 +93,7 @@ function prepareResourceRelease(args: string[], workspace: string, kind: "local-
     for(const lease of leases)registry.assertHeld(lease);
     assertGeneration();
     }
-    return {values,run,stages,directory,replay,leases,reader:identity.reader,
+    return {values,run,stages,directory,replay,leases,store,reader:identity.reader,
       assertDeviceExclusive:()=>{
         const device=run.binding.recipe.resources.find(resource=>resource.startsWith("ios-device:"))?.slice(11).toLowerCase();
         if(!device || registry.inspect().some(lease=>lease.state==="held"&&lease.operation!==run.id&&

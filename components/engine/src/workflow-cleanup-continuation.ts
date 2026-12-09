@@ -22,10 +22,13 @@ export async function resumeStoppedWorkflowCleanup(directory: string, database: 
     const current=store.read(runId);
     if(current.revision!==revision)throw new Error("Worker recovery binding or revision differs");
     // A crash after registry release must finish bookkeeping, not reacquire or rebuild.
-    const receiptPath=join(directory,"resource-cleanup.json");
-    if((current.binding.recipe.localBuild || current.binding.recipe.androidAppSession?.ownership==="borrowed") && existsSync(receiptPath)) {
+    const borrowed=current.binding.recipe.androidAppSession?.ownership==="borrowed";
+    const receiptNames=borrowed ? ["removed-android-cleanup.json","resource-cleanup.json"] : current.binding.recipe.localBuild ? ["resource-cleanup.json"] : [];
+    for(const name of receiptNames) {
+      const receiptPath=join(directory,name);
+      if(!existsSync(receiptPath))continue;
       const receipt=JSON.parse(narrativeFile(directory,receiptPath)) as WorkflowCleanupReceipt;
-      if((current.binding.recipe.localBuild || (receipt.observation as {kind?:string})?.kind==="undispatched-android-cleanup") && registry.hasRelease(receipt.leases,digest(receipt))) {
+      if((current.binding.recipe.localBuild || ["android-app-session-cleanup","undispatched-android-cleanup","removed-android-cleanup"].includes(String((receipt.observation as {kind?:string})?.kind))) && registry.hasRelease(receipt.leases,digest(receipt))) {
         const identity=workflowRecoveryIdentity(directory,database,current);
         identity.assertAbsent();identity.assertUnchanged();
         const observed=current.state==="running"?await recoverStoppedWorkflow(directory,database,runId,revision):{run:current};

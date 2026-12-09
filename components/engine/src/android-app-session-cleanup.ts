@@ -2,13 +2,38 @@ import { ownedAndroidAppSessionCleanup,type AndroidOwnedSessionProbes } from "./
 import { realpathSync } from "node:fs";
 import { join } from "node:path";
 import { digest, fileDigest, object } from "./core.ts";
-import { observeAndroidAppSession, assertAndroidAppSession, type AndroidAppProbe } from "./android-app-session.ts";
+import { observeAndroidAppSession, observeRemovedAndroidApp, assertAndroidAppSession, type AndroidAppProbe } from "./android-app-session.ts";
 import { absentLock } from "./ios-observation-cleanup.ts";
 import { workflowNativeResourceEvidence } from "./workflow-resource-evidence.ts";
-import type { WorkflowRun, WorkflowStage } from "./workflow-store.ts";
+import type { WorkflowRun, WorkflowStage, WorkflowStore } from "./workflow-store.ts";
+
+import type { Lease } from "./resources.ts";
+
+interface RemovalLedger {store:WorkflowStore;leases:readonly Lease[]}
+
+/** Use a settled original command to attribute a removed app; a missing package alone supplies no identity. */
+export async function removedAndroidAppEvidence(directory:string,run:WorkflowRun,stages:WorkflowStage[],ledger:RemovalLedger, probe?:AndroidAppProbe,
+  nativeEvidence?:ReturnType<typeof workflowNativeResourceEvidence>) {
+  const recipe=run.binding.recipe, config=recipe.androidAppSession;
+  if(config?.ownership!=="borrowed" || config.localLocks.length || recipe.takeCustodyFrom || recipe.resources.length!==2 ||
+      stages.length!==1 || stages[0]?.state!=="succeeded" || stages[0].result?.cleanup!=="confirmed") return null;
+  const native=nativeEvidence??workflowNativeResourceEvidence(directory,run,stages,true);
+  if(native.windows.length!==1) return null;
+  native.assertCurrent();
+  const snapshot=digest({run,stages,cleanupWorker:ledger.store.cleanupWorker(run.id)});
+  const subject=digest({run:run.id,binding:digest(run.binding),commands:native.commands,
+    leases:ledger.leases.map(l=>[l.resource,l.owner,l.operation,l.generation]).sort()});
+  const saved=ledger.store.androidRemoval(run.id);
+  if (saved && saved.subject!==subject) throw Error("Stored removal belongs to another command or lease");
+  const observation=await observeRemovedAndroidApp(recipe.resources,config,recipe.workspace,native.windows[0]!,probe,saved?.record,
+    probe ? undefined : record=>{native.assertCurrent();ledger.store.rememberAndroidRemoval(run.id,snapshot,subject,record);});
+  if(!observation)return null;
+  native.assertCurrent();
+  return {observation,native,snapshot,subject};
+}
 
 /** Reuse original native outcomes and the existing owner-release transaction; no SDK acknowledgement is invented. */
-export async function androidAppSessionEvidence(context:{values:Record<string,string|undefined>;directory:string;run:WorkflowRun;stages:WorkflowStage[]},probe?:AndroidAppProbe|AndroidOwnedSessionProbes) {
+export async function androidAppSessionEvidence(context:{values:Record<string,string|undefined>;directory:string;run:WorkflowRun;stages:WorkflowStage[];store:WorkflowStore;leases:readonly Lease[]},probe?:AndroidAppProbe|AndroidOwnedSessionProbes) {
   const {run,stages,directory,values}=context,recipe=run.binding.recipe;
   assertAndroidAppSession(recipe);
   if(!recipe.androidAppSession)throw Error("Original Android app-session descriptor required");
@@ -20,7 +45,8 @@ export async function androidAppSessionEvidence(context:{values:Record<string,st
   const owned=config.ownership==="owned-emulator"?await ownedAndroidAppSessionCleanup(directory,run,stages,probe as AndroidOwnedSessionProbes|undefined,native,false,true):null;
   const checkHost=()=>{owned?.assertCurrent();native.assertCurrent();for(const lock of config.localLocks)absentLock(lock.path);};
   checkHost();
-  const observation=owned?.observation??await observeAndroidAppSession(recipe.resources,config,recipe.workspace,probe as AndroidAppProbe|undefined),completed=performance.now();
+  const observation=owned?.observation??(context.store.androidRemoval(run.id)?null:await observeAndroidAppSession(recipe.resources,config,recipe.workspace,probe as AndroidAppProbe|undefined)) ??
+    (await removedAndroidAppEvidence(directory,run,stages,context,probe as AndroidAppProbe|undefined,native))?.observation,completed=performance.now();
   if(!observation)throw Error("Exact Android app-session closure unavailable; original claims retained");
   checkHost();
   const original={commands:native.commands,evidence:{path:evidence,digest:values["evidence-digest"]},descriptorDigest:digest(config),...(owned?{ownership:owned.original}:{})};

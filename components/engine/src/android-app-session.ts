@@ -1,3 +1,5 @@
+import type { AndroidRemovalRecord } from "./android-removal-record.ts";
+import { stoppedAppUid } from "./android-stopped-app-uid.ts";
 import { androidEmulatorAdapter } from "./android-emulator.ts";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -59,7 +61,12 @@ export function observeAbsentAndroidPackage(resources:readonly string[],raw:Andr
   return inspectBorrowedApps(resources,raw,workspace,true,probe);
 }
 
-async function inspectBorrowedApps(resources:readonly string[],raw:AndroidAppSession,workspace:string,absentOnly:boolean,probe?:AndroidAppProbe) {
+export function observeRemovedAndroidApp(resources:readonly string[], raw:AndroidAppSession, workspace:string,
+  window:{start:number;end:number}, probe?:AndroidAppProbe, saved?:AndroidRemovalRecord, remember?:(record:AndroidRemovalRecord)=>void) {
+  return inspectBorrowedApps(resources,raw,workspace,false,probe,window,saved,remember);
+}
+
+async function inspectBorrowedApps(resources:readonly string[],raw:AndroidAppSession,workspace:string,absentOnly:boolean,probe?:AndroidAppProbe,window?:{start:number;end:number}, saved?:AndroidRemovalRecord, remember?:(record:AndroidRemovalRecord)=>void) {
   try {
     const config=androidAppSession(raw,workspace);if(config.ownership!=="borrowed")return null;assertAndroidAppSession({workspace,resources:[...resources],androidAppSession:config});
     const call=probe??(async(args:string[])=>{const result=await exec(config.adb,args,{timeout:5000,maxBuffer:4*1024*1024,env:commandEnvironment({})});return{...result,exitCode:0};});
@@ -79,18 +86,31 @@ async function inspectBorrowedApps(resources:readonly string[],raw:AndroidAppSes
       for(const line of output.split(/\r?\n/u)){const m=/^package:([A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)*) uid:(\d+)$/u.exec(line);if(!m||values.has(m[1]!))throw Error("Package identity unavailable");const uid=Number(m[2]);if(!Number.isSafeInteger(uid)||Math.floor(uid/100000)!==config.userId)throw Error("Package user identity differs");values.set(m[1]!,uid);}return values;};
     const uids=packageUids(await shell(["cmd","package","list","packages","--user",String(config.userId),"-U"]));
     const names=resources.filter(x=>x.startsWith("app:")).map(x=>x.slice(4));
-    if(absentOnly ? names.length!==1 || uids.has(names[0]!) : names.some(name=>!uids.has(name)))throw Error("Selected package identity unavailable");
+    if (window && (names.length!==1 || config.localLocks.length || uids.has(names[0]!))) return null;
+    const removed = window ? saved ?? await stoppedAppUid(shell,names[0]!,config.userId,window) : null;
+    const currentBoot=removed ? await shell(["cat","/proc/sys/kernel/random/boot_id"]) : null;
+    if (removed && (!Number.isSafeInteger(removed.uid) || Math.floor(removed.uid/100000)!==config.userId ||
+        removed.uid%100000<10000 || removed.uid%100000>=20000 ||
+        ![removed.startedAt,removed.stoppedAt,removed.removedAt].every(Number.isSafeInteger) ||
+        removed.startedAt>=removed.stoppedAt || removed.startedAt>removed.removedAt ||
+        ![currentBoot,removed.boot].every(value=>typeof value==="string" && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u.test(value)) ||
+        (!saved && currentBoot!==removed.boot))) return null;
+    if (removed && !saved) remember?.(removed);
+    if (removed && [...uids.values()].includes(removed.uid)) return null;
+    const selectedUids = new Map(uids);
+    if (removed) selectedUids.set(names[0]!,removed.uid);
+    if(absentOnly ? names.length!==1 || uids.has(names[0]!) : names.some(name=>!selectedUids.has(name)))throw Error("Selected package identity unavailable");
     const output=await shell(["ps","-A","-w","-n","-o","PID,UID,NAME"]),rows=output.split(/\r?\n/u);
     if(rows.shift()?.trim().split(/\s+/u).join(" ")!=="PID UID NAME"||!rows.length)throw Error("Complete wide process table required");
     const pids=new Set<number>();let isolatedOwnershipNeeded=false;
     for(const row of rows){const m=/^\s*([1-9]\d*)\s+(\d+)\s+(\S(?:[^\r\n]*\S)?)\s*$/u.exec(row);if(!m||!Number.isSafeInteger(Number(m[1]))||!Number.isSafeInteger(Number(m[2]))||pids.has(Number(m[1])))throw Error("Process inventory ambiguous");pids.add(Number(m[1]));const uid=Number(m[2]),name=m[3]!,appId=uid%100000;
       // An isolated UID alone does not identify its package. Ask Android for selected-UID ownership.
       if(Math.floor(uid/100000)===config.userId&&appId>=90000)isolatedOwnershipNeeded=true;
-      if(names.some(pkg=>uid===uids.get(pkg)||(Number(uids.get(pkg))%100000>=10000&&Number(uids.get(pkg))%100000<20000&&uid===Number(uids.get(pkg))+10000)||((name===pkg||name.startsWith(pkg+":"))&&Math.floor(uid/100000)===config.userId)))throw Error("Selected app/service remains present");}
+      if(names.some(pkg=>uid===selectedUids.get(pkg)||(Number(selectedUids.get(pkg))%100000>=10000&&Number(selectedUids.get(pkg))%100000<20000&&uid===Number(selectedUids.get(pkg))+10000)||((name===pkg||name.startsWith(pkg+":"))&&Math.floor(uid/100000)===config.userId)))throw Error("Selected app/service remains present");}
     const isolatedOwnership:Array<{uid:number;output:string}>=[];
     const confirmIsolatedAbsence=async()=>{
-      if(!isolatedOwnershipNeeded || absentOnly)return;
-      for(const uid of new Set(names.map(name=>uids.get(name)!))){
+      if((!isolatedOwnershipNeeded && !removed) || absentOnly)return;
+      for(const uid of new Set(names.map(name=>selectedUids.get(name)!))){
         const output=await shell(["cmd","activity","get-isolated-pids",String(uid)]);
         if(output!=="[]")throw Error("Selected isolated processes remain present or ownership is unavailable");
         isolatedOwnership.push({uid,output});
@@ -100,11 +120,14 @@ async function inspectBorrowedApps(resources:readonly string[],raw:AndroidAppSes
     // Re-read user/identity after enumeration; another user or package cannot substitute for closure.
     if(await shell(["am","get-current-user"])!==String(config.userId))throw Error("Android user changed during cleanup");
     const currentUids=packageUids(await shell(["cmd","package","list","packages","--user",String(config.userId),"-U"]));
+    if (removed && [...currentUids.values()].includes(removed.uid)) return null;
     if(names.some(name=>currentUids.get(name)!==uids.get(name)))throw Error("Selected Android package identity changed during cleanup");
     await confirmIsolatedAbsence();
+    if (removed && await shell(["cat","/proc/sys/kernel/random/boot_id"])!==currentBoot) return null;
     for(const lock of config.localLocks)absentLock(lock.path);
     return{kind:"android-app-session-cleanup",version:1,serial:config.serial,userId:config.userId,
-      packages:names.map(name=>({name,uid:uids.get(name)??null,processAbsent:true})),localLocks:config.localLocks,localLocksAbsent:true,
+      ...(removed?{removedPackage:removed}:{}),
+      packages:names.map(name=>({name,uid:selectedUids.get(name)??null,processAbsent:true})),localLocks:config.localLocks,localLocksAbsent:true,
       inventoryDigest:digest(inventory),processInventoryDigest:digest(isolatedOwnership.length?{processes:output,isolatedOwnership}:output),borrowedLifecycle:"retained",sdkLifecycle:"unclaimed",observedAt:new Date().toISOString()};
   } catch {return null;}
 }

@@ -784,6 +784,16 @@ claims for another active app. Unsupported output, missing package identity, std
 failure, timeout or truncation is unknown. `device` connectivity alone does not prove boot readiness.
 Raw full package/process inventories are not persisted in receipts.
 
+A successful single-command test can fully uninstall its own app on a borrowed device. With
+exactly that device and package reserved, normal cleanup checks Android's protected full-removal
+record and the system server's matching app start and UID stop inside the confirmed native command
+window. Governance saves the original UID and boot identity in the workflow ledger before checking
+for remaining processes. Retries on the same boot use that evidence if Android has rotated its logs.
+Every release requires fresh package, user, UID, SDK sandbox and isolated-process checks and the
+original lease generations. A retry can observe a subsequent stable boot with those same fresh checks.
+The device filters broadcast history to the selected package before transmission. A reused UID, reinstalled app or incomplete observation retains custody.
+The existing owner-release and resume commands handle eligible older workflows with original evidence.
+
 For a resolved stopped original worker, `workflow-release-resources --kind android-app-session`
 uses the ordinary base flags (database, run, current revision, worker-directory, registry, authority,
 evidence, evidence-digest and receipt). Select one **original native command `result.json`** and its

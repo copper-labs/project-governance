@@ -86,3 +86,38 @@ test("only affirmative blocked-before-launch history qualifies for missing-packa
   for(const history of [prefix,[blocked],[...prefix,{kind:"stage:running",data:{}},blocked],[...prefix,blocked,{kind:"device-offer-ready",data:{}}],[...prefix,blocked,...Array(100).fill({kind:"run:unknown",data:{}})]])
     assert.equal(qualifies(history,run),false);
 });
+
+test("a removed app uses its original Android UID and still requires complete process closure", async()=>{
+  const {observeRemovedAndroidApp}=await import(moduleUrl("android-app-session"));
+  const f=setup(), claims=resources.slice(0,2), config={...f.config,localLocks:[]};
+  const now=Date.now(), window={start:now-7000,end:now-1000};
+  const start=((now-5000)/1000).toFixed(3),stop=((now-2000)/1000).toFixed(3);
+  const started=start+" 55 70 I am_proc_start: [0,71,10123,"+name+",activity,{"+name+"/.Main}]";
+  const stopped=stop+" 55 70 I am_uid_stopped: 10123";
+  const log=started+"\n"+stopped;
+  const removal=new Date(now-1800).toISOString().replace("T"," ").slice(0,-1);
+  const history="    #4: act=android.intent.action.PACKAGE_FULLY_REMOVED dat=package:"+name+" flg=0x5000010 (has extras)\n"+
+    "      +5ms dispatch +5ms finish\n      enq="+removal+" disp="+removal+"\n"+
+    "      extras: Bundle[{android.intent.extra.UID=10123, android.intent.extra.user_handle=0, android.intent.extra.DATA_REMOVED=true, android.intent.extra.REMOVED_FOR_ALL_USERS=true, android.intent.extra.DONT_KILL_APP=false, android.intent.extra.SYSTEM_UPDATE_UNINSTALL=false}]";
+  async function observe(events:string, options:Record<string,string>={}) {
+    const base=probe({packages:"package:android uid:1000",processes:table,"isolated:10123":"[]",...options});
+    return observeRemovedAndroidApp(claims,config,f.workspace,window,async(args:string[])=>{
+      const cmd=args[5]??"";
+      const text=cmd.includes("broadcasts")?(options.history??history):cmd.includes("boot_id")?"00000000-1111-2222-3333-445566778899":cmd.includes("%z")?"+0000":cmd.includes("system_server")?"55":cmd.includes("logcat")?events:cmd.includes("%s%3N")?String(Date.now()):null;
+      return text===null?base(args):{stdout:text+"\n__GOVERNANCE_REMOTE_STATUS__:0\n",stderr:"",exitCode:0};
+    });
+  }
+  try {
+    assert.equal((await observe(log))?.packages[0].uid,10123);
+    const profile=history.replace("user_handle=0","user_handle=10").replace("UID=10123","UID=1010123");
+    const later=history.replaceAll(removal,new Date(now+10000).toISOString().replace("T"," ").slice(0,-1));
+    assert.equal((await observe(log,{history:[later,profile,history].join("\n")}))?.packages[0].uid,10123);
+    assert.equal(await observe(log,{history:profile}),null);
+    for(const bad of [started,stopped,log.replaceAll("55 70","56 70"),log.replace("{"+name+"/","{org.other/"),
+      log.replace(stop,start),log.replace(start,((now-20000)/1000).toFixed(3)),log.replaceAll("10123","110123"),
+      log+"\n"+started.replace("10123","10124")]) assert.equal(await observe(bad),null);
+    for(const wrong of ["",history.replace("DATA_REMOVED=true","DATA_REMOVED=false"),history.replace(name,"other.app"),history.replace("UID=10123","UID=10124")]) assert.equal(await observe(log,{history:wrong}),null);
+    for(const changes of [{packages:"package:other.app uid:10123"},{processes:table+"92 10123 custom.name\n"},
+      {processes:table+"93 20123 sdk.sandbox\n"},{"isolated:10123":"[77]"}]) assert.equal(await observe(log,changes as Record<string,string>),null);
+  } finally {f.close();}
+});
