@@ -18,9 +18,8 @@ export async function stoppedAppUid(
   const latest = window.end + Number(clock) - after;
   const log = await shell(["logcat", "-b", "events", "-d", "--uid=1000", "--pid="+pid, "-v", "epoch",
     "am_proc_start:I", "am_uid_stopped:I", "*:S"]);
-  const identities = new Set<number>();
+  const starts = new Map<number, number>();
   const stops = new Map<number,number>();
-  let lastStart = 0;
   for (const line of log.split(/\r?\n/u)) {
     const row = /^\s*(\d+\.\d{3})\s+(\d+)\s+\d+ I (am_proc_start|am_uid_stopped)\s*:\s*(.*)$/u.exec(line);
     if (!row || row[2] !== pid) continue;
@@ -33,20 +32,27 @@ export async function stoppedAppUid(
     }
     const start = /^\[(\d+),[1-9]\d*,(\d+),([^,]+),[^,]+,\{([^/{}]+)\/[^,{}]+\}\]$/u.exec(row[4]!);
     if (start && Number(start[1]) === user && start[3] === name && start[4] === name) {
-      identities.add(Number(start[2]));
-      lastStart = Math.max(lastStart,time);
+      const uid = Number(start[2]);
+      starts.set(uid, Math.max(starts.get(uid) ?? 0, time));
     }
   }
-  const [uid] = identities;
-  if (identities.size !== 1 || uid === undefined || Math.floor(uid/100000) !== user ||
-      uid%100000 < 10000 || uid%100000 >= 20000 || (stops.get(uid) ?? 0) <= lastStart ||
-      await shell(["pidof","system_server"]) !== pid) throw Error("Original app UID and stop not established");
+  if (!starts.size || starts.size > 64 || await shell(["pidof","system_server"]) !== pid)
+    throw Error("Original app UID and stop not established");
+  for (const [uid, lastStart] of starts) {
+    if (!Number.isSafeInteger(uid) || Math.floor(uid/100000) !== user ||
+        uid%100000 < 10000 || uid%100000 >= 20000 || (stops.get(uid) ?? 0) <= lastStart)
+      throw Error("Original app UID and stop not established");
+  }
   const zone=await shell(["date","+%z"]);
   // Restrict history on the device. A truncated or failed dump cannot establish removal.
   const history=await shell(["sh","-c",'set -o pipefail; dumpsys activity broadcasts history | grep -F -A 3 -- "$1"',
     "sh","act=android.intent.action.PACKAGE_FULLY_REMOVED dat=package:"+name+" "]);
-  const removedAt=fullRemovalTime(history,name,user,uid,zone,lastStart,latest);
+  const allowedUids=new Set(starts.keys());
+  const removals = [...starts.entries()].map(([uid, startedAt]) => ({
+    uid, startedAt, stoppedAt: stops.get(uid)!,
+    removedAt: fullRemovalTime(history, name, user, uid, zone, startedAt, latest, allowedUids),
+  })).sort((a, b) => a.removedAt - b.removedAt || a.uid - b.uid);
   if (await shell(["date","+%z"])!==zone || await shell(["cat","/proc/sys/kernel/random/boot_id"])!==boot)
     throw Error("Android clock zone or boot changed");
-  return {uid, startedAt:lastStart, stoppedAt:stops.get(uid)!, removedAt, boot};
+  return { ...removals.at(-1)!, boot, ...(removals.length > 1 ? { priorUids: removals.slice(0, -1) } : {}) };
 }

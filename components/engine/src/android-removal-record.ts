@@ -1,7 +1,8 @@
 /** The package manager supplies the old UID in its protected full-removal broadcast. */
-export interface AndroidRemovalRecord { uid:number; startedAt:number; stoppedAt:number; removedAt:number; boot:string }
+export interface AndroidUidRemoval { uid:number; startedAt:number; stoppedAt:number; removedAt:number }
+export interface AndroidRemovalRecord extends AndroidUidRemoval { boot:string; priorUids?:AndroidUidRemoval[] }
 
-export function fullRemovalTime(history:string, name:string, user:number, uid:number, zone:string, earliest:number, latest:number) {
+export function fullRemovalTime(history:string, name:string, user:number, uid:number, zone:string, earliest:number, latest:number, allowedOtherUids?:ReadonlySet<number>) {
   if (!/^[+-](?:0\d|1[0-4])[0-5]\d$/u.test(zone)) throw Error("Android timezone unavailable");
   const lines=history.split(/\r?\n/u), matches=new Set<number>();
   for (let i=0;i<lines.length;i++) {
@@ -18,9 +19,13 @@ export function fullRemovalTime(history:string, name:string, user:number, uid:nu
     const users=fields.filter(field=>field.startsWith("android.intent.extra.user_handle="));
     if (users.length!==1 || !/^android\.intent\.extra\.user_handle=\d+$/u.test(users[0]!)) throw Error("Ambiguous Android removal user");
     if (!exact("user_handle",String(user))) continue;
-    if (!exact("UID",String(uid)) ||
-        !exact("DATA_REMOVED","true") || !exact("REMOVED_FOR_ALL_USERS","true") ||
+    if (!exact("DATA_REMOVED","true") || !exact("REMOVED_FOR_ALL_USERS","true") ||
         !exact("DONT_KILL_APP","false") || !exact("SYSTEM_UPDATE_UNINSTALL","false")) throw Error("Android removal differs from original command");
+    if (!exact("UID",String(uid))) {
+      const other=fields.find(field=>field.startsWith("android.intent.extra.UID="))?.slice("android.intent.extra.UID=".length);
+      if (other && /^\d+$/u.test(other) && allowedOtherUids?.has(Number(other)) && exact("UID",other)) continue;
+      throw Error("Android removal differs from original command");
+    }
     matches.add(time);
   }
   if (matches.size!==1) throw Error("Unique full package removal required");

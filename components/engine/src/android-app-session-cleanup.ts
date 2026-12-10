@@ -1,6 +1,7 @@
 import { ownedAndroidAppSessionCleanup,type AndroidOwnedSessionProbes } from "./android-owned-app-session.ts";
 import { realpathSync } from "node:fs";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { digest, fileDigest, object } from "./core.ts";
 import { observeAndroidAppSession, observeRemovedAndroidApp, assertAndroidAppSession, type AndroidAppProbe } from "./android-app-session.ts";
 import { absentLock } from "./ios-observation-cleanup.ts";
@@ -11,21 +12,45 @@ import type { Lease } from "./resources.ts";
 
 interface RemovalLedger {store:WorkflowStore;leases:readonly Lease[]}
 
-/** Use a settled original command to attribute a removed app; a missing package alone supplies no identity. */
+/** Borrowed removed-app cleanup requires settled stages, confirmed command cleanup, and succeeded cleanup stages. */
+export function isRemovedAndroidAppEligible(run:WorkflowRun,stages:WorkflowStage[]): boolean {
+  const recipe=run.binding.recipe, config=recipe.androidAppSession;
+  if(config?.ownership!=="borrowed" || config.localLocks.length || recipe.takeCustodyFrom || recipe.resources.length!==2 || !stages.length || stages.length!==recipe.stages.length) return false;
+  let executed=0;
+  for(const spec of recipe.stages) {
+    const stage=stages.find(value=>value.id===spec.id);
+    if(!stage || ["pending","running","unknown"].includes(stage.state)) return false;
+    if(spec.cleanup && stage.state!=="succeeded") return false;
+    if(stage.result) { if(stage.result.cleanup!=="confirmed") return false; executed++; }
+    else if(!["blocked","cancelled"].includes(stage.state)) return false;
+  }
+  return executed>0;
+}
+
+async function waitNativeSettled(native: ReturnType<typeof workflowNativeResourceEvidence>, timeoutMs = 2000) {
+  for (const deadline = Date.now() + timeoutMs;;) {
+    try { native.assertCurrent(); return; } catch (error) {
+      if (!(error instanceof Error) || error.message !== "Original command owner or process group still present or PID reused" || Date.now() >= deadline) throw error;
+      await delay(25);
+    }
+  }
+}
+
+/** Use settled original commands to attribute a removed app; a missing package alone supplies no identity. */
 export async function removedAndroidAppEvidence(directory:string,run:WorkflowRun,stages:WorkflowStage[],ledger:RemovalLedger, probe?:AndroidAppProbe,
   nativeEvidence?:ReturnType<typeof workflowNativeResourceEvidence>) {
   const recipe=run.binding.recipe, config=recipe.androidAppSession;
-  if(config?.ownership!=="borrowed" || config.localLocks.length || recipe.takeCustodyFrom || recipe.resources.length!==2 ||
-      stages.length!==1 || stages[0]?.state!=="succeeded" || stages[0].result?.cleanup!=="confirmed") return null;
+  if(!config || !isRemovedAndroidAppEligible(run,stages)) return null;
   const native=nativeEvidence??workflowNativeResourceEvidence(directory,run,stages,true);
-  if(native.windows.length!==1) return null;
-  native.assertCurrent();
+  if(!native.windows.length) return null;
+  await waitNativeSettled(native);
   const snapshot=digest({run,stages,cleanupWorker:ledger.store.cleanupWorker(run.id)});
   const subject=digest({run:run.id,binding:digest(run.binding),commands:native.commands,
     leases:ledger.leases.map(l=>[l.resource,l.owner,l.operation,l.generation]).sort()});
   const saved=ledger.store.androidRemoval(run.id);
   if (saved && saved.subject!==subject) throw Error("Stored removal belongs to another command or lease");
-  const observation=await observeRemovedAndroidApp(recipe.resources,config,recipe.workspace,native.windows[0]!,probe,saved?.record,
+  const window={start:Math.min(...native.windows.map(w=>w.start)), end:Math.max(...native.windows.map(w=>w.end))};
+  const observation=await observeRemovedAndroidApp(recipe.resources,config,recipe.workspace,window,probe,saved?.record,
     probe ? undefined : record=>{native.assertCurrent();ledger.store.rememberAndroidRemoval(run.id,snapshot,subject,record);});
   if(!observation)return null;
   native.assertCurrent();

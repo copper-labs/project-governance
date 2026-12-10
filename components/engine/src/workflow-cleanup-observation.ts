@@ -1,4 +1,4 @@
-import { removedAndroidAppEvidence } from "./android-app-session-cleanup.ts";
+import { isRemovedAndroidAppEligible, removedAndroidAppEvidence } from "./android-app-session-cleanup.ts";
 import { undispatchedAndroidCleanup } from "./undispatched-android-cleanup.ts";
 import type { WorkflowStore } from "./workflow-store.ts";
 import type { ResourceRegistry } from "./resources.ts";
@@ -57,7 +57,7 @@ export async function observeWorkflowCleanup(directory:string,run:WorkflowRun,st
       }};
     }
   }
-  if(!observation && app?.ownership==="borrowed" && stages.length===1 && stages[0]?.state==="succeeded" && resources.length===2 && !app.localLocks.length && !recipe.takeCustodyFrom) {
+  if(!observation && isRemovedAndroidAppEligible(run,stages)) {
     throw Error(store.androidRemoval(run.id)
       ? "Original Android removal is recorded. Check the selected user, package reinstall, UID reassignment and remaining processes before retrying workflow-resume-cleanup."
       : "Android closure is unconfirmed. Restore the original device and user, then retry workflow-resume-cleanup. A removed app requires its original system removal evidence.");
