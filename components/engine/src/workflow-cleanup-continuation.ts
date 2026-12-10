@@ -13,7 +13,8 @@ import { workflowRecoveryIdentity } from "./workflow-reader-recovery.ts";
 import { reconcileReleasedWorkflow, type WorkflowCleanupReceipt } from "./workflow-resource-recovery.ts";
 
 /** Continue only declared, undispatched cleanup under the original resource generations. */
-export async function resumeStoppedWorkflowCleanup(directory: string, database: string, runId: string, revision: number) {
+export async function resumeStoppedWorkflowCleanup(directory: string, database: string, runId: string, revision: number,
+  options?: { allowRotatedAndroidBroadcast?: boolean }) {
   directory=realpathSync(directory);database=realpathSync(database);
   const request=JSON.parse(narrativeFile(directory,"request.json"));
   if(typeof request.registry!=="string" || !existsSync(request.registry))throw new Error("Original workflow resource registry required");
@@ -45,7 +46,7 @@ export async function resumeStoppedWorkflowCleanup(directory: string, database: 
     if(recovered.unresolved.length)throw new Error("Original command effects remain unresolved");
     const run=await executeWorkflow(store,runId,{commandsDirectory:join(directory,"commands"),registry,
       cleanupContinuation:{revision:recovered.run.revision,stagesDigest:digest(store.stages(runId))},
-      observeCleanup:(observed,leases)=>observeWorkflowCleanup(directory,observed,store.stages(observed.id),leases,store,registry)});
+      observeCleanup:(observed,leases)=>observeWorkflowCleanup(directory,observed,store.stages(observed.id),leases,store,registry,options)});
     if(["succeeded","failed","cancelled","blocked"].includes(run.state))releaseRecoveredWorkflowReader(directory,database,run);
     return {run,stages:store.stages(runId)};
   } finally {registry.close();store.close();}

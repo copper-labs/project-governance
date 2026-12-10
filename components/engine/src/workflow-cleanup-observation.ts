@@ -27,7 +27,8 @@ export function assertBuildCleanupAdmission(recipe: Recipe, checkCapability=true
 }
 
 /** Finish and continuation share the same dispatch; device semantics remain with their owners. */
-export async function observeWorkflowCleanup(directory:string,run:WorkflowRun,stages:WorkflowStage[],leases:readonly Lease[],store:WorkflowStore,registry:ResourceRegistry):Promise<string|CleanupObservation|null> {
+export async function observeWorkflowCleanup(directory:string,run:WorkflowRun,stages:WorkflowStage[],leases:readonly Lease[],store:WorkflowStore,registry:ResourceRegistry,
+  options?:{allowRotatedAndroidBroadcast?:boolean}):Promise<string|CleanupObservation|null> {
   if(run.binding.recipe.localBuild) {
     const observed=await observeLocalBuild(directory,run,stages);
     try {
@@ -44,10 +45,12 @@ export async function observeWorkflowCleanup(directory:string,run:WorkflowRun,st
     : recipe.androidEmulator ? await observeAndroidEmulatorCleanup(resources,recipe.androidEmulator,recipe.workspace)
     : await observeSimulatorCleanup(resources) ?? await observePhysicalCleanup(resources);
   if (!observation && app?.ownership==="borrowed") {
-    const removed=await removedAndroidAppEvidence(directory,run,stages,{store,leases});
+    const removed=await removedAndroidAppEvidence(directory,run,stages,{store,leases},undefined,undefined,options);
     if (removed) {
       const completed=performance.now();
-      const proof={kind:"removed-android-cleanup",subject:removed.subject,identity:removed.observation.removedPackage,processClosureConfirmed:true};
+      const rotated = removed.observation.removedPackage?.broadcastHistoryRotatedAt !== undefined;
+      const proof={kind:"removed-android-cleanup",subject:removed.subject,identity:removed.observation.removedPackage,processClosureConfirmed:true,
+        ...(rotated ? {operatorBroadcastRotationRecovery:true} : {})};
       const receipt={runId:run.id,bindingDigest:digest(run.binding),leases:[...leases].sort((a,b)=>a.resource.localeCompare(b.resource,"en")),observation:proof};
       const saved=preserveWorkflowReleaseReceipt(join(directory,"removed-android-cleanup.json"),receipt);
       if (digest(saved)!==digest(receipt)) throw Error("Original Android release evidence differs");

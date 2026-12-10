@@ -121,3 +121,49 @@ test("a removed app uses its original Android UID and still requires complete pr
       {processes:table+"93 20123 sdk.sandbox\n"},{"isolated:10123":"[77]"}]) assert.equal(await observe(log,changes as Record<string,string>),null);
   } finally {f.close();}
 });
+
+test("operator-confirmed rotated broadcast recovery verifies summary boundary and rejects live UID/process exposure", async()=>{
+  const {observeRemovedAndroidApp}=await import(moduleUrl("android-app-session"));
+  const f=setup(), claims=resources.slice(0,2), config={...f.config,localLocks:[]};
+  const now=Date.now(), window={start:now-10000,end:now-3000};
+  const s1=((now-8500)/1000).toFixed(3), st1=((now-6500)/1000).toFixed(3);
+  const s2=((now-5500)/1000).toFixed(3), st2=((now-3500)/1000).toFixed(3);
+  const singleLog=s1+" 55 70 I am_proc_start: [0,71,10123,"+name+",activity,{"+name+"/.Main}]\n"+st1+" 55 70 I am_uid_stopped: 10123";
+  const multiLog=singleLog+"\n"+s2+" 55 70 I am_proc_start: [0,72,10124,"+name+",activity,{"+name+"/.Main}]\n"+st2+" 55 70 I am_uid_stopped: 10124";
+  const rotatedTime=new Date(now-1000).toISOString().replace("T"," ").slice(0,-1);
+  const notRotatedTime=new Date(now-3500).toISOString().replace("T"," ").slice(0,-1);
+  const partialBoundaryPast=new Date(now-5000).toISOString().replace("T"," ").slice(0,-1);
+  const partialBoundaryTooEarly=new Date(now-6000).toISOString().replace("T"," ").slice(0,-1);
+  const secondRemovalTime=new Date(now-3200).toISOString().replace("T"," ").slice(0,-1);
+  const summaryFor=(fin:string)=>"    Historical broadcasts summary:\n      enq="+fin+" disp="+fin+" fin="+fin;
+  const removalFor=(uid:number,t:string)=>"    #4: act=android.intent.action.PACKAGE_FULLY_REMOVED dat=package:"+name+" flg=0x5000010 (has extras)\n"+
+    "      +5ms dispatch +5ms finish\n      enq="+t+" disp="+t+"\n"+
+    "      extras: Bundle[{android.intent.extra.UID="+uid+", android.intent.extra.user_handle=0, android.intent.extra.DATA_REMOVED=true, android.intent.extra.REMOVED_FOR_ALL_USERS=true, android.intent.extra.DONT_KILL_APP=false, android.intent.extra.SYSTEM_UPDATE_UNINSTALL=false}]";
+  async function observe(events:string, allowRotated:boolean, options:Record<string,string>={}) {
+    const base=probe({packages:"package:android uid:1000",processes:table,"isolated:10123":"[]","isolated:10124":"[]",...options});
+    return observeRemovedAndroidApp(claims,config,f.workspace,window,async(args:string[])=>{
+      const cmd=args[5]??"";
+      const text=cmd.includes("Historical broadcasts summary")?(options.summary??summaryFor(rotatedTime))
+        :cmd.includes("broadcasts")?(options.history??"")
+        :cmd.includes("boot_id")?"00000000-1111-2222-3333-445566778899"
+        :cmd.includes("%z")?"+0000":cmd.includes("system_server")?"55":cmd.includes("logcat")?events:cmd.includes("%s%3N")?String(Date.now()):null;
+      return text===null?base(args):{stdout:text+"\n__GOVERNANCE_REMOTE_STATUS__:0\n",stderr:"",exitCode:0};
+    },undefined,undefined,allowRotated);
+  }
+  try {
+    assert.equal(await observe(singleLog,false),null);
+    const recovered=await observe(singleLog,true);
+    assert.equal(recovered?.packages[0].uid,10123);
+    assert.equal(recovered?.removedPackage?.removedAt,null);
+    assert.ok(typeof recovered?.removedPackage?.broadcastHistoryRotatedAt==="number");
+    assert.equal(await observe(singleLog,true,{summary:summaryFor(notRotatedTime)}),null);
+    assert.equal(await observe(singleLog,true,{history:removalFor(10123,secondRemovalTime).replace("DATA_REMOVED=true","DATA_REMOVED=false")}),null);
+    assert.equal(await observe("",true),null);
+    for(const bad of [{packages:"package:other.app uid:10123"},{processes:table+"92 10123 custom.name\n"},
+      {processes:table+"93 20123 sdk.sandbox\n"},{"isolated:10123":"[77]"}]) assert.equal(await observe(singleLog,true,bad as Record<string,string>),null);
+    const partial=await observe(multiLog,true,{summary:summaryFor(partialBoundaryPast),history:removalFor(10124,secondRemovalTime)});
+    assert.equal(partial?.removedPackage?.uid,10124);
+    assert.equal(partial?.removedPackage?.priorUids?.[0]?.removedAt,null);
+    assert.equal(await observe(multiLog,true,{summary:summaryFor(partialBoundaryTooEarly),history:removalFor(10124,secondRemovalTime)}),null);
+  } finally {f.close();}
+});

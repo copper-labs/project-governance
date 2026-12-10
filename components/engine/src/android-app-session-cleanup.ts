@@ -38,7 +38,7 @@ async function waitNativeSettled(native: ReturnType<typeof workflowNativeResourc
 
 /** Use settled original commands to attribute a removed app; a missing package alone supplies no identity. */
 export async function removedAndroidAppEvidence(directory:string,run:WorkflowRun,stages:WorkflowStage[],ledger:RemovalLedger, probe?:AndroidAppProbe,
-  nativeEvidence?:ReturnType<typeof workflowNativeResourceEvidence>) {
+  nativeEvidence?:ReturnType<typeof workflowNativeResourceEvidence>, options?:{allowRotatedAndroidBroadcast?:boolean}) {
   const recipe=run.binding.recipe, config=recipe.androidAppSession;
   if(!config || !isRemovedAndroidAppEligible(run,stages)) return null;
   const native=nativeEvidence??workflowNativeResourceEvidence(directory,run,stages,true);
@@ -49,9 +49,11 @@ export async function removedAndroidAppEvidence(directory:string,run:WorkflowRun
     leases:ledger.leases.map(l=>[l.resource,l.owner,l.operation,l.generation]).sort()});
   const saved=ledger.store.androidRemoval(run.id);
   if (saved && saved.subject!==subject) throw Error("Stored removal belongs to another command or lease");
+  if (saved?.record.broadcastHistoryRotatedAt !== undefined && !options?.allowRotatedAndroidBroadcast) return null;
   const window={start:Math.min(...native.windows.map(w=>w.start)), end:Math.max(...native.windows.map(w=>w.end))};
   const observation=await observeRemovedAndroidApp(recipe.resources,config,recipe.workspace,window,probe,saved?.record,
-    probe ? undefined : record=>{native.assertCurrent();ledger.store.rememberAndroidRemoval(run.id,snapshot,subject,record);});
+    probe ? undefined : record=>{native.assertCurrent();ledger.store.rememberAndroidRemoval(run.id,snapshot,subject,record);},
+    Boolean(options?.allowRotatedAndroidBroadcast));
   if(!observation)return null;
   native.assertCurrent();
   return {observation,native,snapshot,subject};

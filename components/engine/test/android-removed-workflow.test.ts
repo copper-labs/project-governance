@@ -200,3 +200,64 @@ test("single-stage failed run releases removed app",async()=>{
     } finally {singleFail.close();}
   } finally {rmSync(root,{recursive:true,force:true});}
 });
+
+test("operator rotated-broadcast flag recovers multi-stage failed run without weakening default strictness",async()=>{
+  const root=realpathSync(mkdtempSync(join(tmpdir(),"removed-android-rotated-cli-")));
+  const adb=join(root,"adb.mjs"), state=join(root,"package-state.json"), rotatedMarker=join(root,"broadcast-rotated");
+  const cli=fileURLToPath(new URL("../src/cli.ts",import.meta.url));
+  writeFileSync(adb,"#!"+process.execPath+"\n"+readFileSync(new URL("./fixtures/removed-package-adb.mjs",import.meta.url),"utf8"),{mode:0o700});
+  writeFileSync(rotatedMarker,"");
+  try {
+    const f=await ownerReleaseFixture(["android:TEST1234","app:example.temporary"],false,1,{
+      expectedState:"unknown",
+      allowMissingReport:true,
+      recipe:()=>({androidAppSession:{adb,ownership:"borrowed",serial:"TEST1234",userId:0,localLocks:[]}}),
+      stages:[
+        {id:"qualify",operation:"check",deadlineMs:5000,dependsOn:[],cleanup:false},
+        {id:"cleanup",operation:"check",deadlineMs:5000,dependsOn:["qualify"],cleanup:true},
+      ],
+      producer:()=>`import {existsSync,writeFileSync} from 'node:fs';import {setTimeout as wait} from 'node:timers/promises';
+        if(!existsSync(${JSON.stringify(state)})){
+          await wait(100);const s1=Date.now();await wait(30);const st1=Date.now();await wait(20);const r1=Date.now();
+          await wait(20);const s2=Date.now();await wait(30);const st2=Date.now();await wait(20);
+          writeFileSync(${JSON.stringify(state)},JSON.stringify({installed:false,removals:[
+            {uid:10123,startedAt:s1,stoppedAt:st1,removedAt:r1},
+            {uid:10124,startedAt:s2,stoppedAt:st2,removedAt:Date.now()}]}));
+          await wait(20);writeFileSync(process.argv[2],'qualify failed');process.exit(1);
+        }
+        await wait(60);writeFileSync(process.argv[2],'cleanup ok');`,
+    });
+    try {
+      assert.equal(f.run.state,"unknown");
+      assert.equal(f.held().length,2);
+      const savedState=JSON.parse(readFileSync(state,"utf8"));
+      savedState.broadcastSummaryOldestFinish=Date.now()+200;
+      writeFileSync(state,JSON.stringify(savedState));
+
+      const strictRetry=spawnSync(process.execPath,[cli,"workflow-resume-cleanup",
+        "--worker-directory",f.worker,"--database",f.database,"--run",f.run.id,"--revision",String(f.store.read(f.run.id).revision)],
+        {encoding:"utf8"});
+      assert.notEqual(strictRetry.status,0);
+      assert.equal(f.held().length,2);
+
+      const badCommand=spawnSync(process.execPath,[cli,"workflow-recover-observation",
+        "--worker-directory",f.worker,"--database",f.database,"--run",f.run.id,"--revision",String(f.store.read(f.run.id).revision),
+        "--allow-rotated-android-broadcast"],{encoding:"utf8"});
+      assert.notEqual(badCommand.status,0);
+
+      const recoveredRun=spawnSync(process.execPath,[cli,"workflow-resume-cleanup",
+        "--worker-directory",f.worker,"--database",f.database,"--run",f.run.id,"--revision",String(f.store.read(f.run.id).revision),
+        "--allow-rotated-android-broadcast"],{encoding:"utf8"});
+      assert.equal(recoveredRun.status,1);
+      const parsed=JSON.parse(recoveredRun.stdout);
+      assert.equal(parsed.run.state,"failed");
+      assert.equal(f.held().length,0);
+      const receipt=JSON.parse(readFileSync(join(f.worker,"removed-android-cleanup.json"),"utf8"));
+      assert.equal(receipt.observation.kind,"removed-android-cleanup");
+      assert.equal(receipt.observation.operatorBroadcastRotationRecovery,true);
+      assert.equal(receipt.observation.identity.removedAt,null);
+      assert.ok(typeof receipt.observation.identity.broadcastHistoryRotatedAt==="number");
+      assert.deepEqual([receipt.observation.identity.priorUids[0].uid,receipt.observation.identity.uid],[10123,10124]);
+    } finally {f.close();}
+  } finally {rmSync(root,{recursive:true,force:true});}
+});

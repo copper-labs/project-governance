@@ -1,7 +1,28 @@
-import { fullRemovalTime } from "./android-removal-record.ts";
+import { broadcastSummaryOldestFinish, findFullRemovalTime, fullRemovalTime } from "./android-removal-record.ts";
+
+async function resolveRotatedRemovals(
+  shell: (args: string[]) => Promise<string>,
+  ordered: Array<{uid: number; startedAt: number; stoppedAt: number; removedAt: number | null}>,
+  zone: string,
+  latest: number,
+) {
+  if (!ordered.some(entry => entry.removedAt === null)) return undefined;
+  const summary = await shell(["sh", "-c",
+    'set -o pipefail; dumpsys activity broadcasts history | grep -E "^[[:space:]]*Historical broadcasts summary|^[[:space:]]+enq=[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3} disp=.*fin=[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}"']);
+  const oldestFinish = broadcastSummaryOldestFinish(summary, zone);
+  for (let i = 0; i < ordered.length; i++) {
+    const entry = ordered[i]!;
+    if (entry.removedAt !== null) continue;
+    const cutoff = i < ordered.length - 1 ? ordered[i + 1]!.startedAt : latest;
+    if (!(oldestFinish > entry.stoppedAt && oldestFinish > cutoff))
+      throw Error("Android broadcast history has not rotated past removal window");
+  }
+  return oldestFinish;
+}
+
 /** Answer only from ActivityManager's own structured records for this command and package. */
 export async function stoppedAppUid(
-  shell: (args: string[]) => Promise<string>, name: string, user: number, window: {start: number; end: number},
+  shell: (args: string[]) => Promise<string>, name: string, user: number, window: {start: number; end: number}, allowRotatedBroadcast = false,
 ) {
   const boot = await shell(["cat","/proc/sys/kernel/random/boot_id"]);
   if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u.test(boot)) throw Error("Android boot identity unavailable");
@@ -44,15 +65,22 @@ export async function stoppedAppUid(
       throw Error("Original app UID and stop not established");
   }
   const zone=await shell(["date","+%z"]);
+  const filterScript = allowRotatedBroadcast
+    ? 'set -o pipefail; dumpsys activity broadcasts history | { grep -F -A 3 -- "$1"; rc=$?; [ "$rc" -le 1 ]; }'
+    : 'set -o pipefail; dumpsys activity broadcasts history | grep -F -A 3 -- "$1"';
   // Restrict history on the device. A truncated or failed dump cannot establish removal.
-  const history=await shell(["sh","-c",'set -o pipefail; dumpsys activity broadcasts history | grep -F -A 3 -- "$1"',
-    "sh","act=android.intent.action.PACKAGE_FULLY_REMOVED dat=package:"+name+" "]);
+  const history=await shell(["sh","-c",filterScript,"sh","act=android.intent.action.PACKAGE_FULLY_REMOVED dat=package:"+name+" "]);
   const allowedUids=new Set(starts.keys());
-  const removals = [...starts.entries()].map(([uid, startedAt]) => ({
+  const ordered = [...starts.entries()].sort((a, b) => a[1] - b[1] || a[0] - b[0]).map(([uid, startedAt]) => ({
     uid, startedAt, stoppedAt: stops.get(uid)!,
-    removedAt: fullRemovalTime(history, name, user, uid, zone, startedAt, latest, allowedUids),
-  })).sort((a, b) => a.removedAt - b.removedAt || a.uid - b.uid);
+    removedAt: allowRotatedBroadcast
+      ? findFullRemovalTime(history, name, user, uid, zone, startedAt, latest, allowedUids)
+      : fullRemovalTime(history, name, user, uid, zone, startedAt, latest, allowedUids),
+  }));
+  const broadcastHistoryRotatedAt = await resolveRotatedRemovals(shell, ordered, zone, latest);
+  const removals = [...ordered].sort((a, b) => (a.removedAt ?? a.stoppedAt) - (b.removedAt ?? b.stoppedAt) || a.stoppedAt - b.stoppedAt || a.uid - b.uid);
   if (await shell(["date","+%z"])!==zone || await shell(["cat","/proc/sys/kernel/random/boot_id"])!==boot)
     throw Error("Android clock zone or boot changed");
-  return { ...removals.at(-1)!, boot, ...(removals.length > 1 ? { priorUids: removals.slice(0, -1) } : {}) };
+  return { ...removals.at(-1)!, boot, ...(removals.length > 1 ? { priorUids: removals.slice(0, -1) } : {}),
+    ...(broadcastHistoryRotatedAt !== undefined ? { broadcastHistoryRotatedAt } : {}) };
 }

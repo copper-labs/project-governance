@@ -62,11 +62,11 @@ export function observeAbsentAndroidPackage(resources:readonly string[],raw:Andr
 }
 
 export function observeRemovedAndroidApp(resources:readonly string[], raw:AndroidAppSession, workspace:string,
-  window:{start:number;end:number}, probe?:AndroidAppProbe, saved?:AndroidRemovalRecord, remember?:(record:AndroidRemovalRecord)=>void) {
-  return inspectBorrowedApps(resources,raw,workspace,false,probe,window,saved,remember);
+  window:{start:number;end:number}, probe?:AndroidAppProbe, saved?:AndroidRemovalRecord, remember?:(record:AndroidRemovalRecord)=>void, allowRotatedBroadcast = false) {
+  return inspectBorrowedApps(resources,raw,workspace,false,probe,window,saved,remember,allowRotatedBroadcast);
 }
 
-async function inspectBorrowedApps(resources:readonly string[],raw:AndroidAppSession,workspace:string,absentOnly:boolean,probe?:AndroidAppProbe,window?:{start:number;end:number}, saved?:AndroidRemovalRecord, remember?:(record:AndroidRemovalRecord)=>void) {
+async function inspectBorrowedApps(resources:readonly string[],raw:AndroidAppSession,workspace:string,absentOnly:boolean,probe?:AndroidAppProbe,window?:{start:number;end:number}, saved?:AndroidRemovalRecord, remember?:(record:AndroidRemovalRecord)=>void, allowRotatedBroadcast = false) {
   try {
     const config=androidAppSession(raw,workspace);if(config.ownership!=="borrowed")return null;assertAndroidAppSession({workspace,resources:[...resources],androidAppSession:config});
     const call=probe??(async(args:string[])=>{const result=await exec(config.adb,args,{timeout:5000,maxBuffer:4*1024*1024,env:commandEnvironment({})});return{...result,exitCode:0};});
@@ -87,15 +87,19 @@ async function inspectBorrowedApps(resources:readonly string[],raw:AndroidAppSes
     const uids=packageUids(await shell(["cmd","package","list","packages","--user",String(config.userId),"-U"]));
     const names=resources.filter(x=>x.startsWith("app:")).map(x=>x.slice(4));
     if (window && (names.length!==1 || config.localLocks.length || uids.has(names[0]!))) return null;
-    const removed = window ? saved ?? await stoppedAppUid(shell,names[0]!,config.userId,window) : null;
+    const removed = window ? saved ?? await stoppedAppUid(shell,names[0]!,config.userId,window,allowRotatedBroadcast) : null;
     const currentBoot=removed ? await shell(["cat","/proc/sys/kernel/random/boot_id"]) : null;
     if (removed?.priorUids !== undefined && (!Array.isArray(removed.priorUids) || !removed.priorUids.length || removed.priorUids.length > 63)) return null;
+    if (removed?.broadcastHistoryRotatedAt !== undefined && (!allowRotatedBroadcast || !Number.isSafeInteger(removed.broadcastHistoryRotatedAt) || removed.broadcastHistoryRotatedAt <= 0)) return null;
     const removedEntries = removed ? [{uid:removed.uid,startedAt:removed.startedAt,stoppedAt:removed.stoppedAt,removedAt:removed.removedAt}, ...(removed.priorUids ?? [])] : [];
-    const validRemovalEntry = (entry:{uid:number;startedAt:number;stoppedAt:number;removedAt:number}) =>
+    const validRemovalEntry = (entry:{uid:number;startedAt:number;stoppedAt:number;removedAt:number|null}) =>
       Number.isSafeInteger(entry.uid) && Math.floor(entry.uid/100000)===config.userId &&
       entry.uid%100000>=10000 && entry.uid%100000<20000 &&
-      [entry.startedAt,entry.stoppedAt,entry.removedAt].every(Number.isSafeInteger) &&
-      entry.startedAt<entry.stoppedAt && entry.startedAt<=entry.removedAt;
+      Number.isSafeInteger(entry.startedAt) && Number.isSafeInteger(entry.stoppedAt) &&
+      entry.startedAt<entry.stoppedAt &&
+      (entry.removedAt === null
+        ? allowRotatedBroadcast && typeof removed?.broadcastHistoryRotatedAt === "number" && removed.broadcastHistoryRotatedAt > entry.stoppedAt
+        : Number.isSafeInteger(entry.removedAt) && entry.startedAt<=entry.removedAt);
     if (removed && (new Set(removedEntries.map(entry => entry.uid)).size !== removedEntries.length ||
         !removedEntries.every(validRemovalEntry) ||
         ![currentBoot,removed.boot].every(value=>typeof value==="string" && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u.test(value)) ||

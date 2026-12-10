@@ -1,8 +1,12 @@
 /** The package manager supplies the old UID in its protected full-removal broadcast. */
-export interface AndroidUidRemoval { uid:number; startedAt:number; stoppedAt:number; removedAt:number }
-export interface AndroidRemovalRecord extends AndroidUidRemoval { boot:string; priorUids?:AndroidUidRemoval[] }
+export interface AndroidUidRemoval { uid:number; startedAt:number; stoppedAt:number; removedAt:number|null }
+export interface AndroidRemovalRecord extends AndroidUidRemoval {
+  boot:string;
+  priorUids?:AndroidUidRemoval[];
+  broadcastHistoryRotatedAt?:number;
+}
 
-export function fullRemovalTime(history:string, name:string, user:number, uid:number, zone:string, earliest:number, latest:number, allowedOtherUids?:ReadonlySet<number>) {
+export function findFullRemovalTime(history:string, name:string, user:number, uid:number, zone:string, earliest:number, latest:number, allowedOtherUids?:ReadonlySet<number>) {
   if (!/^[+-](?:0\d|1[0-4])[0-5]\d$/u.test(zone)) throw Error("Android timezone unavailable");
   const lines=history.split(/\r?\n/u), matches=new Set<number>();
   for (let i=0;i<lines.length;i++) {
@@ -28,6 +32,33 @@ export function fullRemovalTime(history:string, name:string, user:number, uid:nu
     }
     matches.add(time);
   }
-  if (matches.size!==1) throw Error("Unique full package removal required");
-  return [...matches][0]!;
+  if (matches.size > 1) throw Error("Unique full package removal required");
+  return matches.size === 1 ? [...matches][0]! : null;
+}
+
+export function fullRemovalTime(history:string, name:string, user:number, uid:number, zone:string, earliest:number, latest:number, allowedOtherUids?:ReadonlySet<number>) {
+  const time=findFullRemovalTime(history,name,user,uid,zone,earliest,latest,allowedOtherUids);
+  if (time === null) throw Error("Unique full package removal required");
+  return time;
+}
+
+/** Determine the oldest retained finish timestamp from ActivityManager broadcast summary sections. */
+export function broadcastSummaryOldestFinish(summary:string, zone:string) {
+  if (!/^[+-](?:0\d|1[0-4])[0-5]\d$/u.test(zone)) throw Error("Android timezone unavailable");
+  const mins=new Map<string,number>();
+  let section:string|null=null;
+  for (const line of summary.split(/\r?\n/u)) {
+    const header=/^\s*Historical broadcasts summary(?:\s+\[([^\]]+)\])?:\s*$/u.exec(line);
+    if (header) { section=header[1] ?? ""; continue; }
+    if (section === null) continue;
+    const entry=/^\s+enq=\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{3} disp=.*fin=(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d\.\d{3})\s*$/u.exec(line);
+    if (!entry) continue;
+    const time=Date.parse(entry[1]+"T"+entry[2]+zone.slice(0,3)+":"+zone.slice(3));
+    if (!Number.isFinite(time)) throw Error("Invalid Android broadcast summary time");
+    const prev=mins.get(section);
+    if (prev === undefined || time < prev) mins.set(section,time);
+  }
+  const oldest=mins.get("background") ?? mins.get("");
+  if (oldest === undefined) throw Error("Android broadcast summary unavailable");
+  return oldest;
 }

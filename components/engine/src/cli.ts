@@ -444,13 +444,24 @@ Use the owning command contract for structured request fields.
       return response.exitCode;
     }
     if (command === "workflow-recover-observation" || command === "workflow-resume-cleanup") {
+      const allowRotated = command === "workflow-resume-cleanup";
+      const baseOptions = {
+        "worker-directory": { type: "string" as const },
+        database: { type: "string" as const },
+        run: { type: "string" as const },
+        revision: { type: "string" as const },
+      };
       const { values } = parseArgs({ args: args.slice(1), strict: true, allowPositionals: false,
-        options: Object.fromEntries(["worker-directory", "database", "run", "revision"].map(key => [key, { type: "string" as const }])) });
+        options: allowRotated
+          ? { ...baseOptions, "allow-rotated-android-broadcast": { type: "boolean" as const } }
+          : baseOptions });
       if (!values["worker-directory"] || !values.database || !values.run || !values.revision ||
-          !/^\d+$/u.test(values.revision) || !Number.isSafeInteger(Number(values.revision)))
+          !/^\d+$/u.test(String(values.revision)) || !Number.isSafeInteger(Number(values.revision)))
         throw new Error("Worker directory, database, run and current revision required");
-      const recover = command === "workflow-resume-cleanup" ? resumeStoppedWorkflowCleanup : recoverStoppedWorkflow;
-      const result = await recover(values["worker-directory"], values.database, values.run, Number(values.revision));
+      const result = allowRotated
+        ? await resumeStoppedWorkflowCleanup(String(values["worker-directory"]), String(values.database), String(values.run), Number(values.revision),
+            "allow-rotated-android-broadcast" in values && values["allow-rotated-android-broadcast"] ? { allowRotatedAndroidBroadcast: true } : undefined)
+        : await recoverStoppedWorkflow(String(values["worker-directory"]), String(values.database), String(values.run), Number(values.revision));
       console.log(JSON.stringify(result));
       return workflowExitCode(result.run.state);
     }
