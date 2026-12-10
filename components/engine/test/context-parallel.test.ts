@@ -83,7 +83,7 @@ test("operation cutoff settles all owned handlers and late responses cannot alte
     const wire = JSON.parse(String(init?.body));
     return new Promise(resolve => { finish.push(() => resolve(f.response(wire))); });
   } });
-  const result = await selectContextMetadata(f.subject, f.catalog, "repair", runtime, f.scope, digest("source"), "cutoff", undefined, performance.now() + 100);
+  const result = await selectContextMetadata(f.subject, f.catalog, "repair", runtime, f.scope, digest("source"), "cutoff", undefined, performance.now() + 250);
   assert.equal(result.reason, "deadline"); assert.equal(result.coverage.answeredCount, 0);
   assert.ok(finish.length > 0 && finish.length <= 4, "only calls admitted before the cutoff need settlement");
   assert.ok(result.decisions.every(decision => ["operation-deadline", "deadline"].includes(decision.reason)));

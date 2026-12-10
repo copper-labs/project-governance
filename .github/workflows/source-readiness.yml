@@ -16,6 +16,9 @@ jobs:
     if: github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      GOVERNANCE_TEST_CONCURRENCY: '2'
+      GOVERNANCE_VERIFY_CONCURRENCY: '2'
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:

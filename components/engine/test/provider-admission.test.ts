@@ -1,6 +1,6 @@
 import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, realpathSync, mkdirSync, writeFileSync, chmodSync, rmSync, readFileSync, symlinkSync } from "node:fs";
+import { mkdtempSync, realpathSync, mkdirSync, writeFileSync, chmodSync, readFileSync, readdirSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Store } from "../../harness/src/store/store.ts";
@@ -16,12 +16,17 @@ import { providerCommand } from "../src/provider-command.ts";
 import { providerFollowUp } from "../src/provider-follow-up.ts";
 import { digest, fileDigest } from "../src/core.ts";
 import { routeProviderModel } from "../src/decision-model-routing.ts";
+import { removeFinishedCommandFixture } from "./support/finished-command-fixture.ts";
 
 function fixture(t: TestContext) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "provider-admission-"))), workspace = join(root, "workspace"), trusted = join(root, "trusted");
   mkdirSync(workspace); mkdirSync(trusted); mkdirSync(join(workspace, "config/governance"), { recursive: true });
   const prior = process.env.XDG_STATE_HOME; process.env.XDG_STATE_HOME = join(trusted, "state");
-  t.after(() => { if (prior === undefined) delete process.env.XDG_STATE_HOME; else process.env.XDG_STATE_HOME = prior; rmSync(root, { recursive: true, force: true }); });
+  t.after(async () => {
+    if (prior === undefined) delete process.env.XDG_STATE_HOME; else process.env.XDG_STATE_HOME = prior;
+    const jobs = readdirSync(trusted, { withFileTypes: true }).filter(e => e.isDirectory()).map(e => join("trusted", e.name));
+    await removeFinishedCommandFixture(root, jobs);
+  });
   const executable = join(trusted, "claude-fixture");
   writeFileSync(executable, `#!${process.execPath}
 const args=process.argv; if(args.includes('--version')) { console.log('2.1.267 (Claude Code)'); process.exit(0); }

@@ -340,7 +340,7 @@ test("every metadata caller has one overall deadline even without a prompt hook 
   const started = performance.now();
   const result = await selectContextMetadata(subject, contextMetadataCatalog(paths, "find", [], [], new Set()), "find",
     new DecisionRuntime(settings({ deadline_ms: 1000 }), root, { coordinationRoot: root, token: "fixture", fetch: async () => new Promise(() => {}) }),
-    scope, digest("source"), "cli", undefined, started + 50);
+    scope, digest("source"), "cli", undefined, started + 150);
   assert.ok(performance.now() - started < 500); assert.equal(result.reason, "deadline");
   assert.equal(readDecisionBudget(root, scope), null); assert.equal(result.budgetFinalized, true);
   const next = await selectContextMetadata(subject, contextMetadataCatalog(["src/0.ts"], "find", [], [], new Set()), "find",

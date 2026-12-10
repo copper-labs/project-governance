@@ -22,7 +22,7 @@ test("owned command preserves native failure and duplicate submission observes t
     assert.equal(result.receipt?.exitCode, 7); assert.equal(result.receipt?.cleanup, "confirmed");
     assert.match(readFileSync(result.receipt!.log, "utf8"), /native assertion failed/);
     assert.deepEqual(observeCommand(first.directory, first.requestDigest), result);
-  } finally { rmSync(dir, { recursive: true }); }
+  } finally { await removeFinishedCommandFixture(dir, ["job"]); }
 });
 
 test("a fast-exiting child keeps a recorded start identity and confirms cleanup", async () => {
@@ -93,7 +93,7 @@ test("structured stdout stays separate from diagnostic stderr under the shared o
     assert.equal(JSON.parse(readFileSync(result.receipt!.stdout!, "utf8")).status, "passed");
     assert.equal(readFileSync(result.receipt!.stderr!, "utf8"), "diagnostic\n");
     assert.equal(readFileSync(result.receipt!.stdout!).length + readFileSync(result.receipt!.stderr!).length, result.receipt!.logBytes);
-  } finally { rmSync(dir, { recursive: true }); }
+  } finally { await removeFinishedCommandFixture(dir, ["job"]); }
 });
 
 test("owned stdin delivers literal assignments without putting them in argv or logs", async () => {
@@ -122,7 +122,7 @@ test("provider input rejection cannot be reported as a successful command", asyn
     const result = await waitCommand(submission.directory, submission.requestDigest, 5000);
     assert.equal(result.receipt?.state, "failed"); assert.equal(result.receipt?.reason, "input-write-failed");
     assert.equal(result.receipt?.cleanup, "confirmed");
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { await removeFinishedCommandFixture(root, ["job"]); }
 });
 
 
