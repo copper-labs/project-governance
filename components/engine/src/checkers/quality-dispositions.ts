@@ -76,14 +76,18 @@ export interface DispositionEvidence {
 export function dispositionIntegrity(config: DispositionConfig, path: string, evidence: DispositionEvidence): Finding[] {
   const findings: Finding[] = [], invalid: string[] = [];
   if (evidence.historyError) findings.push(blocker("quality.disposition-history-unreadable", path, "before-image", 1, `Cannot validate the previous disposition registry: ${evidence.historyError}`));
-  else if (evidence.prior) for (const old of active(evidence.prior, evidence.today)) {
-    const expectedPath = evidence.renamed.get(String(old["path"])) ?? old["path"], responsibility = String(old["responsibility"] ?? "");
-    const candidates = config.dispositions.filter(item => item["finding"] === old["finding"] &&
-      ((item["path"] === expectedPath && item["symbol"] === old["symbol"]) || (responsibility && item["responsibility"] === responsibility)));
-    const candidate = candidates.length === 1 ? candidates[0] : undefined;
-    const needsSource = candidate && (candidate["disposition"] === "waiver-resolved" || (candidate["disposition"] === "temporary-waiver" && candidate["source_fingerprint"] !== old["source_fingerprint"]));
-    if (!candidate || !validTransition(old, candidate) || (needsSource && !evidence.sourceFingerprints.has(String(candidate["path"]))) ||
-        (candidate["disposition"] === "waiver-resolved" && evidence.observed.has(key(candidate)))) invalid.push(key(old));
+  else if (evidence.prior) {
+    const priorExpected = new Set(evidence.prior.dispositions.map(item => key({ ...item, path: evidence.renamed.get(String(item["path"])) ?? item["path"] })));
+    for (const old of active(evidence.prior, evidence.today)) {
+      const expectedPath = evidence.renamed.get(String(old["path"])) ?? old["path"], responsibility = String(old["responsibility"] ?? "");
+      const exact = config.dispositions.filter(item => item["finding"] === old["finding"] && item["path"] === expectedPath && item["symbol"] === old["symbol"]);
+      const candidates = exact.length ? exact : config.dispositions.filter(item =>
+        item["finding"] === old["finding"] && responsibility && item["responsibility"] === responsibility && !priorExpected.has(key(item)));
+      const candidate = candidates.length === 1 ? candidates[0] : undefined;
+      const needsSource = candidate && (candidate["disposition"] === "waiver-resolved" || (candidate["disposition"] === "temporary-waiver" && candidate["source_fingerprint"] !== old["source_fingerprint"]));
+      if (!candidate || !validTransition(old, candidate) || (needsSource && !evidence.sourceFingerprints.has(String(candidate["path"]))) ||
+          (candidate["disposition"] === "waiver-resolved" && evidence.observed.has(key(candidate)))) invalid.push(key(old));
+    }
   }
   if (invalid.length) findings.push(blocker("quality.disposition-transition-required", path, "before-to-after", invalid.length, `Preserve or explicitly resolve prior active decisions: ${invalid.sort().join(", ")}`));
   const orphaned: string[] = [], unresolved: string[] = [], waivers: string[] = [];

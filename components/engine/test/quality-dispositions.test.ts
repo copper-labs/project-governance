@@ -36,3 +36,83 @@ test("renaming or deleting registry decisions cannot silently resolve active ref
   const untouchedDecision = dispositionIntegrity(prior, "decisions.yaml", evidence({ symbols: new Map([[base.path, new Set([base.symbol])]]) }));
   assert.equal(untouchedDecision[0]!.rule_id, "quality.refactor-required");
 });
+
+test("shared responsibility across distinct files resolves exact identities first", () => {
+  const shared = "Maintain identical recovery qualification behavior across isolated platform adapters.";
+  const alphaWaiver = {
+    ...base,
+    finding: "quality.high-cyclomatic",
+    path: "src/alpha/recovery.py",
+    symbol: "execute",
+    disposition: "temporary-waiver",
+    responsibility: shared,
+    current_value: 18,
+    source_fingerprint: "sha256:" + "a".repeat(64),
+    expires: "2026-10-01",
+    remediation_plan: "Decompose alpha recovery branching into dedicated helper stages in the next batch.",
+  };
+  const betaWaiver = {
+    ...alphaWaiver,
+    path: "src/beta/recovery.py",
+    source_fingerprint: "sha256:" + "b".repeat(64),
+    remediation_plan: "Decompose beta recovery branching into dedicated helper stages in the next batch.",
+  };
+  const prior = config(alphaWaiver, betaWaiver);
+
+  // Untouched temporary waivers on sibling files must stay valid when the registry changes.
+  assert.deepEqual(dispositionIntegrity(prior, "decisions.yaml", evidence({ prior })), []);
+
+  // Legitimate waiver-resolved transitions for both sibling files must pass together.
+  const resolved = config(
+    {
+      ...base,
+      finding: "quality.high-cyclomatic",
+      path: "src/alpha/recovery.py",
+      symbol: "execute",
+      disposition: "waiver-resolved",
+      approved_on: "2026-09-21",
+      responsibility: shared,
+      supersedes_source_fingerprint: alphaWaiver.source_fingerprint,
+    },
+    {
+      ...base,
+      finding: "quality.high-cyclomatic",
+      path: "src/beta/recovery.py",
+      symbol: "execute",
+      disposition: "waiver-resolved",
+      approved_on: "2026-09-21",
+      responsibility: shared,
+      supersedes_source_fingerprint: betaWaiver.source_fingerprint,
+    },
+  );
+  assert.deepEqual(
+    dispositionIntegrity(
+      resolved,
+      "decisions.yaml",
+      evidence({
+        prior,
+        sourceFingerprints: new Map([
+          ["src/alpha/recovery.py", "c".repeat(64)],
+          ["src/beta/recovery.py", "d".repeat(64)],
+        ]),
+        today: "2026-09-21",
+      }),
+    ),
+    [],
+  );
+
+  // Deleting one sibling's active record must still fail instead of matching the surviving sibling.
+  const deletedAlpha = dispositionIntegrity(config(betaWaiver), "decisions.yaml", evidence({ prior }));
+  assert.equal(deletedAlpha[0]!.rule_id, "quality.disposition-transition-required");
+  assert.match(String(deletedAlpha[0]!.message ?? ""), /src\/alpha\/recovery\.py/);
+
+  // Fallback still resolves one relocated symbol while preserving the untouched sibling.
+  const relocatedBeta = config(alphaWaiver, { ...betaWaiver, symbol: "runRecovery" });
+  assert.deepEqual(dispositionIntegrity(relocatedBeta, "decisions.yaml", evidence({ prior })), []);
+
+  // Renaming both symbols simultaneously without a git rename remains ambiguous and blocks.
+  const ambiguousMoves = config({ ...alphaWaiver, symbol: "runAlpha" }, { ...betaWaiver, symbol: "runBeta" });
+  const ambiguous = dispositionIntegrity(ambiguousMoves, "decisions.yaml", evidence({ prior }));
+  assert.equal(ambiguous[0]!.rule_id, "quality.disposition-transition-required");
+  assert.equal(ambiguous[0]!.actual, 2);
+});
