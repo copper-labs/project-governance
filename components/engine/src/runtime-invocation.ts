@@ -13,6 +13,17 @@ import { RuntimeGenerations } from "./runtime-generations.ts";
 import { inspectRuntimeGeneration } from "./runtime-inspection.ts";
 import { startupHookAdmission } from "./startup-hook-admission.ts";
 
+export class RuntimeInvocationError extends Error {
+  readonly code: string;
+  readonly recovery: string;
+  constructor(code: string, message: string, recovery: string) {
+    super(message);
+    this.name = "RuntimeInvocationError";
+    this.code = code;
+    this.recovery = recovery;
+  }
+}
+
 const readCommands = new Set(["release-evaluation", "resource-status", "runtime-inspect-legacy", "runtime-legacy-jobs", "runtime-migration-plan", "docs", "doctor", "--version", "source-map", "telemetry", "check-status", "runtime-inspect", "provider-list", "provider-events", "provider-doctor", "provider-help", "startup-help", "skill-read"]);
 // Workflow store opens can migrate schema even when the requested operation only observes a run.
 const writeCommands = new Set([...COMMAND_RECOVERY_COMMANDS, "evaluate", "lint-adapter", "harness", "workflow-diagnose", "workflow-resume-cleanup", "workflow-recover-observation", "workflow-reconcile-cleanup", "workflow-release-resources", "workflow-device-offer", "provider-status", "provider-wait", "hooks", "hook", "plan", "context-route", "context-packet", "context-evaluate", "check-cancel", "check-reconcile", "check-output", "workflow-cancel", "check", "workflow-bind", "workflow-submit", "workflow-status", "workflow-wait", "provider-resume-cleanup", "provider-recover", "provider-deliver", "provider-submit", "provider-follow-up", "provider-cancel", "provider-reconcile", "resource-maintenance", "host-instructions"]);
@@ -54,7 +65,12 @@ export async function invokeRuntimeGeneration(registryPath: string, args: string
     const lockPath = "config/governance/runtime.lock.yaml";
     if (realpathSync(join(workspace, lockPath)) !== join(workspace, lockPath)) throw new Error("Runtime lock cannot use a symlink");
     const lock = compiledRuntimeLock(parse(narrativeFile(workspace, lockPath)));
-    if (digest(lock) !== installation.lockDigest) throw new Error("Project lock differs from selected installation");
+    if (digest(lock) !== installation.lockDigest)
+      throw new RuntimeInvocationError(
+        "runtime-lock-mismatch",
+        "Project lock differs from selected installation",
+        "Update or repair the local governance runtime installation to match config/governance/runtime.lock.yaml.",
+      );
     // Mark before dispatch: an uncertain write is never safe evidence for rollback.
     if ((args[0] === "telemetry" && (args[1] === "review" || (args[1] === "decisions" && parseDecisionTelemetryArgs(args.slice(2))["classify-history"]))) || effect === "write" || (args[0] === "docs" && args[1] !== "route")) generations.markWritten(reader.token, reader.owner);
     return await new Promise<number>((resolve, reject) => {

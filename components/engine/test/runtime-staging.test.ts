@@ -164,6 +164,13 @@ test("inactive installation verifies identity and preserves a failed-generation 
       const activeLock = join(root, "config/governance/runtime.lock.yaml");
       writeFileSync(activeLock, JSON.stringify({ ...lock, version: "3.0.1" }));
       await assert.rejects(() => invokeRuntimeGeneration(registryPath, ["--version"], root), /lock differs/);
+      const mismatch = spawnSync(process.execPath, [fileURLToPath(new URL("../src/cli.ts", import.meta.url)), "runtime-run", "--registry", registryPath, "--workspace", root, "--", "--version"], { encoding: "utf8" });
+      assert.equal(mismatch.status, 2);
+      const mismatchJson = JSON.parse(mismatch.stderr);
+      assert.equal(mismatchJson.status, "failed");
+      assert.equal(mismatchJson.code, "runtime-lock-mismatch");
+      assert.equal(mismatchJson.error, "Project lock differs from selected installation");
+      assert.match(mismatchJson.recovery, /config\/governance\/runtime\.lock\.yaml/);
       assert.equal(generations.state().readers.length, 0);
       writeFileSync(activeLock, JSON.stringify(lock));
       assert.equal(await invokeRuntimeGeneration(registryPath, ["--version"], root), 0);

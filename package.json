@@ -1,6 +1,6 @@
 {
   "name": "@organta/project-governance",
-  "version": "4.11.10",
+  "version": "4.11.11",
   "description": "Unified governance, durable development workflows and evidence",
   "license": "Apache-2.0",
   "type": "module",
