@@ -19,6 +19,7 @@ import type { Packs } from "./pack-configuration.ts";
 import type { ValidationPlan } from "./planning.ts";
 import { prepareLintInputs } from "./lint-inputs.ts";
 import { runtimeExecutionIdentity } from "./runtime-execution-identity.ts";
+import { maybePruneExpiredState } from "./state-retention.ts";
 
 /** The owning runner persists its diagnostic before the worker handles this fixed failure. */
 export class CheckRunFailure extends Error {
@@ -83,6 +84,7 @@ export async function runChecks(packs: Packs, plan: ValidationPlan, request: Omi
       durableJson(join(directory, "metrics.json"), metric);
       projectRunMetric(parent, metric); }
     catch { /* Terminal execution evidence remains authoritative; telemetry reports the missing projection. */ }
+    if (options.root === undefined) maybePruneExpiredState();
     return receipt;
   } catch (error) {
     durableJson(join(directory, "failure.json"), { version: 1, id, ...executionIdentity, status: "failed",

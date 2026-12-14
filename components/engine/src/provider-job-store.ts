@@ -5,6 +5,7 @@ import { checkRunRoot } from "./check-run.ts";
 import { digest, object, text } from "./core.ts";
 import { narrativeFile } from "./narrative-inputs.ts";
 import { observeCommand } from "./process-owner.ts";
+import { maybePruneExpiredState } from "./state-retention.ts";
 
 function workspaceRoot(workspace: string) {
   return join(dirname(checkRunRoot()), "provider-jobs", digest(realpathSync(workspace)).slice(7));
@@ -12,6 +13,7 @@ function workspaceRoot(workspace: string) {
 /** The stable private directory is the submission reservation; there is no second job-state database. */
 export function managedProviderDirectory(workspace: string, id: string) {
   text(id, "provider job id", 256);
+  maybePruneExpiredState();
   const parent = workspaceRoot(workspace);
   mkdirSync(parent, { recursive: true, mode: 0o700 });
   if (lstatSync(parent).isSymbolicLink()) throw new Error("Provider job store cannot be a symlink");

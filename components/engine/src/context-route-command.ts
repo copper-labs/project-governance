@@ -41,6 +41,7 @@ import { readPreparedPrompt } from "./context-packet-replay.ts";
 import { workContext } from "../../harness/src/store/location.ts";
 import { inspectStartupHookSource } from "./startup-hook-source.ts";
 import { projectContextMetric } from "./telemetry-projection.ts";
+import { maybePruneExpiredState } from "./state-retention.ts";
 import { runtimeExecutionIdentity } from "./runtime-execution-identity.ts";
 import { readTaskFacts } from "./task-facts.ts";
 import { contextExcerptBudget } from "./checkers/context-router.ts";
@@ -596,6 +597,7 @@ async function capturedContextRoute(args: string[], root: string, assetRoot: str
       familyByteLimit: settings.contextBudget.maxRequestBytes, familyCallLimit: settings.contextBudget.maxCalls,
       operationBudgetMs: receipt.timing.operationBudgetMs,
     } });
+  maybePruneExpiredState();
   // The route receipt owns per-path diagnostics. Repeating its preview in every immutable
   // exposure episode would exhaust the bounded outcome reader during an adoption study.
   const { priorityPreview: _preview, ...automaticExposure } = selection.automatic;

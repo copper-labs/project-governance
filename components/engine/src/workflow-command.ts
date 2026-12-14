@@ -11,6 +11,7 @@ import { assertBuildCleanupAdmission } from "./workflow-cleanup-observation.ts";
 import { dispatchWorkflow, rearmDeviceWaiters } from "./workflow-worker.ts";
 import { ResourceRegistry, resourceRegistryPath } from "./resources.ts";
 import { checkRunRoot } from "./check-run.ts";
+import { maybePruneExpiredState } from "./state-retention.ts";
 
 /** Host authorization already lives in the task ledger; this entry point cannot create an authorized action. */
 export function workflowCommand(command: string, args: string[]): {run:WorkflowRun;stages?:WorkflowStage[];workerDirectory?:string;cleanupBlocker?:unknown;deviceWait?:unknown} {
@@ -58,6 +59,7 @@ export function workflowCommand(command: string, args: string[]): {run:WorkflowR
     const run = store.submit({ taskId: values.task, taskVersion: version, actionId: values.action, authorityRef: values.authority,
       recipe, recipeDigest: recipeDigest(recipe), operationId: values["operation-id"] });
     const workerDirectory = dispatchWorkflow(values.database, run.id, join(checkRunRoot(), "..", "workflows"), resourceRegistryPath(),undefined,true);
+    maybePruneExpiredState();
     return { run, workerDirectory };
   } finally { store.close(); }
 }
