@@ -16,6 +16,21 @@ test("provider binding preserves explicit precedence without model or executable
     assert.throws(() => providerBinding("claude", { config, executable: join(root, "missing") }), /unavailable/);
     assert.throws(() => providerBinding("claude", { executable: backend }), /explicit model/);
     assert.throws(() => providerBinding("gemini", { executable: backend, model: "native-high", effort: "low" }), /must agree/);
+    for (const [model, effort] of [
+      ["gemini-4-neon-low", "low"], ["gemini-4-neon-medium", "medium"], ["gemini-4-neon-high", "high"], ["gemini-4-neon-xhigh", "xhigh"],
+      ["gemini-4-carbon-low", "low"], ["gemini-4-carbon-medium", "medium"], ["gemini-4-carbon-high", "high"],
+      ["gemini-4-hydrogen-low", "low"], ["gemini-4-hydrogen-medium", "medium"], ["gemini-4-hydrogen-high", "high"], ["gemini-4-hydrogen-xhigh", "xhigh"],
+      ["gemini-pro-orchestrator-neon", "none"], ["gemini-pro-orchestrator-neon", "low"], ["gemini-pro-orchestrator-neon", "medium"],
+      ["gemini-pro-orchestrator-neon", "high"], ["gemini-pro-orchestrator-neon", "xhigh"], ["gemini-pro-orchestrator-neon", "max"],
+    ] as const) {
+      assert.deepEqual(providerBinding("gemini", { executable: backend, model, effort }), { provider: "gemini", model, effort, backend: realpathSync(backend) });
+    }
+    for (const [model, effort] of [
+      ["gemini-4-neon-xhigh", "high"], ["gemini-4-hydrogen-xhigh", "high"], ["gemini-4-carbon-high", "xhigh"],
+      ["gemini-4-neon-max", "high"], ["gemini-4-neon-none", "low"], ["gemini-4-neon-high", "invalid"],
+    ] as const) {
+      assert.throws(() => providerBinding("gemini", { executable: backend, model, effort }), /must agree/);
+    }
     writeFileSync(config, JSON.stringify({ version: 1, providers: { claude: { model: "configured", effort: "high", fallback: "other" } } }));
     assert.throws(() => providerBinding("claude", { config }), /only model/);
   } finally { rmSync(root, { recursive: true, force: true }); }

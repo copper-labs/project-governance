@@ -2,6 +2,7 @@ import { accessSync, constants, readFileSync, realpathSync, statSync } from "nod
 import { delimiter, isAbsolute, join, resolve } from "node:path";
 import { object } from "./core.ts";
 const EXECUTABLES = { claude: "claude", codex: "codex", gemini: "agy" };
+export const GEMINI_EFFORTS = ["none", "low", "medium", "high", "xhigh", "max"] as const;
 export type NativeProvider = keyof typeof EXECUTABLES;
 export class ProviderBindingError extends Error {
   readonly code: "invalid-provider" | "missing-model" | "missing-effort" | "invalid-selection" | "executable-unavailable";
@@ -25,8 +26,9 @@ export function providerBinding(provider: NativeProvider, options: { model?: str
     if (typeof value !== "string" || !/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$/u.test(value)) throw new ProviderBindingError(name === "model" ? "missing-model" : "missing-effort", `An explicit ${name} is required`);
   }
   if (provider === "gemini") {
-    const suffix = /-(low|medium|high)$/u.exec(model as string);
-    if (!["low", "medium", "high"].includes(effort as string) || (suffix && suffix[1] !== effort)) throw new ProviderBindingError("invalid-selection", "Gemini model suffix and low/medium/high effort must agree");
+    const suffix = /-(none|low|medium|high|xhigh|max)$/u.exec(model as string);
+    if (!GEMINI_EFFORTS.includes(effort as (typeof GEMINI_EFFORTS)[number]) || (suffix && suffix[1] !== effort))
+      throw new ProviderBindingError("invalid-selection", "Gemini model suffix and none/low/medium/high/xhigh/max effort must agree");
   }
   const command = options.executable || defaults.executable || EXECUTABLES[provider];
   if (typeof command !== "string" || command.includes("\0")) throw new ProviderBindingError("invalid-selection", "Executable must be one path, not shell arguments");

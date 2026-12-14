@@ -1,5 +1,6 @@
 import { isAbsolute, join } from "node:path";
 import { text } from "./core.ts";
+import { GEMINI_EFFORTS } from "./provider-binding.ts";
 import { PROVIDER_FINAL_SCHEMA } from "./provider-schema.ts";
 
 /** Antigravity owns native tools; the shared process owner retains cancellation and deadlines. */
@@ -9,8 +10,9 @@ export function geminiCommand(request: { executable: string; workspace: string; 
     text(path, "Gemini absolute path"); if (!isAbsolute(path)) throw new Error("Gemini paths must be absolute");
   }
   text(request.model, "Gemini model", 200);
-  const suffix = /-(low|medium|high)$/u.exec(request.model);
-  if (request.model.startsWith("-") || !["low", "medium", "high"].includes(request.effort) || (suffix && suffix[1] !== request.effort)) throw new Error("Gemini model and effort disagree");
+  const suffix = /-(none|low|medium|high|xhigh|max)$/u.exec(request.model);
+  if (request.model.startsWith("-") || !GEMINI_EFFORTS.includes(request.effort as (typeof GEMINI_EFFORTS)[number]) || (suffix && suffix[1] !== request.effort))
+    throw new Error("Gemini model and effort disagree");
   if (!Number.isFinite(request.timeoutSeconds) || request.timeoutSeconds < 0 || request.timeoutSeconds > 604800) throw new Error("Invalid Gemini deadline");
   const nativeTimeout = request.timeoutSeconds ? `${Math.max(1, Math.ceil(request.timeoutSeconds))}s` : "2562047h47m16s";
   const argv = [request.executable, "--input-format", "stream-json", "--output-format", "stream-json", "--model", request.model,

@@ -80,9 +80,9 @@ def _binding_defaults(config, provider):
 def _validate_effort(provider, model, effort):
     if provider != "gemini":
         return
-    suffix = re.search(r"-(low|medium|high)$", model)
-    if effort not in {"low", "medium", "high"} or (suffix and suffix[1] != effort):
-        raise AgentError("Gemini model suffix and low/medium/high effort must agree")
+    suffix = re.search(r"-(none|low|medium|high|xhigh|max)$", model)
+    if effort not in {"none", "low", "medium", "high", "xhigh", "max"} or (suffix and suffix[1] != effort):
+        raise AgentError("Gemini model suffix and none/low/medium/high/xhigh/max effort must agree")
 
 
 def code_digest():
