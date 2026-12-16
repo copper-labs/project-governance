@@ -8,6 +8,7 @@ import { verifyDecisionPilot } from './verify-decision-pilot.mjs';
 import { verifyGreenfield } from './verify-greenfield.mjs';
 import { verifyInstalledLint } from './verify-installed-lint.mjs';
 import { verifyMajorDelivery } from './verify-major-delivery.mjs';
+import { verifyPublicApiReview } from './verify-public-api-review.mjs';
 import { verifyRc6Prompt } from './verify-rc6-prompt.mjs';
 
 function writeJsonAtomic(path, value) {
@@ -28,6 +29,7 @@ export async function runSuiteWorker(options) {
   else if (suite === 'greenfield') result = await verifyGreenfield(pkg, archive);
   else if (suite === 'batchReview') result = await verifyBatchReview(pkg, archive);
   else if (suite === 'majorDelivery') result = await verifyMajorDelivery(pkg, archive);
+  else if (suite === 'publicApiReview') result = await verifyPublicApiReview(pkg);
   else if (suite === 'installedLint') {
     result = lintToolRoot
       ? await verifyInstalledLint(pkg, archive, lintToolRoot)

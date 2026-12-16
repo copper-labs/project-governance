@@ -28,6 +28,8 @@ export interface ChangeScope {
   unborn?: true;
   /** Exact pushed commit, when capture deliberately excludes live checkout and index bytes. */
   candidate_ref?: string;
+  /** Exact two-dot direct comparison without merge-base rewriting (used for release windows). */
+  direct_base?: true;
 }
 const hash = (bytes: Buffer | string) => `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
 
@@ -206,12 +208,14 @@ export function subjectDigest(records: ChangeRecord[]): string {
 }
 
 /** Resolve status, ranges and source identities twice so concurrent edits cannot form a mixed packet. */
-export function resolveChangeScope(root: string, options: { staged?: boolean; all?: boolean; paths?: string[]; baseRef?: string; candidateRef?: string } = {}): ChangeScope {
+export function resolveChangeScope(root: string, options: { staged?: boolean; all?: boolean; paths?: string[]; baseRef?: string; candidateRef?: string; directBase?: boolean } = {}): ChangeScope {
   const candidate = options.candidateRef;
   if (candidate && (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u.test(candidate) || options.all || options.staged || options.paths?.length)) throw new Error("Committed candidate requires one exact commit and no live scope");
+  if (options.directBase && (options.all || options.staged)) throw new Error("Direct base comparison cannot combine with all or staged scope");
   if (options.all) return { kind: "project-governance-change-packet", version: 1, scope: "all", mode: "all", base_ref: null, records: [], subject_digest: null };
   const paths = [...new Set((options.paths ?? []).map(safeSubjectPath))].sort();
   const configured = options.baseRef || process.env["GOVERNANCE_BASE_REF"]?.trim();
+  if (options.directBase && !configured) throw new Error("Direct base comparison requires an explicit base ref");
   if (!options.staged && paths.length && !configured) throw new Error("explicit changed paths require a comparison base");
   let head: string;
   try { head = gitText(root, ["rev-parse", "--verify", "--end-of-options", `${candidate ?? "HEAD"}^{commit}`]);
@@ -220,7 +224,8 @@ export function resolveChangeScope(root: string, options: { staged?: boolean; al
     if (candidate || !unbornHead(root) || (!options.staged && configured && configured !== "HEAD")) throw error;
     return unbornScope(root, options.staged ?? false, paths);
   }
-  const base = options.staged ? head : gitText(root, ["merge-base", head, gitText(root, ["rev-parse", "--verify", "--end-of-options", `${configured || "@{upstream}"}^{commit}`])]);
+  const resolvedBase = options.staged ? head : gitText(root, ["rev-parse", "--verify", "--end-of-options", `${configured || "@{upstream}"}^{commit}`]);
+  const base = options.staged ? head : options.directBase ? resolvedBase : gitText(root, ["merge-base", head, resolvedBase]);
   const diff = options.staged ? ["--cached", base] : [base, ...(candidate ? [candidate] : []), ...(paths.length ? ["--", ...paths.map(p => `:(literal)${p}`)] : [])];
   const snapshot = (): ChangeRecord[] => {
     const tokens = decode(git(root, ["diff", "--name-status", "-z", "-M", "--no-ext-diff", "--diff-filter=ACDMRTUXB", ...diff])).split("\0").filter(Boolean);
@@ -277,7 +282,7 @@ export function resolveChangeScope(root: string, options: { staged?: boolean; al
   const records = snapshot();
   if (canonical(records) !== canonical(snapshot())) throw new Error("comparison subject changed while resolving");
   return { kind: "project-governance-change-packet", version: 1, scope: "changed", mode: options.staged ? "staged" : paths.length ? "explicit" : "changed",
-    base_ref: base, ...(candidate ? { candidate_ref: candidate } : {}), records, subject_digest: subjectDigest(records) };
+    base_ref: base, ...(candidate ? { candidate_ref: candidate } : {}), ...(options.directBase ? { direct_base: true as const } : {}), records, subject_digest: subjectDigest(records) };
 }
 
 
@@ -338,6 +343,21 @@ export class ValidationSubject {
     if (this.#overlay.has(path)) return structuredClone(this.#overlay.get(path)!);
     if (this.#scope.unborn) return null;
     return structuredClone(this.baseSources()?.get(path) ?? entry(this.root, "git", path, this.#scope.base_ref!));
+  }
+
+  /** Immutable base-commit metadata before candidate overlay changes. */
+  baseSource(path: string): SubjectSource | null {
+    safeSubjectPath(path);
+    if (this.#scope.scope === "all" || this.#scope.unborn || !this.#scope.base_ref) return null;
+    return structuredClone(this.baseSources()?.get(path) ?? entry(this.root, "git", path, this.#scope.base_ref));
+  }
+
+  /** Read immutable bytes from the comparison base commit. */
+  readBase(path: string, limit = SOURCE_CAPTURE_MAX_BYTES): Buffer {
+    const source = this.baseSource(path);
+    if (!source) throw new Error(`base subject path is absent: ${path}`);
+    if (source.file_type !== "regular") throw new Error(`base subject path is not a regular file: ${path}`);
+    return readSubjectSource(this.root, source, limit);
   }
 
   get readsWorkingTree(): boolean { return this.#workingTree; }

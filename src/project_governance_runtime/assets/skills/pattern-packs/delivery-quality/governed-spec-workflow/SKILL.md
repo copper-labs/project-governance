@@ -29,10 +29,17 @@ not require conversion.
 
 1. State the problem, goals, non-goals, constraints, and audience.
 2. Define the contract: ownership, data shapes, APIs, lifecycle, states, failure modes, observability, instrumentation applicability, and validation.
-3. Complete **Public API Impact**. Mark no impact explicitly. Otherwise describe what changes for callers and give a concrete example.
-   A draft may omit the expected contract digest. Bind it and finalize the spec revision before approval.
-   Show that section first. Use the installed native spec approval mode for an API change and
-   retain its exact receipt. Later checks verify the same approval without opening a new dialog.
+3. Complete **Public API Impact**. Mark `None.` on its own when callers see no API change.
+   Otherwise describe what changes for callers, give a concrete fenced caller example, and declare
+   the exact before-and-after transitions in a closed `governance-api-changes` JSON fence
+   (preferring `project-governance api-review diff --base-ref <ref> --format spec` to avoid
+   hand-typed signature drift). Render the formatted Before/After table in chat with
+   `project-governance api-review spec --spec <path> --format markdown`. Only the operator-facing
+   session (never a delegated subagent) may set `status: approved`, introduce a new `status: current`
+   specification with public API changes, or edit `governance-api-changes` on an `approved`/`current`
+   spec, and only after explicit operator confirmation in chat. Once approved, implementation,
+   commits, pushes, PRs, and releases proceed autonomously; transition the spec from `approved` to
+   `current` upon merge/closeout to prevent replay.
 4. Include implementation boundaries without turning the spec into a task log.
 5. Add acceptance criteria, test strategy, and required evidence, including target observability
    proof or an explicit no-new-signal rationale.

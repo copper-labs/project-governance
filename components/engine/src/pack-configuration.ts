@@ -5,6 +5,7 @@ import { object, text } from "./core.ts";
 import type { ValidationSubject } from "./change-subject.ts";
 import { parseLintDeclaration } from "./lint-configuration.ts";
 import { commandCredentialNames } from "./command-argv.ts";
+import { PUBLIC_API_POLICY_PATH } from "./public-api-manifest.ts";
 
 export interface Pack extends Record<string, unknown> {
   id: string; enforcement: "advisory" | "blocking"; commands: unknown[];
@@ -43,6 +44,23 @@ export function loadSubjectPacks(subject: ValidationSubject, builtinDirectory: s
   for (const path of subject.paths().filter(path => /^config\/validation\/packs\/[^/]+\.yaml$/u.test(path)).sort()) {
     const text = new TextDecoder("utf-8", { fatal: true }).decode(subject.read(path, 1024 * 1024));
     documents.push({ source: path, value: object(parse(text) ?? {}, path), origin: "target" });
+  }
+  if (subject.source(PUBLIC_API_POLICY_PATH) || subject.baseSource(PUBLIC_API_POLICY_PATH)) {
+    documents.push({
+      source: "package:public-api-review.yaml",
+      origin: "builtin",
+      value: {
+        id: "public-api-review",
+        label: "Public API Review",
+        implementation_status: "active",
+        enforcement: "blocking",
+        stages: ["pre-commit", "pre-push", "ci-pr", "release"],
+        run_when: "always",
+        path_globs: [PUBLIC_API_POLICY_PATH],
+        depends_on: [],
+        commands: [{ builtin: "public-api-review" }],
+      },
+    });
   }
   return mergePacks(documents);
 }
@@ -91,6 +109,7 @@ export function mergePacks(documents: Array<{ source: string; value: Record<stri
       if (builtinId === pack.id) throw new Error(`pack ${pack.id}: a pack cannot replace itself`);
       if (!builtin || builtin._origin !== "builtin") throw new Error(`pack ${pack.id}: replacement names unknown built-in ${builtinId}`);
       if (builtin["impact_role"] === "supplemental") throw new Error(`pack ${pack.id}: supplemental built-in ${builtinId} cannot be replaced`);
+      if (builtinId === "public-api-review") throw new Error(`pack ${pack.id}: enrolled built-in ${builtinId} cannot be replaced`);
       if (pack.enforcement === "advisory" && builtin.enforcement === "blocking") throw new Error(`pack ${pack.id}: advisory enforcement cannot replace blocking built-in ${builtinId}`);
       if (claims.has(builtinId)) throw new Error(`built-in ${builtinId} has duplicate replacers ${claims.get(builtinId)} and ${pack.id}`);
       const missing = builtin.stages.filter(stage => !pack.stages.includes(stage)).sort();

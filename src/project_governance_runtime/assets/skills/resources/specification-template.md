@@ -27,12 +27,19 @@ on behavior. Keep rationale and unresolved judgment in readable prose.>
 TODO Replace this entire section with an explicit API impact declaration.
 
 <!--
-Write None. on its own when callers see no API change. Otherwise describe the concrete caller
-impact of the intended design and include a fenced caller example with its language tag.
-While drafting, omit the contract digest until the project can produce it. Before asking for
-approval, finalize the revision (including its status), bind the exact expected contract, and show this section to the operator. Use this format:
-Contract digest: `sha256:<64 lowercase hex>`
-Name affected platforms and the parity to verify. The recorded approval covers that exact spec and API.
+Write None. on its own when callers see no API change. Otherwise:
+1. Summarize the caller-facing impact and include a fenced caller example with its language tag.
+2. Add one closed `governance-api-changes` JSON fence (`version: 1`, non-empty `changes` array)
+   using the exact canonical PublicApiDeclaration shape (`surface`, optional `platform`, `kind`,
+   `signature`, `deprecated`) for `before` and `after`. Generate exact normalized entries with
+   `project-governance api-review diff --base-ref <ref> --format spec` whenever feasible rather
+   than hand-typing signatures.
+3. Render the grouped Before/After review table in chat with
+   `project-governance api-review spec --spec <this-path> --format markdown`.
+4. Only the operator-facing session (never a delegated subagent) may set `status: approved`,
+   introduce a new `status: current` specification declaring public API changes, or edit
+   `governance-api-changes` on an approved/current spec, and only after explicit operator
+   confirmation in chat. Transition the spec from `approved` to `current` upon merge/closeout.
 -->
 
 ## Failure Cases
@@ -65,12 +72,13 @@ review. The label does not prove acceptance or choose a check.
 evidence needed. Name the existing check or review owner and any limits of that proof.>
 
 The implementation plan references this repository-relative path and the applicable criterion IDs.
-Its versioned declaration binds the definition digest returned by the 4.1 read-only inspector:
+Its versioned declaration binds the definition digest returned by the read-only inspector:
 `project-governance implementation-plan inspect --specification <this-path>`.
-The digest includes all unmarked prose and criteria; only explicit commentary-region contents are
-excluded. Without notes it remains the entire file's SHA256. The inspector also preserves the exact
-observed file digest. Update the binding deliberately when requirements change; retaining an ID
-does not preserve old proof.
+The digest includes all normative frontmatter, unmarked prose, criteria, and `governance-api-changes`;
+only lifecycle frontmatter (`status`, `updated`) and explicit commentary-region contents are
+excluded so approved specifications can transition cleanly to `current` at closeout without
+invalidating retained plan proofs. The inspector also preserves the exact observed file digest.
+Update the binding deliberately when requirements change; retaining an ID does not preserve old proof.
 Implementation progress, check mappings and evidence belong in the plan. Keep this specification
 focused on intended behavior, without completion boxes or execution logs.
 

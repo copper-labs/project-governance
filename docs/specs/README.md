@@ -5,7 +5,7 @@ type: guide
 status: current
 owner: project-governance
 created: 2026-02-16
-updated: 2026-12-05
+updated: 2026-12-16
 summary: Active specifications for the package runtime, KMP surface validation, change narratives, and durable documentation.
 ---
 
@@ -13,6 +13,8 @@ summary: Active specifications for the package runtime, KMP surface validation, 
 
 | Specification | Purpose |
 | --- | --- |
+| [Public API Review](public-api-review.md) | Spec-driven public API review with chat-ready formatted diffs, stage guardrails, and legacy sign-off removal |
+| [Project-Agnostic Verification and Turnkey Onboarding](project-agnostic-verification.md) | Root-owned macOS and Linux multi-project trust registry, root-anchored verification-provision.mjs, offline doctor, experimental project descriptor schema, and multi-project cloud verification blueprint |
 | [Release verification connector](release-verification-connector.md) | Proposed optional connection to a project verifier with independent result readback |
 | [Optional computer use and combined visual testing](engine-optional-computer-use-testing.md) | Proposed local Holo grounding, optional-tool behavior and realistic Decisions checkpoint experiments with independent truth |
 | [Decision providers and image evaluation](engine-decision-providers-and-image-evaluation.md) | Approved 4.2 provider interchangeability and reusable supplied-image evaluation through the existing decision runtime; implementation and live qualification remain separate |

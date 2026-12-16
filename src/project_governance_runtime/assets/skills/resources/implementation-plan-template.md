@@ -53,8 +53,10 @@ The planning agent sets the default test cadence below. Finish the planned behav
 source, binding and regression work before the default check point. A helper, file or internal step
 finishing does not trigger tests or QA. Run earlier only for a named blocking uncertainty, focused
 defect reproducer, failed proof or new risk; record the reason in this plan. Required hooks remain
-effective. Verify a public API against the recorded spec decision at the affected batch and at release.
-Correct unintended drift in code. If the intended contract changes, return to spec review.
+effective. Verify a public API against the approved `governance-api-changes` declaration in the owning spec
+at push, PR, and release boundaries. Correct unintended drift in code; if the intended public API
+changes, render the updated Before/After table in chat and obtain explicit operator confirmation
+before updating the specification. Transition approved specs to `current` at closeout.
 If evidence or a decision is unavailable, name what is missing and continue independent work. Follow `docs/governance/validation-strategy.md` for scope, repeats and broad-proof rules.
 
 - Depends on: <batch IDs or none>

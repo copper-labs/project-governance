@@ -18,7 +18,66 @@ export interface SpecificationReferences {
 const stableId = (id: string) => /^[A-Za-z][A-Za-z0-9._-]{0,63}$/u.test(id);
 const record = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === "object" && !Array.isArray(value);
 const sha256 = (bytes: Buffer) => `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
-export const specificationDefinitionDigest = (bytes: Buffer | string) => sha256(Buffer.from(normalizedDeliveryNotes(typeof bytes === "string" ? bytes : new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes))));
+const decodeSource = (bytes: Buffer | string) => typeof bytes === "string" ? bytes : new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+const lifecycleFrontmatterKeys = new Set(["status", "updated"]);
+
+/** Exclude mutable lifecycle frontmatter (status, updated) using YAML-aware key identification while keeping all normative fields bound. */
+function stripLifecycleFrontmatter(content: string): string {
+  const tokens = [...content.matchAll(/([^\r\n]*)(\r\n|\n|\r|$)/gu)];
+  if (!tokens.length) return content;
+  const firstLine = tokens[0]![1]!.replace(/^\ufeff/u, "");
+  if (firstLine !== "---") return content;
+  let closingIndex = -1;
+  for (let i = 1; i < tokens.length; i++) {
+    if (tokens[i]![1] === "---") { closingIndex = i; break; }
+  }
+  if (closingIndex < 1) return content;
+  const frontmatterStart = tokens[0]![0].length;
+  const frontmatterEnd = tokens[closingIndex]!.index!;
+  const frontmatterRaw = content.slice(frontmatterStart, frontmatterEnd);
+  const doc = parseDocument(frontmatterRaw, { keepSourceTokens: false });
+  const root = doc.contents;
+  if (!root || typeof root !== "object" || !("items" in root) || !Array.isArray(root.items)) return content;
+  const flow = (root as { flow?: boolean }).flow === true;
+  if (flow) {
+    let removed = false;
+    for (const key of lifecycleFrontmatterKeys) {
+      if (doc.has(key)) { doc.delete(key); removed = true; }
+    }
+    if (!removed) return content;
+    const rebuilt = doc.toString();
+    return content.slice(0, frontmatterStart) + rebuilt + content.slice(frontmatterEnd);
+  }
+  const dropLineIndexes = new Set<number>();
+  for (const pair of root.items as Array<{ key?: { value?: unknown; range?: [number, number, number] }; value?: { range?: [number, number, number] } }>) {
+    const keyVal = pair.key?.value;
+    if (typeof keyVal !== "string" || !lifecycleFrontmatterKeys.has(keyVal)) continue;
+    const keyRange = pair.key?.range;
+    const valRange = pair.value?.range;
+    if (!keyRange) continue;
+    const startOffset = frontmatterStart + keyRange[0];
+    const endOffset = frontmatterStart + (valRange ? valRange[1] : keyRange[1]);
+    for (let i = 1; i < closingIndex; i++) {
+      const tok = tokens[i]!;
+      const lineStart = tok.index!;
+      const lineEnd = lineStart + tok[0].length;
+      if (lineEnd > startOffset && lineStart < endOffset) dropLineIndexes.add(i);
+    }
+  }
+  if (!dropLineIndexes.size) return content;
+  const kept: string[] = [tokens[0]![0]];
+  for (let i = 1; i < closingIndex; i++) {
+    if (!dropLineIndexes.has(i)) kept.push(tokens[i]![0]);
+  }
+  for (let i = closingIndex; i < tokens.length; i++) {
+    if (tokens[i]![0].length) kept.push(tokens[i]![0]);
+  }
+  return kept.join("");
+}
+
+/** Pre-4.12.0 full normalized-delivery-notes digest retained strictly for reading untouched historical plan proofs. */
+export const legacySpecificationDefinitionDigest = (bytes: Buffer | string) => sha256(Buffer.from(normalizedDeliveryNotes(decodeSource(bytes))));
+export const specificationDefinitionDigest = (bytes: Buffer | string) => sha256(Buffer.from(stripLifecycleFrontmatter(normalizedDeliveryNotes(decodeSource(bytes)))));
 
 export function safeSpecificationPath(path: string): string {
   safeSubjectPath(path);
@@ -99,9 +158,13 @@ export function validateSpecificationReferences(subject: ValidationSubject, decl
       continue;
     }
     let actual: string;
-    try { actual = specificationDefinitionDigest(bytes); }
+    let legacyActual: string;
+    try {
+      actual = specificationDefinitionDigest(bytes);
+      legacyActual = legacySpecificationDefinitionDigest(bytes);
+    }
     catch { add("declaration-invalid", path, "specification delivery notes are malformed or contain machine-owned content"); continue; }
-    if (reference.digest !== actual) add("digest-mismatch", path, "captured specification contents differ from the plan's bound digest", { expected_digest: reference.digest, actual_digest: actual });
+    if (reference.digest !== actual && reference.digest !== legacyActual) add("digest-mismatch", path, "captured specification contents differ from the plan's bound digest", { expected_digest: reference.digest, actual_digest: actual });
     let parsed: SpecificationDeclaration | null;
     try { parsed = parseSpecificationDeclaration(bytes); }
     catch (error) { add("declaration-invalid", path, (error as Error).message); continue; }

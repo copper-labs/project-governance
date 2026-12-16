@@ -13,7 +13,7 @@ export function normalizedDeliveryNotes(content: string): string {
     }
     const open = /^[ ]{0,3}(`{3,}|~{3,})(.*)$/u.exec(source);
     if (open) {
-      if (notes && /^governance-(?:plan|spec)(?:\s|$)/u.test(open[2]!.trim())) throw new Error("Delivery notes cannot contain machine declarations");
+      if (notes && /^governance-(?:plan|spec|api-changes)(?:\s|$)/u.test(open[2]!.trim())) throw new Error("Delivery notes cannot contain machine declarations");
       fence = { marker: open[1]![0]!, length: open[1]!.length }; continue;
     }
     const marker = /^<!-- (\/?)governance:notes ([A-Za-z][A-Za-z0-9._-]*) -->$/u.exec(source);

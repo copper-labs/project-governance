@@ -87,12 +87,13 @@ import { lintAdapterCommand } from "./lint-adapter.ts";
 import { lintCoverage, lintIgnoredPathMatches, lintPlanBlockers } from "./lint-coverage.ts";
 import { installLintSetup } from "./lint-installation.ts";
 import { readReleaseEvaluation, releaseEvaluationMarkdown } from "./release-evaluation.ts";
+import { apiReviewCommand } from "./api-review-command.ts";
 
 /** Public argument parsing rejects conflicting subjects before reading a candidate. */
 export function prepareCommand(args: string[], root: string, builtinDirectory: string, command: "plan" | "check" = "plan", capture?: { session: string; candidate: Array<{ path: string; expected: string }> }) {
   const { values, positionals } = parseArgs({ args, strict: true, allowPositionals: false, options: {
     stage: { type: "string" }, mode: { type: "string", default: "impacted" }, staged: { type: "boolean" },
-    "changed-path": { type: "string", multiple: true }, "base-ref": { type: "string" }, "candidate-ref": { type: "string" }, pack: { type: "string", multiple: true },
+    "changed-path": { type: "string", multiple: true }, "base-ref": { type: "string" }, "candidate-ref": { type: "string" }, "direct-base": { type: "boolean" }, pack: { type: "string", multiple: true },
     json: { type: "boolean" }, summary: { type: "boolean" },
     "decision-task": { type: "string" }, "decision-revision": { type: "string" },
     "decision-context": { type: "string" },
@@ -119,6 +120,10 @@ export function prepareCommand(args: string[], root: string, builtinDirectory: s
   if (!stage && (!packs.length || mode === "all")) throw new Error("--stage is required for this selection");
   if (mode === "all" && (values.staged || paths.length || baseRef)) throw new Error("All mode cannot combine with a comparison scope");
   if (values.staged && (paths.length || baseRef || stage !== "pre-commit")) throw new Error("Staged scope requires pre-commit and cannot combine with paths or a base");
+  if (values["direct-base"] && (stage !== "release" || !baseRef || values.staged || mode === "all")) {
+    throw new Error("Direct base comparison is valid only for the release stage with --base-ref and cannot combine with --staged or --mode all");
+  }
+  const directBase = values["direct-base"] === true || (stage === "release" && mode === "impacted" && Boolean(baseRef));
   const verifyCandidate = () => {
     if (!capture) return;
     if (capture.candidate.length !== paths.length || new Set(paths).size !== paths.length ||
@@ -127,7 +132,7 @@ export function prepareCommand(args: string[], root: string, builtinDirectory: s
   };
   verifyCandidate();
   const scope = resolveChangeScope(root, { all: mode === "all" || stage === "commit-msg", staged: values.staged ?? (stage === "pre-commit" && !paths.length && !baseRef && !candidateRef),
-    paths, ...(baseRef ? { baseRef } : {}), ...(candidateRef ? { candidateRef } : {}) });
+    paths, ...(baseRef ? { baseRef } : {}), ...(candidateRef ? { candidateRef } : {}), ...(directBase ? { directBase: true } : {}) });
   verifyCandidate();
   if (capture && scope.records.some(record => {
     const expected = capture.candidate.find(item => item.path === record.path)?.expected;
@@ -195,8 +200,10 @@ export async function main(args = process.argv.slice(2)): Promise<number> {
 Checks:
   plan --stage <stage> --mode impacted|all [--summary] [--compare-run <run-id>]
   check --stage <stage> --mode impacted|all [--summary] [--json-output <path>]
-    [--candidate-ref <commit-oid> --base-ref <ref>]
+    [--candidate-ref <commit-oid> --base-ref <ref> [--direct-base]]
     [--implementation-plan <docs/exec-plans/path.md> --batch <id>]
+  api-review spec --spec <path> [--format markdown|json]
+  api-review diff (--base <path> --current <path> | --base-ref <ref>) [--policy <path>] [--spec-dir <dir>] [--format markdown|json|spec]
   implementation-plan inspect --path <plan> --batch <id>
   implementation-plan update --path <plan> --request <json> [--staged|--base-ref <ref>]
   task-facts --session <exact-session-id>
@@ -263,6 +270,7 @@ Use the owning command contract for structured request fields.
       console.log(JSON.stringify({ ...facts, association: { ...facts.association, source: "explicit-session-argument" } })); return 0;
     }
     if (command === "implementation-plan") { console.log(JSON.stringify(implementationPlanCommand(args.slice(1), process.cwd()))); return 0; }
+    if (command === "api-review") { const res = apiReviewCommand(args.slice(1), process.cwd()); console.log(res.output); return res.exitCode; }
     if (command === "lint-adapter") { const result = await lintAdapterCommand(args.slice(1)); console.log(JSON.stringify(result.value)); return result.exitCode; }
     if (command === "lint" && args[1] === "setup") {
       const { values } = parseArgs({ args: args.slice(2), strict: true, allowPositionals: false, options: {

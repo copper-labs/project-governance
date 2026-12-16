@@ -1,0 +1,10 @@
+id: public-api-review-source
+label: Verify public API review engine, specs, and lifecycle-invariant digests
+implementation_status: active
+enforcement: blocking
+stages: [public-api-review-source]
+run_when: matched
+path_globs: ["components/engine/**", "src/project_governance_runtime/**", "docs/specs/*.md", "docs/exec-plans/**", ".github/release-notes/*.md", "package.json", "package-lock.json", "config/validation/packs/public-api-review-source.yaml"]
+depends_on: []
+commands:
+  - run: [node, components/engine/scripts/check-public-api-review-source.mjs]

@@ -18,10 +18,11 @@ import { maintainabilityInputs } from "./checkers/maintainability-inputs.ts";
 import { objectValue } from "./checkers/dependency-manifests.ts";
 import { checkStructuredPlans } from "./structured-plan-check.ts";
 import { checkJunitEvidence } from "./checkers/junit-evidence.ts";
+import { checkPublicApiReview } from "./checkers/public-api-review.ts";
 import { commandApplies } from "./planning.ts";
 import type { Packs } from "./pack-configuration.ts";
 
-export const BUILTIN_CHECKS = ["format", "prose", "test-quality", "naming", "secrets", "documentation", "context-router", "commit-message", "pr-description", "dependencies", "apple-dependencies", "comments", "maintainability", "kmp-surface-validation", "junit-evidence"] as const;
+export const BUILTIN_CHECKS = ["format", "prose", "test-quality", "naming", "secrets", "documentation", "context-router", "commit-message", "pr-description", "dependencies", "apple-dependencies", "comments", "maintainability", "kmp-surface-validation", "junit-evidence", "public-api-review"] as const;
 export interface CheckerAssets {
   schema(name: string): AnySchema;
   policy(name: string): Record<string, unknown>;
@@ -100,6 +101,7 @@ export async function runBuiltinCheck(request: BuiltinCheckRequest) {
       case "maintainability": return await checkMaintainability(subject, scope, { ...maintainabilityInputs(subject, scope, assets.schema("quality-disposition"), today, undefined, undefined,
         { policy: assets.policy("code-quality"), dispositions: assets.policy("code-quality-dispositions") }),
         managedPaths: request.managedPaths ?? new Set() });
+      case "public-api-review": return checkPublicApiReview(subject, scope, request.stage);
       default: return failures("Unknown built-in checker.");
     }
   } catch {

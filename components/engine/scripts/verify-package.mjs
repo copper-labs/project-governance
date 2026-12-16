@@ -23,6 +23,7 @@ export const ALL_SUITES = [
   { name: 'greenfield', receiptKey: 'greenfield', dependsOn: [], parallel: true },
   { name: 'batchReview', receiptKey: 'batchReview', dependsOn: [], parallel: true },
   { name: 'majorDelivery', receiptKey: 'majorDelivery', dependsOn: [], parallel: true },
+  { name: 'publicApiReview', receiptKey: 'publicApiReview', dependsOn: [], parallel: true },
   { name: 'installedLint', receiptKey: 'installedLint', dependsOn: [], parallel: true },
 ];
 
