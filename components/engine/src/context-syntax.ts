@@ -9,7 +9,8 @@ import type { SourceFacts, SourceSpan } from "./context-source-facts.ts";
 // Initialize only the small common runtime. Grammars load synchronously on their first use,
 // preserving the existing captured-source API and avoiding a second asynchronous index owner.
 let ready = false;
-try { await Parser.init(); ready = true; } catch { /* Files remain visible with unavailable syntax. */ }
+let initFailureMessage = "";
+try { await Parser.init(); ready = true; } catch (error) { initFailureMessage = error instanceof Error ? error.message : String(error); }
 const require = createRequire(import.meta.url);
 const languages = new Map<string, Language>();
 const unavailableLanguages = new Set<string>();
@@ -25,6 +26,36 @@ const kinds: Record<string, Set<string>> = Object.fromEntries(Object.entries({
 }).map(([key, value]) => [key, new Set(value)]));
 const bound = (text: string, maximum: number) => Buffer.from(text).subarray(0, maximum).toString("utf8").replace(/\uFFFD$/u, "");
 const endLine = (node: Node) => node.endPosition.row + (node.endPosition.column ? 1 : 0);
+
+export type VerifiedGrammarResult =
+  | { status: "ok"; language: Language }
+  | { status: "runtime-not-ready"; message: string }
+  | { status: "integrity-failed"; message: string }
+  | { status: "load-failed"; message: string };
+
+const grammarErrors = new Map<string, { status: "integrity-failed" | "load-failed"; message: string }>();
+
+export function isTreeSitterReady(): boolean {
+  return ready;
+}
+
+export function loadVerifiedGrammarResult(name: string): VerifiedGrammarResult {
+  if (!ready) return { status: "runtime-not-ready", message: initFailureMessage || "tree-sitter WASM runtime failed to initialize" };
+  const cachedErr = grammarErrors.get(name);
+  if (cachedErr) return cachedErr;
+  try { return { status: "ok", language: grammar(name) }; }
+  catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    const status = message.includes("integrity mismatch") ? "integrity-failed" : "load-failed";
+    grammarErrors.set(name, { status, message });
+    return { status, message };
+  }
+}
+
+export function loadVerifiedGrammar(name: string): Language | null {
+  const result = loadVerifiedGrammarResult(name);
+  return result.status === "ok" ? result.language : null;
+}
 
 function grammar(name: string): Language {
   if (unavailableLanguages.has(name)) throw new Error("Grammar unavailable");

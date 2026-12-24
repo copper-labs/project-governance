@@ -19,7 +19,10 @@ path_globs:
   - "**/*.cts"
   - "**/*.mts"
   - "**/*.dart"
+  - "**/*.rs"
   - "**/*.sh"
+  - "config/policies/code-quality.yaml"
+  - "config/policies/code-quality-dispositions.yaml"
 depends_on: []
 commands:
   - builtin: maintainability

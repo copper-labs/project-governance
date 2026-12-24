@@ -32,7 +32,9 @@ export function namingFindings(path: string, isNew: boolean, policy: Record<stri
   if (forbidden.length) add("forbidden-term", `contains forbidden term(s): ${forbidden.join(", ")}`);
   if (tokens.some((v, i) => i > 0 && v === tokens[i - 1])) add("adjacent-duplicate", "contains adjacent duplicate words");
   const last = tokens.at(-1);
-  if (last && list(rules["vague_terms"]).map(v => v.toLowerCase()).includes(last)) add("vague-role", `ends in vague role term '${last}'`);
+  const vagueEnforcement = rules["vague_role_enforcement"] ?? "blocking";
+  if (vagueEnforcement !== "blocking" && vagueEnforcement !== "advisory") throw new Error("naming vague_role_enforcement must be 'blocking' or 'advisory'");
+  if (last && list(rules["vague_terms"]).map(v => v.toLowerCase()).includes(last)) add("vague-role", `ends in vague role term '${last}'`, vagueEnforcement === "blocking");
   const parts = path.split("/"), roots = list(rules["package_roots"], ["packages", "services"]);
   let packageWords: string[] = [];
   for (let i = 0; i < parts.length - 2; i++) if (roots.includes(parts[i]!)) { packageWords = words(parts[i + 1]!); break; }

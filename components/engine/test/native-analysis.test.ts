@@ -12,7 +12,7 @@ test("native Python AST preserves qualified declarations and control-flow metric
   const result = await analyzeNativeSource("example.py", "class Example:\n def check(self, value):\n  if value and value > 1:\n   while value:\n    value -= 1\n  return value\n");
   assert.ok(result, "Python toolchain is required for this native integration test");
   assert.deepEqual(result.extents.map(e => [e.kind, e.name, e.start, e.end]), [["type", "Example", 1, 6], ["function", "Example.check", 2, 6]]);
-  assert.deepEqual(result.metrics.get(metricKey("Example.check", 2)), [4, 4, 2]);
+  assert.deepEqual(result.metrics.get(metricKey("Example.check", 2, 1)), [4, 4, 2]);
   await assert.rejects(analyzeNativeSource("invalid.py", "def broken(:"), SourceSyntaxError);
 });
 
@@ -48,7 +48,7 @@ test("Python decorated declaration extents and metrics remain unchanged", async 
   const result = await analyzeNativeSource("documented.py", source);
   assert.ok(result);
   assert.deepEqual(result.extents.map(e => [e.kind, e.name, e.start, e.end]), [["type", "Owner", 2, 9], ["function", "Owner.choose", 5, 9]]);
-  assert.deepEqual(result.metrics.get(metricKey("Owner.choose", 5)), [3, 2, 1]);
+  assert.deepEqual(result.metrics.get(metricKey("Owner.choose", 5, 1)), [3, 2, 1]);
 });
 
 test("external parsers consume captured temporary bytes and clean up after failure", async () => {

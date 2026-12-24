@@ -26,8 +26,8 @@ export async function verifyPythonParser(pkg, root) {
   assert.equal(tree.doc, 'Module overview.');
   assert.deepEqual(nodes.find(node => node.kind === 'FunctionDef').decorators, [2]);
   const analysis = await analyzePython(input);
-  assert.deepEqual(analysis.extents.map(e => [e.kind, e.name, e.start, e.end]), [['function', 'existing', 3, 4]]);
-  assert.deepEqual([...analysis.metrics.values()], [[1, 0, 0]]);
+  assert.deepEqual(analysis.extents.map(e => [e.kind, e.name, e.start, e.end]), [['function', 'existing', 3, 4], ['function', '<lambda@6:9>', 6, 6]]);
+  assert.deepEqual([...analysis.metrics.values()], [[2, 1, 1], [1, 0, 0]]);
   const selection = { enforceAll: false, overviewBlocking: false, ranges: [[4, 4]] };
   const changed = source.replace('left() if flag else None', 'right() if flag else None') + '\ndef added(flag):\n return 3 if flag else 4\n';
   const findings = await pythonCommentFindings('source.py', changed, source, {}, selection);

@@ -5,7 +5,7 @@ type: guide
 status: current
 owner: project-governance
 created: 2026-07-05
-updated: 2026-10-06
+updated: 2026-12-24
 summary: Routes current compiled-runtime development and retained installed generations to their owning documentation.
 ---
 
@@ -76,6 +76,8 @@ repository. Publishing a runtime requires an operator decision. An adopter may a
 startup updates through its tracked profile; major releases and integration changes remain deliberate.
 
 ## Compiled Runtime Contracts
+
+The approved [smart cohesion and coupling gate specification](specs/smart-cohesion-coupling-gate.md) replaces blind 500-line file and type blocks with a two-tier cohesion trigger (500 lines) and hard safety cap (1,000 lines with baselining), adds same-package Kotlin/Java/Swift sibling coupling analysis, surfaces advisory anti-fragmentation signals, and replaces self-signed size excuses with structurally bound independent-reviewer attestations.
 
 The proposed [optional computer-use specification](specs/engine-optional-computer-use-testing.md)
 and [implementation plan](exec-plans/active/2026-10-06-optional-computer-use-testing.md) define local

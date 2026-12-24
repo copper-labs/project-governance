@@ -37,7 +37,7 @@ test("default Java and JSONL owners enforce staged findings while the live check
   const f = fixture();
   try {
     const java = "src/ExampleHelper.java", jsonl = "data/records.jsonl";
-    const oversized = "class ExampleHelper {\n" + "  int value;\n".repeat(499) + "}\n";
+    const oversized = "class ExampleHelper {\n" + "  int value;\n".repeat(1001) + "}\n";
     f.write(java, oversized); f.write(jsonl, '{"value":1}  \n'); f.git("add", ".");
     // The candidate owns the old name and bytes even after an unstaged repair replaces both.
     unlinkSync(join(f.root, java)); f.write("src/Example.java", "class Example {}\n"); f.write(jsonl, '{"value":1}\n');
@@ -55,8 +55,11 @@ test("default Java and JSONL owners enforce staged findings while the live check
     const command = (pack: string) => result.results.find(row => row.pack_id === pack)!.commands[0]!;
     assert.deepEqual(command("format").findings.map(finding => [finding.rule_id, finding.path, finding.line]), [["format.drift", jsonl, 1]]);
     assert.deepEqual(command("naming").findings.map(finding => [finding.rule_id, finding.path, finding.severity]), [["naming.vague-role", java, "blocking"]]);
-    assert.deepEqual(command("maintainability").findings.map(finding => [finding.rule_id, finding.path, finding.actual]), [["quality.large-file", java, 501]]);
-    assert.equal((command("maintainability").coverage as Record<string, number>).unenriched, 1);
+    assert.deepEqual(command("maintainability").findings.map(finding => [finding.rule_id, finding.path, finding.severity, finding.actual]), [
+      ["quality.large-type", java, "blocking", 1003],
+      ["quality.anti-fragmentation-wrapper-stem", java, "advisory", 1],
+    ]);
+    assert.equal((command("maintainability").coverage as Record<string, number>)["tree-sitter-java"], 1);
     assert.equal(command("secrets").status, "passed");
 
     f.git("add", "-A");

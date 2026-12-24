@@ -232,15 +232,27 @@ nonempty evidence remains target-owned and must be retained or removed by target
 Every pack command emits exactly one JSON object with a string `status` and a `findings` array.
 Malformed or missing envelopes block; a target wraps an ordinary tool command in its own adapter.
 
-The universal maintainability limit is an architectural-review trigger above 500 lines for a new
-or directly changed source unit. Maintained language tools identify classes, types, and other
-declarations; the checker measures the changed declaration without aggregating narrow siblings or
-nested types. Physical file size is the fallback for parser-free code and changed file-level code.
-Crossing the threshold requires a recorded judgment about responsibility, readability, and
-testability. It does not require extraction when the source unit remains cohesive.
+The universal maintainability policy combines blocking function-level complexity limits (`100`
+lines, cyclomatic `15`, cognitive `25`, nesting `5`) with a two-tier architectural size model: a
+shared 500-line cohesion review trigger (`file_lines_review_trigger` / `type_lines_review_trigger`,
+legacy aliases `file_lines_blocking` / `type_lines_blocking`) and a shared 1,000-line hard safety
+cap (`file_lines_hard_cap` / `type_lines_hard_cap`). Bundled compilers and SHA-256-verified WASM
+grammars identify types, functions, complexity, external module fan-out, and same-package sibling
+coupling (covering implicit-visibility Kotlin, Java, and Swift siblings without requiring explicit
+imports). Physical file size remains the parser-free fallback, and declarative data files
+(YAML/JSON/JSONL and configured `declarative_data_paths`) remain exempt from code-size blocking.
+Between `500` and `1,000` lines, cohesive units emit advisory `quality.cohesion-review` signals and
+only block when measurable coupling or responsibility-bloat thresholds trip; pre-existing offenders
+above `1,000` lines are baselined (allowed to shrink or stay flat, blocked from material growth).
+Vague wrapper stems and coupled multi-file split bursts surface advisory anti-fragmentation signals.
 
-A durable `cohesion-accepted` decision is keyed by finding, normalized repository path, and
-qualified symbol, so comments, formatting, and modest cohesive growth do not reopen it. A temporary
+A `cohesion-accepted` decision is keyed by finding, normalized repository path, and qualified
+symbol. For file and type size findings (`quality.large-file` and `quality.large-type`), new or
+modified decisions require a structurally bound independent `attestation` from an external review
+provider (`provider_receipt_digest`) or human PR reviewer (`review_reference`) distinct from the
+author, answering the cognitive-load question and binding the active `rule_version` plus verified
+`structural_profile` so minor bug fixes and comments pass without re-approval while material growth
+or upgraded rule versions automatically reopen review. A temporary
 waiver remains bound to exact bytes, current metric, expiry, and remediation plan. When necessary
 work changes waived source without resolving the finding, an explicit reviewed replacement may
 bind the new exact bytes and metric only by naming the superseded fingerprint and including the

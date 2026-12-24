@@ -37,7 +37,71 @@
           "source_fingerprint": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
           "supersedes_source_fingerprint": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
           "expires": {"type": "string", "format": "date"},
-          "remediation_plan": {"type": "string", "minLength": 40}
+          "remediation_plan": {"type": "string", "minLength": 40},
+          "attestation": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "reviewer_kind",
+              "reviewer_id",
+              "author_id",
+              "cognitive_load_answer",
+              "rule_version",
+              "structural_profile"
+            ],
+            "properties": {
+              "reviewer_kind": {"enum": ["external-provider", "human-pr-reviewer"]},
+              "reviewer_id": {"type": "string", "minLength": 2},
+              "author_id": {"type": "string", "minLength": 2},
+              "provider_receipt_digest": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+              "review_reference": {"type": "string", "minLength": 4},
+              "attested_path": {"type": "string", "minLength": 1},
+              "cognitive_load_answer": {"type": "string", "minLength": 30},
+              "rule_version": {"type": "integer", "minimum": 1},
+              "structural_profile": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "size_band",
+                  "lines",
+                  "functions",
+                  "top_level_types",
+                  "effective_fan_out",
+                  "same_package_siblings",
+                  "complex_functions"
+                ],
+                "properties": {
+                  "size_band": {"enum": ["cohesion-500-1000"]},
+                  "lines": {"type": "integer", "minimum": 1},
+                  "functions": {"type": "integer", "minimum": 0},
+                  "top_level_types": {"type": "integer", "minimum": 0},
+                  "effective_fan_out": {"type": "integer", "minimum": 0},
+                  "same_package_siblings": {"type": "integer", "minimum": 0},
+                  "complex_functions": {"type": "integer", "minimum": 0}
+                }
+              }
+            },
+            "allOf": [
+              {
+                "if": {
+                  "properties": {"reviewer_kind": {"const": "external-provider"}},
+                  "required": ["reviewer_kind"]
+                },
+                "then": {
+                  "required": ["provider_receipt_digest"]
+                }
+              },
+              {
+                "if": {
+                  "properties": {"reviewer_kind": {"const": "human-pr-reviewer"}},
+                  "required": ["reviewer_kind"]
+                },
+                "then": {
+                  "required": ["review_reference"]
+                }
+              }
+            ]
+          }
         },
         "allOf": [
           {
@@ -78,7 +142,8 @@
                   {"required": ["source_fingerprint"]},
                   {"required": ["supersedes_source_fingerprint"]},
                   {"required": ["expires"]},
-                  {"required": ["remediation_plan"]}
+                  {"required": ["remediation_plan"]},
+                  {"required": ["attestation"]}
                 ]
               }
             }
@@ -95,7 +160,8 @@
                   {"required": ["current_value"]},
                   {"required": ["source_fingerprint"]},
                   {"required": ["expires"]},
-                  {"required": ["remediation_plan"]}
+                  {"required": ["remediation_plan"]},
+                  {"required": ["attestation"]}
                 ]
               }
             }

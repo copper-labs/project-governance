@@ -10,7 +10,7 @@ import { checkMaintainability, type MaintainabilityOptions } from "../src/checke
 import { adapterCapabilities } from "../src/checkers/native-analysis.ts";
 import { maintainabilityInputs } from "../src/checkers/maintainability-inputs.ts";
 const schema = JSON.parse(readFileSync(new URL("../../../src/project_governance_runtime/defaults/schemas/quality-disposition.schema.json", import.meta.url), "utf8"));
-const options: MaintainabilityOptions = { policy: { maintainability: { language_neutral_checks: ["physical-file-size"], active_adapters: Object.keys(adapterCapabilities), declaration_enrichment: "optional-native", thresholds: { file_lines_blocking: 3, type_lines_blocking: 3 } } }, dispositions: { version: 2, owner: "team", dispositions: [] }, dispositionSchema: schema, prior: null, historyError: "", today: "2026-09-20" };
+const options: MaintainabilityOptions = { policy: { maintainability: { language_neutral_checks: ["physical-file-size"], active_adapters: Object.keys(adapterCapabilities), declaration_enrichment: "optional-native", thresholds: { file_lines_review_trigger: 3, type_lines_review_trigger: 3, file_lines_hard_cap: 3, type_lines_hard_cap: 3 } } }, dispositions: { version: 2, owner: "team", dispositions: [] }, dispositionSchema: schema, prior: null, historyError: "", today: "2026-09-20" };
 
 test("maintainability joins captured staged source, native analysis, and blocking findings", async () => {
   const root = mkdtempSync(join(tmpdir(), "maintainability-"));

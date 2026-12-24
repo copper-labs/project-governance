@@ -3,13 +3,38 @@ import { tmpdir } from "node:os";
 import { join, extname } from "node:path";
 import { analyzeTypeScript, SourceSyntaxError } from "./typescript-analysis.ts";
 import { analyzePython } from "./python-analysis.ts";
+import { analyzeTreeSitter, supportsTreeSitterLanguage } from "./tree-sitter-analysis.ts";
 import { runParser, type ParserRunner } from "./native-parser-process.ts";
 import type { NativeAnalysis } from "./source-analysis.ts";
 
 export const adapterCapabilities: Readonly<Record<string, readonly string[]>> = {
   "python-ast": ["type-extents", "function-extents", "cyclomatic-complexity", "cognitive-complexity", "nesting-depth"],
-  "typescript-compiler": ["type-extents", "function-extents"], "swift-compiler": [], "kotlin-compiler": [], shellcheck: [],
+  "typescript-compiler": ["type-extents", "function-extents", "cyclomatic-complexity", "cognitive-complexity", "nesting-depth"],
+  "swift-compiler": [], "kotlin-compiler": [], shellcheck: [],
 };
+
+const WASM_CAPABILITIES = ["type-extents", "function-extents", "cyclomatic-complexity", "cognitive-complexity", "nesting-depth"] as const;
+export const bundledWasmCapabilities: Readonly<Record<string, readonly string[]>> = {
+  "tree-sitter-kotlin": WASM_CAPABILITIES,
+  "tree-sitter-java": WASM_CAPABILITIES,
+  "tree-sitter-swift": WASM_CAPABILITIES,
+  "tree-sitter-dart": WASM_CAPABILITIES,
+  "tree-sitter-rust": WASM_CAPABILITIES,
+};
+
+/** Default maintainability analyzer combining bundled TS/WASM structural parsers with native Python and ShellCheck. */
+export async function analyzeMaintainabilitySource(path: string, source: string, runner: ParserRunner = runParser): Promise<NativeAnalysis | null> {
+  const suffix = extname(path).toLowerCase();
+  if ([".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"].includes(suffix)) {
+    return { ...analyzeTypeScript(path, source), adapter: "typescript-compiler" };
+  }
+  if (supportsTreeSitterLanguage(path)) {
+    const wasm = analyzeTreeSitter(path, source);
+    if (wasm) return wasm;
+  }
+  return analyzeNativeSource(path, source, runner);
+}
+
 /** Isolate captured source from the host checkout and remove compiler scratch output after observation. */
 export async function analyzeNativeSource(path: string, source: string, runner: ParserRunner = runParser): Promise<NativeAnalysis | null> {
   const suffix = extname(path).toLowerCase();

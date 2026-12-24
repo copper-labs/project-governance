@@ -4,7 +4,7 @@ import { analyzeSource, type SourceAnalyzer } from "../src/checkers/source-analy
 import { analyzeTypeScript, SourceSyntaxError } from "../src/checkers/typescript-analysis.ts";
 const selection = { path: "example.ts", isNew: true, explicit: false, renamed: false, ranges: [] };
 const config = { version: 2, owner: "team", dispositions: [] };
-const run = (source: string, analyzer: SourceAnalyzer, limit = 500) => analyzeSource(selection, Buffer.from(source), analyzer, {}, limit, config, "2026-09-20");
+const run = (source: string, analyzer: SourceAnalyzer, limit = 500, hardCap = limit) => analyzeSource(selection, Buffer.from(source), analyzer, {}, limit, config, "2026-09-20", { hardCap });
 
 test("captured compiler output feeds direct-unit findings and disposition identity", async () => {
   const result = await run("class Example {\n a = 1;\n b = 2;\n}\n", (path, source) => ({ ...analyzeTypeScript(path, source), adapter: "typescript-compiler" }), 3);
